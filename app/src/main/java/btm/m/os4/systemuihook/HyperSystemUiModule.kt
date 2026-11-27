@@ -10666,7 +10666,6 @@ class HyperSystemUiModule : XposedModule() {
             DEVICE_CENTER_ENTRY,
             SLIDER_VIEW_HOLDER_CLASS,
             BRIGHTNESS_PANEL_SLIDER_DELEGATE_CLASS,
-            BRIGHTNESS_PANEL_CONTROLLER_CLASS,
             QS_ITEM_VIEW_HOLDER_CLASS,
             "miui.systemui.controlcenter.qs.tileview.QSTileItemIconView",
             "miui.systemui.controlcenter.panel.main.media.MediaPlayerController\$MediaPlayerViewHolder",
@@ -11612,18 +11611,9 @@ class HyperSystemUiModule : XposedModule() {
             }
             MEDIA_PANEL_CLASS -> hookUnifiedRadiusSetter(targetClass, "setCornerRadius", 1, preferences)
             DEVICE_CENTER_ENTRY -> hookDeviceCenterOutline(targetClass, preferences)
-            SLIDER_VIEW_HOLDER_CLASS -> {
-                hookUnifiedRadiusSetter(targetClass, "setOutlineRadius", 2, preferences)
-                hookUnifiedRadiusSetter(targetClass, "getOutlineRadius", 2, preferences)
-            }
-            BRIGHTNESS_PANEL_SLIDER_DELEGATE_CLASS,
-            BRIGHTNESS_PANEL_CONTROLLER_CLASS -> {
-                hookBrightnessExpandedSliderRadius(targetClass, preferences)
-            }
-            SECONDARY_VOLUME_PANEL_CLASS -> {
-                hookUnifiedRadiusSetter(targetClass, "getCornerRadius", 2, preferences)
-                hookUnifiedRadiusSetter(targetClass, "setCornerRadius", 2, preferences)
-            }
+            SLIDER_VIEW_HOLDER_CLASS,
+            BRIGHTNESS_PANEL_SLIDER_DELEGATE_CLASS -> hookUnifiedRadiusSetter(targetClass, "setOutlineRadius", 2, preferences)
+            SECONDARY_VOLUME_PANEL_CLASS -> hookUnifiedRadiusSetter(targetClass, "getCornerRadius", 2, preferences)
             "miui.systemui.controlcenter.qs.tileview.QSTileItemIconView" -> hookUnifiedRadiusSetter(targetClass, "setCornerRadius", 3, preferences)
             "miui.systemui.controlcenter.panel.main.media.MediaPlayerController\$MediaPlayerViewHolder" -> {
                 hookUnifiedRadiusSetter(targetClass, "setCornerRadius", 1, preferences)
@@ -11649,7 +11639,6 @@ class HyperSystemUiModule : XposedModule() {
     private val miBlurCompatOutlineMethods = java.util.concurrent.ConcurrentHashMap<ClassLoader, java.util.Optional<java.lang.reflect.Method>>()
     private val secondaryPanelItemTouchedRoots = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
     private val secondaryPanelObservedLists = Collections.newSetFromMap(WeakHashMap<ViewGroup, Boolean>())
-    @Volatile private var latestMainSliderOutlineRadius: Float = -1f
 
     /** 快速判断视图是否属于音量面板，避免在每次 setMiBackgroundStyle 时反复抓 JVM 全栈造成长按展开音量详细面板卡顿。 */
     private fun isVolumePanelSurfaceFast(view: View): Boolean {
@@ -11699,51 +11688,6 @@ class HyperSystemUiModule : XposedModule() {
         val extra = ((radiusPx - 20f * d).coerceAtLeast(0f) * 0.36f)
         if (deviceIcon.translationX != -extra) deviceIcon.translationX = -extra
         if (deviceIcon.translationY != extra) deviceIcon.translationY = extra
-    }
-
-    /**
-     * 亮度条与长按展开大亮度条外框圆角统一同步（仅同步外框圆角，不修改内部白色进度填充液面圆角）：
-     * - 仅 Hook setOutlineRadius / getOutlineRadius，确保内部白色进度条顶部保持原生平直形态。
-     */
-    private fun hookBrightnessExpandedSliderRadius(targetClass: Class<*>, preferences: SharedPreferences) {
-        val isDelegate = targetClass.name == BRIGHTNESS_PANEL_SLIDER_DELEGATE_CLASS
-        listOf("setOutlineRadius", "getOutlineRadius").forEach { methodName ->
-            runCatching {
-                val isGetter = methodName.startsWith("get")
-                val method = if (isGetter) targetClass.getMethod(methodName)
-                else targetClass.getMethod(methodName, Float::class.javaPrimitiveType)
-                hookDeoptimized(method).setExceptionMode(ExceptionMode.PROTECTIVE)
-                    .setId("brightness-expanded-slider:${targetClass.simpleName}#$methodName")
-                    .intercept { chain ->
-                        val target = chain.thisObject ?: return@intercept chain.proceed()
-                        if (controlRadiusDispatch.get() == 2) return@intercept chain.proceed()
-                        val settings = controlRadiusSettings(preferences)
-                        val view = controlRadiusView(target) ?: return@intercept chain.proceed()
-                        val density = view.resources.displayMetrics.density
-                        val syncedMain = latestMainSliderOutlineRadius.takeIf { it >= 0f }
-                        if (isGetter) {
-                            val original = chain.proceed() as? Float ?: return@intercept null
-                            syncedMain ?: adjustedControlCenterRadius(original, settings.sliders, density, settings.enabled)
-                        } else {
-                            val input = chain.getArg(0) as Float
-                            val targetRadius = syncedMain ?: resolveControlRadius(target, methodName, input, density, settings, 2)
-                            val previous = controlRadiusDispatch.get()
-                            controlRadiusDispatch.set(2)
-                            try {
-                                val res = chain.proceedWith(target, arrayOf(targetRadius))
-                                if (isDelegate) {
-                                    applySliderDrawableRadius(target, targetRadius, input)
-                                }
-                                res
-                            } finally {
-                                if (previous == null) controlRadiusDispatch.remove() else controlRadiusDispatch.set(previous)
-                            }
-                        }
-                    }
-            }.onFailure { error ->
-                HookModuleLogger.log(this, Log.DEBUG, TAG, "Brightness expanded slider hook unavailable: ${targetClass.simpleName}#$methodName", error)
-            }
-        }
     }
 
     /**
@@ -12050,6 +11994,15 @@ class HyperSystemUiModule : XposedModule() {
                     if (method.parameterCount == 0) {
                         // VolumePanelController's setter is empty; its getter supplies transition geometry.
                         val original = chain.proceed() as? Float ?: return@intercept null
+                        if (targetClass.name == SECONDARY_VOLUME_PANEL_CLASS && settings.enabled && settings.expandedPanelItem != 0) {
+                            val panelRoot = generateSequence(view.parent) { it.parent }
+                                .filterIsInstance<View>()
+                                .firstOrNull { p ->
+                                    val cn = p.javaClass.name
+                                    cn.endsWith("ExpandBlurFrameLayout") || cn.endsWith("VolumeBlurFrameLayout") || p.width > view.width * 2
+                                }
+                            panelRoot?.post { applySecondaryPanelItemRadii(panelRoot, settings) }
+                        }
                         adjustedControlCenterRadius(original, controlRadiusOffset(settings, category), density, settings.enabled)
                     } else {
                         val active = settings.enabled && controlRadiusOffset(settings, category) != 0
@@ -12066,21 +12019,8 @@ class HyperSystemUiModule : XposedModule() {
                                 adjustNativeMediaDeviceIconInset(target, view, radius)
                             }
                             if (category == 2) {
-                                if (targetClass.name == SLIDER_VIEW_HOLDER_CLASS && methodName == "setOutlineRadius") {
-                                    latestMainSliderOutlineRadius = radius
-                                }
                                 val originalRadius = synchronized(controlRadiusBaselines) { controlRadiusBaselines[target]?.get(methodName)?.originalRadius }
                                 applySliderDrawableRadius(target, radius, originalRadius)
-                                // 音量展开面板底部的「滑动定时」长条一并跟随「展开面板内部条圆角」
-                                if (targetClass.name == SECONDARY_VOLUME_PANEL_CLASS && settings.enabled && settings.expandedPanelItem != 0) {
-                                    val panelRoot = generateSequence(view.parent) { it.parent }
-                                        .filterIsInstance<View>()
-                                        .firstOrNull { p ->
-                                            val cn = p.javaClass.name
-                                            cn.endsWith("ExpandBlurFrameLayout") || cn.endsWith("VolumeBlurFrameLayout") || p.width > view.width * 2
-                                        }
-                                    panelRoot?.post { applySecondaryPanelItemRadii(panelRoot, settings) }
-                                }
                             }
                             result
                         } finally {
@@ -12261,7 +12201,6 @@ class HyperSystemUiModule : XposedModule() {
                     controlDrawableBaselines.getOrPut(drawable) { ControlCenterRadiusBaseline() }.remember(originalRadius, radius)
                 }
             }
-            updateControlOutline(view, radius, true)
             view.invalidateOutline()
         }
     }
@@ -12574,8 +12513,6 @@ class HyperSystemUiModule : XposedModule() {
             "miui.systemui.controlcenter.panel.main.recyclerview.ToggleSliderViewHolder"
         private const val BRIGHTNESS_PANEL_SLIDER_DELEGATE_CLASS =
             "miui.systemui.controlcenter.panel.secondary.brightness.BrightnessPanelSliderDelegate"
-        private const val BRIGHTNESS_PANEL_CONTROLLER_CLASS =
-            "miui.systemui.controlcenter.panel.secondary.brightness.BrightnessPanelController"
         private const val SECONDARY_PANEL_CONTROLLER_BASE_CLASS = "miui.systemui.controlcenter.panel.secondary.SecondaryPanelControllerBase"
         private const val SECONDARY_VOLUME_PANEL_CLASS =
             "miui.systemui.controlcenter.panel.secondary.volume.VolumePanelController"
