@@ -60,7 +60,18 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity-alias>
+        <activity
+            android:name=".VocabBookActivity"
+            android:exported="true"
+            android:label="@string/vocab_book_short_label"
+            android:icon="@drawable/ic_vocab_book"
+            android:roundIcon="@drawable/ic_vocab_book"
+            android:taskAffinity="btm.m.os4.systemuihook.vocab"
+            android:windowSoftInputMode="adjustResize" />
         <receiver
             android:name=".MediaNotificationActionReceiver"
             android:exported="false" />
@@ -106,6 +117,10 @@
         <provider
             android:name=".PersonalAssistantBackgroundProvider"
             android:authorities="${applicationId}.assistantbackground"
+            android:exported="true" />
+        <provider
+            android:name=".QuickSearchVocabProvider"
+            android:authorities="btm.m.os4.systemuihook.vocab"
             android:exported="true" />
     </application>
 </manifest>

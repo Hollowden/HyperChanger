@@ -14,8 +14,10 @@ internal class PersonalAssistantWallpaperHooks(
 ) {
     private val installed = mutableSetOf<String>()
     private var backgroundHooks: PersonalAssistantBackgroundHooks? = null
+    @Volatile private var effectiveSettings = PersonalAssistantSettings()
+    private var prefListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
 
-    fun install(classLoader: ClassLoader, preferences: SharedPreferences) {
+    private fun resolveEffectiveSettings(preferences: SharedPreferences): PersonalAssistantSettings {
         val settings = readPersonalAssistantSettings(preferences)
         // 开启「去除背景壁纸模糊」或将自定义模糊值调为 0 时，即使背景模式为「系统默认」，
         // 也自动启用纯净桌面壁纸底图：既避免透出桌面图标/小组件，又为同窗口 MiGlass 柔光玻璃提供真实采样底图。
@@ -25,8 +27,19 @@ internal class PersonalAssistantWallpaperHooks(
             settings.customBlurActive && settings.wallpaperBlurRadius == 0 -> 1
             else -> 0
         }
-        val effectiveSettings = settings.copy(backgroundMode = effectiveBackgroundMode)
-        if (!effectiveSettings.removeWallpaperBlur && !effectiveSettings.customBlurActive && effectiveBackgroundMode == 0) return
+        return settings.copy(backgroundMode = effectiveBackgroundMode)
+    }
+
+    fun install(classLoader: ClassLoader, preferences: SharedPreferences) {
+        effectiveSettings = resolveEffectiveSettings(preferences)
+        if (prefListener == null) {
+            prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+                if (key == null || key.startsWith("personal_assistant_")) {
+                    effectiveSettings = resolveEffectiveSettings(preferences)
+                    backgroundHooks?.updateSettings(effectiveSettings)
+                }
+            }.also { preferences.registerOnSharedPreferenceChangeListener(it) }
+        }
         for (name in listOf("blurView", "blurOverlayWindow")) {
             if (name in installed) continue
             runCatching {
@@ -38,13 +51,14 @@ internal class PersonalAssistantWallpaperHooks(
                 hookDeoptimized(method).setExceptionMode(ExceptionMode.PROTECTIVE)
                     .setId("hyperchanger:personal-assistant:wallpaper:$name")
                     .intercept { chain ->
+                        val cur = effectiveSettings
+                        if (!cur.removeWallpaperBlur && !cur.customBlurActive && cur.backgroundMode == 0) {
+                            return@intercept chain.proceed()
+                        }
                         val instance = chain.thisObject
                         val arg = chain.getArg(0) as Float
                         val replacing = backgroundHooks?.replacesBackground(instance) == true
                         if (replacing) {
-                            // 纯壁纸/自定义背景 ImageView 已完全覆盖底层且自行渲染模糊（去模糊时 RenderEffect=null 零开销）。
-                            // 离开负一屏（arg <= 0）时归零释放缓冲；在负一屏内确保 (int)(max * arg) >= 1，
-                            // 既省去原生 100px 冗余全屏模糊 GPU 功耗，又保活 HyperOS PassBlur/MiGlass 通道防止柔光玻璃变黑/闪黑。
                             if (arg <= 0.001f) {
                                 chain.proceed(arrayOf(0.0f))
                             } else if (name == "blurOverlayWindow") {
@@ -55,8 +69,7 @@ internal class PersonalAssistantWallpaperHooks(
                                 nativeMax.setFloat(instance, keepAliveMax)
                                 try { chain.proceed() } finally { nativeMax.setFloat(instance, originalMax) }
                             }
-                        } else if (effectiveSettings.removeWallpaperBlur) {
-                            // 兜底：若壁纸尚未加载完成，进入态同样确保 (int)(max * arg) >= 1 防止 MiGlass 柔光玻璃采样空缓冲变黑。
+                        } else if (cur.removeWallpaperBlur) {
                             if (arg <= 0.001f) {
                                 chain.proceed(arrayOf(0.0f))
                             } else if (name == "blurOverlayWindow") {
@@ -67,15 +80,14 @@ internal class PersonalAssistantWallpaperHooks(
                                 nativeMax.setFloat(instance, keepAliveMax)
                                 try { chain.proceed() } finally { nativeMax.setFloat(instance, originalMax) }
                             }
-                        } else if (effectiveSettings.customBlurActive) {
+                        } else if (cur.customBlurActive) {
                             val originalMax = nativeMax.getFloat(instance)
                             if (name == "blurOverlayWindow") {
-                                val target = effectiveSettings.windowBlurRadius(arg, originalMax)
+                                val target = cur.windowBlurRadius(arg, originalMax)
                                 val safe = if (arg > 0.001f && target < 1.0f) 1.0f else target
                                 chain.proceed(arrayOf(safe))
                             } else {
-                                // Keep native progress (including blur scale) while changing only its radius.
-                                val rawMax = effectiveSettings.wallpaperBlurRadius.toFloat()
+                                val rawMax = cur.wallpaperBlurRadius.toFloat()
                                 val targetMax = if (arg > 0.001f && rawMax * arg < 1.0f) {
                                     (1.5f / arg.coerceAtLeast(0.01f)).coerceAtMost(originalMax.coerceAtLeast(2f))
                                 } else rawMax
@@ -90,7 +102,7 @@ internal class PersonalAssistantWallpaperHooks(
                 HookModuleLogger.log(module, ModuleLog.WARN, TAG, "Could not install overlay wallpaper hook: $name", it)
             }
         }
-        if (effectiveBackgroundMode != 0 && installed.containsAll(listOf("blurView", "blurOverlayWindow")) && backgroundHooks == null) {
+        if (installed.containsAll(listOf("blurView", "blurOverlayWindow")) && backgroundHooks == null) {
             runCatching {
                 PersonalAssistantBackgroundHooks(module, hookDeoptimized, classLoader, effectiveSettings).also {
                     backgroundHooks = it

@@ -34,10 +34,14 @@ internal fun QuickSearchTranslatePage(back: () -> Unit) {
     var settings by remember(store) { mutableStateOf(store.settings) }
     var showCustomUrlDialog by remember { mutableStateOf(false) }
     var customUrlDraft by remember { mutableStateOf(settings.customSearchUrl) }
+    var vocabStats by remember { mutableStateOf(0 to 0) } // total to due
 
     LaunchedEffect(service) {
         service?.let { store.syncRemote(it) }
         settings = store.settings
+        val all = QuickSearchVocabStore.loadAll(context)
+        val now = System.currentTimeMillis()
+        vocabStats = all.size to all.count { it.isDue(now) }
     }
     fun update(transform: (QuickSearchTranslateSettings) -> QuickSearchTranslateSettings) {
         store.update(service, transform)
@@ -87,6 +91,26 @@ internal fun QuickSearchTranslatePage(back: () -> Unit) {
                         summary = tr("自动识别已安装的欧路词典（悬浮查词）与 DeepL（迷你翻译），一键无缝接力深度查阅。", "自动识别已安装的欧路词典（悬浮查词）与 DeepL（迷你翻译），一键无缝接力深度查阅。"),
                         checked = settings.showLocalAppShortcuts,
                         onCheckedChange = { v -> update { it.copy(showLocalAppShortcuts = v) } },
+                    )
+                }
+            }
+            item {
+                Group(tr("生词本与卡片背诵", "生词本与卡片背诵")) {
+                    SwitchPreference(
+                        title = tr("查英文单词自动加入生词本", "查英文单词自动加入生词本"),
+                        summary = tr("下拉搜索查过的英文单词与短语自动收录进生词本并统计查词次数，支持艾宾浩斯卡片翻转背诵。", "下拉搜索查过的英文单词与短语自动收录进生词本并统计查词次数，支持艾宾浩斯卡片翻转背诵。"),
+                        checked = settings.autoSaveVocab,
+                        onCheckedChange = { v -> update { it.copy(autoSaveVocab = v) } },
+                    )
+                    ArrowPreference(
+                        title = tr("打开生词本 / 卡片背诵", "打开生词本 / 卡片背诵"),
+                        summary = "共 ${vocabStats.first} 词 · 今日待复习 ${vocabStats.second} 词（含 3D 闪卡翻转与离线英语发音）",
+                        onClick = { VocabShortcutHelper.openVocabBook(context) },
+                    )
+                    ArrowPreference(
+                        title = tr("添加「生词本」快捷方式到桌面", "添加「生词本」快捷方式到桌面"),
+                        summary = tr("在桌面创建独立生词本图标，一键直达卡片背诵（也可长按 HyperChanger 图标拖出）。", "在桌面创建独立生词本图标，一键直达卡片背诵（也可长按 HyperChanger 图标拖出）。"),
+                        onClick = { VocabShortcutHelper.requestPinToLauncher(context) },
                     )
                 }
             }

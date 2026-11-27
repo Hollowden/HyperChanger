@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="quick_search_vocab_book"
+        android:enabled="true"
+        android:icon="@drawable/ic_vocab_book"
+        android:shortcutShortLabel="@string/vocab_book_short_label"
+        android:shortcutLongLabel="@string/vocab_book_long_label">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="btm.m.os4.systemuihook"
+            android:targetClass="btm.m.os4.systemuihook.VocabBookActivity" />
+    </shortcut>
+</shortcuts>

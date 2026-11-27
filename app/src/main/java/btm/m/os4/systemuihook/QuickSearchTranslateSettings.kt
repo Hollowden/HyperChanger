@@ -13,6 +13,7 @@ internal const val KEY_QUICK_SEARCH_TRANSLATE_LOCAL_APPS = "quick_search_transla
 internal const val KEY_QUICK_SEARCH_ENGINE_ID = "quick_search_translate_engine_id_v1"
 internal const val KEY_QUICK_SEARCH_CUSTOM_URL = "quick_search_translate_custom_url_v1"
 internal const val KEY_QUICK_SEARCH_BROWSER_MODE = "quick_search_translate_browser_mode_v1"
+internal const val KEY_QUICK_SEARCH_AUTO_SAVE_VOCAB = "quick_search_translate_auto_save_vocab_v1"
 
 internal enum class QuickSearchTranslateLanguage(
     val code: String,
@@ -76,6 +77,7 @@ internal data class QuickSearchTranslateSettings(
     val searchEngine: String = QuickSearchEngine.SYSTEM_DEFAULT.id,
     val customSearchUrl: String = "https://www.bing.com/search?q=%s",
     val browserMode: String = QuickSearchBrowserMode.SYSTEM_DEFAULT.id,
+    val autoSaveVocab: Boolean = true,
 ) {
     val language: QuickSearchTranslateLanguage
         get() = QuickSearchTranslateLanguage.fromCode(targetLanguage)
@@ -104,6 +106,7 @@ internal fun readQuickSearchTranslateSettings(p: SharedPreferences) = QuickSearc
     browserMode = QuickSearchBrowserMode.fromId(
         p.getString(KEY_QUICK_SEARCH_BROWSER_MODE, QuickSearchBrowserMode.SYSTEM_DEFAULT.id),
     ).id,
+    autoSaveVocab = p.getBoolean(KEY_QUICK_SEARCH_AUTO_SAVE_VOCAB, true),
 )
 
 internal class QuickSearchTranslateSettingsStore(private val local: SharedPreferences) {
@@ -151,6 +154,12 @@ internal class QuickSearchTranslateSettingsStore(private val local: SharedPrefer
                 remote.getString(KEY_QUICK_SEARCH_BROWSER_MODE, QuickSearchBrowserMode.SYSTEM_DEFAULT.id),
             )
         }
+        if (!local.contains(KEY_QUICK_SEARCH_AUTO_SAVE_VOCAB)) {
+            editor.putBoolean(
+                KEY_QUICK_SEARCH_AUTO_SAVE_VOCAB,
+                remote.getBoolean(KEY_QUICK_SEARCH_AUTO_SAVE_VOCAB, true),
+            )
+        }
         editor.apply()
         settings = readQuickSearchTranslateSettings(local)
         write(local)
@@ -173,6 +182,7 @@ internal class QuickSearchTranslateSettingsStore(private val local: SharedPrefer
             .putString(KEY_QUICK_SEARCH_ENGINE_ID, settings.searchEngine)
             .putString(KEY_QUICK_SEARCH_CUSTOM_URL, settings.customSearchUrl)
             .putString(KEY_QUICK_SEARCH_BROWSER_MODE, settings.browserMode)
+            .putBoolean(KEY_QUICK_SEARCH_AUTO_SAVE_VOCAB, settings.autoSaveVocab)
             .apply()
     }
 }

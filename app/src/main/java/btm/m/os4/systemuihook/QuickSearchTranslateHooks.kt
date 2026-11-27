@@ -86,10 +86,26 @@ internal class QuickSearchTranslateHooks(
     }
 
     @Volatile private var settings = QuickSearchTranslateSettings()
+    @Volatile private var softGlass = SoftGlassSettings(enabled = true).normalized()
     private var prefListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
 
     private companion object {
         const val EXTRA_HC_HANDLED = "hc_qsb_custom_search_handled"
+    }
+
+    private fun resolveCardSoftGlass(preferences: SharedPreferences): SoftGlassSettings {
+        val mode = SoftGlassUnifiedPolicy.readMode(preferences)
+        val base = if (mode == SoftGlassUnifiedMode.SYSTEM_DEFAULT) {
+            SoftGlassSettings(enabled = true)
+        } else {
+            readSoftGlassSettings(preferences)
+        }
+        return base.copy(
+            enabled = true,
+            backgroundBlur = 100,
+            backgroundScale = 100,
+            backgroundOpacity = 100,
+        ).normalized()
     }
 
     private fun findDeclaredMethodInHierarchy(
@@ -98,7 +114,7 @@ internal class QuickSearchTranslateHooks(
         vararg paramTypes: Class<*>,
     ): java.lang.reflect.Method? {
         var cur: Class<*>? = startClass
-        while (cur != null && cur != View::class.java && cur != Object::class.java) {
+        while (cur != null && cur != View::class.java && cur != Any::class.java) {
             runCatching { return cur.getDeclaredMethod(methodName, *paramTypes) }
             cur = cur.superclass
         }
@@ -108,10 +124,19 @@ internal class QuickSearchTranslateHooks(
     fun install(classLoader: ClassLoader, preferences: SharedPreferences) {
         if (installed) return
         settings = readQuickSearchTranslateSettings(preferences)
+        softGlass = resolveCardSoftGlass(preferences)
         if (prefListener == null) {
             prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
                 if (key == null || key.startsWith("quick_search_translate_")) {
                     settings = readQuickSearchTranslateSettings(preferences)
+                }
+                if (key == null || key.startsWith("soft_glass_") || key == KEY_SOFT_GLASS_UNIFIED_MODE) {
+                    softGlass = resolveCardSoftGlass(preferences)
+                    mainHandler.post {
+                        synchronized(controllers) {
+                            controllers.values.forEach { it.refreshMaterial() }
+                        }
+                    }
                 }
             }.also { preferences.registerOnSharedPreferenceChangeListener(it) }
         }
@@ -927,8 +952,16 @@ internal class QuickSearchTranslateHooks(
         }
         private val expandBtn = TextView(context)
         private val copyBtn = TextView(context)
+        private val vocabBtn = TextView(context)
+        private val openVocabBtn = TextView(context)
         private val eudicBtn = TextView(context)
         private val deeplBtn = TextView(context)
+        private val langPickerPanel = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        private val langPickerItems = LinkedHashMap<QuickSearchTranslateLanguage, TextView>()
+        private var currentWordSaved = false
 
         private fun currentInputText(): String {
             val visible = editTexts.firstOrNull { it.isShown }
@@ -951,6 +984,7 @@ internal class QuickSearchTranslateHooks(
                 bottomMargin = dp(10f)
             }
             root.addView(cardContainer, lp)
+            cardContainer.addOnLayoutChangeListener(cardLayoutListener)
             root.addOnAttachStateChangeListener(attachListener)
             if (root.isAttachedToWindow) {
                 root.viewTreeObserver.addOnPreDrawListener(preDrawListener)
@@ -1039,38 +1073,75 @@ internal class QuickSearchTranslateHooks(
             }
         }
 
+        private var lastAppliedGlassW = 0
+        private var lastAppliedGlassH = 0
+        private val cardLayoutListener = View.OnLayoutChangeListener { v, left, top, right, bottom, _, _, _, _ ->
+            val w = right - left
+            val h = bottom - top
+            if (v.visibility == View.VISIBLE && w > 0 && h > 0 && (w != lastAppliedGlassW || h != lastAppliedGlassH)) {
+                lastAppliedGlassW = w
+                lastAppliedGlassH = h
+                applyUnifiedGlassMaterial()
+            }
+        }
+
+        fun refreshMaterial() {
+            if (cardContainer.visibility == View.VISIBLE) {
+                applyCardSurface()
+            }
+        }
+
         fun dispose() {
             pendingRunnable?.let(mainHandler::removeCallbacks)
             pendingRunnable = null
             seq.incrementAndGet()
             runCatching { root.removeOnAttachStateChangeListener(attachListener) }
             runCatching { root.viewTreeObserver.removeOnPreDrawListener(preDrawListener) }
+            runCatching { cardContainer.removeOnLayoutChangeListener(cardLayoutListener) }
+            PortalGlassMaterial.clear(cardContainer)
             boundWatchers.forEach { (et, w) -> runCatching { et.removeTextChangedListener(w) } }
             boundWatchers.clear()
             runCatching { (cardContainer.parent as? ViewGroup)?.removeView(cardContainer) }
         }
 
+        private fun disablePassWindowBlur(view: View) {
+            runCatching {
+                View::class.java.getMethod("setPassWindowBlurEnabled", Boolean::class.javaPrimitiveType)
+                    .invoke(view, false)
+            }
+        }
+
+        private fun applyUnifiedGlassMaterial(): Boolean = runCatching {
+            // 关闭窗口穿透模糊，确保卡片采样背后已柔化的「搜索」界面而非穿透透出桌面图标
+            disablePassWindowBlur(cardContainer)
+            View::class.java.getMethod("setMiBackgroundBlurMode", Int::class.javaPrimitiveType)
+                .invoke(cardContainer, 1)
+            val tuned = softGlass.copy(
+                refractionBlur = maxOf(softGlass.refractionBlur, 84),
+            ).normalized()
+            PortalGlassMaterial.apply(cardContainer, tuned)
+            View::class.java.getMethod("setMiBackgroundBlurRadius", Int::class.javaPrimitiveType)
+                .invoke(cardContainer, 116)
+            true
+        }.getOrDefault(false)
+
         private fun applyCardSurface() {
-            // 小米下拉搜索页面无论系统深浅色均采用深色毛玻璃底图与白字，统一使用高对比深色磨砂玻璃避免透字且融入原生视觉
-            val bgColor = Color.argb(244, 24, 28, 38)
-            val strokeColor = Color.argb(52, 255, 255, 255)
+            cardContainer.clipToOutline = true
+            cardContainer.elevation = 0f
+            val glassApplied = applyUnifiedGlassMaterial()
+            // 柔雾清晰半透明玻璃底：既保留 OS4 42 槽位液态折射高光边框，又大幅提升文字对比度不晃眼
+            val bgColor = if (glassApplied) Color.argb(122, 20, 24, 36) else Color.argb(208, 24, 28, 38)
+            val strokeColor = if (glassApplied) Color.argb(46, 255, 255, 255) else Color.argb(56, 255, 255, 255)
             cardContainer.background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(22f).toFloat()
+                cornerRadius = dp(24f).toFloat()
                 setColor(bgColor)
-                setStroke(dp(0.8f).coerceAtLeast(1), strokeColor)
-            }
-            // 尽量启用 MIUI 原生高斯毛玻璃，不支持时自动平滑降级为半透明磨砂底
-            runCatching {
-                View::class.java.getMethod("setMiBackgroundBlurMode", Int::class.javaPrimitiveType)
-                    .invoke(cardContainer, 1)
-                View::class.java.getMethod("setMiBackgroundBlurRadius", Int::class.javaPrimitiveType)
-                    .invoke(cardContainer, dp(32f))
+                setStroke(dp(0.7f).coerceAtLeast(1), strokeColor)
             }
         }
 
         private fun pillBg(accent: Boolean = false): GradientDrawable {
-            val fill = if (accent) Color.argb(68, 94, 165, 255) else Color.argb(36, 255, 255, 255)
+            val fill = if (accent) Color.argb(82, 94, 165, 255) else Color.argb(42, 255, 255, 255)
             return GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(99f).toFloat()
@@ -1078,13 +1149,187 @@ internal class QuickSearchTranslateHooks(
             }
         }
 
+        private fun buildLangPickerPanel() {
+            langPickerPanel.removeAllViews()
+            langPickerItems.clear()
+            langPickerPanel.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(16f).toFloat()
+                setColor(Color.argb(86, 12, 16, 26))
+                setStroke(dp(0.6f).coerceAtLeast(1), Color.argb(38, 255, 255, 255))
+            }
+            langPickerPanel.setPadding(dp(8f), dp(8f), dp(8f), dp(8f))
+
+            val allLangs = QuickSearchTranslateLanguage.entries
+            allLangs.chunked(4).forEachIndexed { rowIdx, rowItems ->
+                val row = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                rowItems.forEachIndexed { colIdx, lang ->
+                    val itemView = TextView(context).apply {
+                        text = lang.shortLabel
+                        gravity = Gravity.CENTER
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                        typeface = Typeface.DEFAULT_BOLD
+                        setPadding(dp(6f), dp(6f), dp(6f), dp(6f))
+                        setOnClickListener {
+                            overrideLang = lang
+                            langPickerPanel.visibility = View.GONE
+                            refreshLangPickerHighlight(lang)
+                            if (lastQueryText.isNotBlank()) {
+                                triggerFetch(lastQueryText, lang)
+                            }
+                        }
+                    }
+                    langPickerItems[lang] = itemView
+                    row.addView(
+                        itemView,
+                        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                            if (colIdx > 0) marginStart = dp(6f)
+                        },
+                    )
+                }
+                langPickerPanel.addView(
+                    row,
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        if (rowIdx > 0) topMargin = dp(6f)
+                    },
+                )
+            }
+        }
+
+        private fun refreshLangPickerHighlight(selected: QuickSearchTranslateLanguage) {
+            langPickerItems.forEach { (lang, tv) ->
+                val active = lang == selected
+                tv.setTextColor(if (active) Color.WHITE else Color.rgb(212, 220, 234))
+                tv.background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(10f).toFloat()
+                    setColor(if (active) Color.argb(180, 46, 125, 255) else Color.argb(36, 255, 255, 255))
+                }
+            }
+        }
+
+        private fun toggleLanguagePicker() {
+            val cur = overrideLang ?: resolveTargetLanguage(lastQueryText, settings.language)
+            if (langPickerPanel.visibility == View.VISIBLE) {
+                langPickerPanel.visibility = View.GONE
+            } else {
+                refreshLangPickerHighlight(cur)
+                langPickerPanel.visibility = View.VISIBLE
+            }
+            adjustScrollMaxHeight()
+        }
+
+        private fun buildVocabJson(res: TranslationResult): String {
+            val entry = VocabEntry(
+                word = res.query.trim(),
+                ukPhone = res.ukPhone,
+                usPhone = res.usPhone,
+                examTags = res.examTags,
+                primaryTranslation = res.primaryTranslation,
+                meanings = res.meanings.map { if (it.pos.isNotBlank()) "${it.pos} ${it.definition}" else it.definition },
+                specialFields = res.specialFields.map { "[${it.major}] ${it.text}" },
+                phrases = res.phrases.map { "${it.headword} — ${it.trans}" },
+                examples = res.examples.map { "${it.source}\n${it.target}" },
+            )
+            return entry.toJson().toString()
+        }
+
+        private fun isAutoSavableEnglishWord(query: String): Boolean {
+            val q = query.trim()
+            if (q.length < 2 || q.length > 40) return false
+            if (q.count { it == ' ' } > 3) return false
+            var letters = 0
+            for (ch in q) {
+                when {
+                    ch in 'a'..'z' || ch in 'A'..'Z' -> letters++
+                    ch in '\u4e00'..'\u9fff' -> return false
+                }
+            }
+            return letters >= 2
+        }
+
+        private fun callVocabProvider(method: String, arg: String? = null, entryJson: String? = null): Bundle? = runCatching {
+            val uri = Uri.parse("content://$VOCAB_PROVIDER_AUTHORITY")
+            val extras = Bundle().apply {
+                if (entryJson != null) putString("entry_json", entryJson)
+                if (arg != null) putString("word", arg)
+            }
+            context.contentResolver.call(uri, method, arg, extras)
+        }.getOrNull()
+
+        private fun updateVocabButtonUi(saved: Boolean) {
+            currentWordSaved = saved
+            vocabBtn.text = if (saved) "★ 已存生词" else "☆ 存生词"
+            vocabBtn.setTextColor(if (saved) Color.rgb(255, 210, 102) else Color.rgb(218, 224, 236))
+            vocabBtn.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(99f).toFloat()
+                setColor(if (saved) Color.argb(72, 255, 190, 56) else Color.argb(42, 255, 255, 255))
+            }
+        }
+
+        private fun syncVocabForResult(res: TranslationResult, token: Int) {
+            val shouldAutoSave = settings.autoSaveVocab && isAutoSavableEnglishWord(res.query)
+            val json = if (shouldAutoSave) buildVocabJson(res) else null
+            worker.execute {
+                val saved = if (shouldAutoSave && json != null) {
+                    callVocabProvider("upsert", res.query, json)?.getBoolean("saved", false) == true
+                } else {
+                    callVocabProvider("contains", res.query)?.getBoolean("saved", false) == true
+                }
+                mainHandler.post {
+                    if (token == seq.get() && !isHostDestroyed()) {
+                        updateVocabButtonUi(saved)
+                    }
+                }
+            }
+        }
+
+        private fun toggleVocabSave() {
+            val res = lastResult ?: return
+            val willSave = !currentWordSaved
+            updateVocabButtonUi(willSave)
+            val json = if (willSave) buildVocabJson(res) else null
+            worker.execute {
+                val bundle = if (willSave) {
+                    callVocabProvider("upsert", res.query, json)
+                } else {
+                    callVocabProvider("remove", res.query)
+                }
+                val ok = bundle?.getBoolean("ok", false) == true
+                val finalSaved = bundle?.getBoolean("saved", willSave) ?: willSave
+                mainHandler.post {
+                    updateVocabButtonUi(if (ok) finalSaved else !willSave)
+                    val msg = when {
+                        !ok -> "同步生词本失败，请确认 HyperChanger 已允许后台调用"
+                        finalSaved -> "已加入生词本：${res.query}"
+                        else -> "已从生词本移除：${res.query}"
+                    }
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+        private fun launchVocabBook() {
+            val intent = Intent().apply {
+                setClassName("btm.m.os4.systemuihook", "btm.m.os4.systemuihook.VocabBookActivity")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching { context.startActivity(intent) }.onFailure {
+                Toast.makeText(context, "打开生词本失败", Toast.LENGTH_SHORT).show()
+            }
+        }
+
         private fun buildUi() {
             applyCardSurface()
             val textPrimary = Color.rgb(246, 248, 252)
-            val textSecondary = Color.rgb(184, 192, 208)
-            val accentColor = Color.rgb(118, 186, 255)
+            val textSecondary = Color.rgb(198, 206, 220)
+            val accentColor = Color.rgb(128, 192, 255)
 
-            // 1. 顶部栏：词头 + 目标语言快切 + 关闭
+            // 1. 顶部栏：词头 + 目标语言选择展开按钮 + 关闭
             val headerRow = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -1104,7 +1349,7 @@ internal class QuickSearchTranslateHooks(
                 typeface = Typeface.DEFAULT_BOLD
                 background = pillBg(accent = true)
                 setPadding(dp(10f), dp(4f), dp(10f), dp(4f))
-                setOnClickListener { cycleLanguage() }
+                setOnClickListener { toggleLanguagePicker() }
             }
             headerRow.addView(langChip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 marginStart = dp(8f)
@@ -1118,6 +1363,7 @@ internal class QuickSearchTranslateHooks(
                 setPadding(dp(9f), dp(4f), dp(9f), dp(4f))
                 setOnClickListener {
                     dismissedQuery = currentInputText().trim()
+                    langPickerPanel.visibility = View.GONE
                     cardContainer.visibility = View.GONE
                 }
             }
@@ -1125,6 +1371,15 @@ internal class QuickSearchTranslateHooks(
                 marginStart = dp(6f)
             })
             cardContainer.addView(headerRow)
+
+            // 1.5 内嵌目标语言选择面板（点击右上角「译→中文 ▾」顺滑展开/收起，一点直达不循环）
+            buildLangPickerPanel()
+            cardContainer.addView(
+                langPickerPanel,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(8f)
+                },
+            )
 
             // 2. 音标与考试标签行
             metaLine.apply {
@@ -1174,7 +1429,7 @@ internal class QuickSearchTranslateHooks(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ))
 
-            // 4. 底部操作栏：复制、展开详释、欧路查词、DeepL
+            // 4. 底部操作栏（水平可滑防拥挤）：存生词、展开详释、复制、欧路词典、DeepL、生词本
             fun styleAction(tv: TextView, label: String, accent: Boolean = false, onClick: () -> Unit) {
                 tv.apply {
                     text = label
@@ -1186,15 +1441,16 @@ internal class QuickSearchTranslateHooks(
                     setOnClickListener { onClick() }
                 }
             }
+            styleAction(vocabBtn, "☆ 存生词") { toggleVocabSave() }
+            styleAction(expandBtn, "展开详释", accent = true) {
+                expanded = !expanded
+                lastResult?.let { renderResult(it) }
+            }
             styleAction(copyBtn, "复制") {
                 val res = lastResult ?: return@styleAction
                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                 cm?.setPrimaryClip(ClipData.newPlainText("translation", res.primaryTranslation))
                 Toast.makeText(context, "已复制译文", Toast.LENGTH_SHORT).show()
-            }
-            styleAction(expandBtn, "展开详释", accent = true) {
-                expanded = !expanded
-                lastResult?.let { renderResult(it) }
             }
             styleAction(eudicBtn, "欧路词典", accent = true) {
                 val q = lastQueryText.ifBlank { lastResult?.query.orEmpty() }
@@ -1204,31 +1460,31 @@ internal class QuickSearchTranslateHooks(
                 val q = lastQueryText.ifBlank { lastResult?.query.orEmpty() }
                 if (q.isNotBlank()) launchDeepLLookup(context, q)
             }
+            styleAction(openVocabBtn, "生词本") { launchVocabBook() }
 
             val chipLp = { start: Int ->
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     marginStart = dp(start.toFloat())
                 }
             }
-            actionRow.addView(copyBtn, chipLp(0))
-            actionRow.addView(expandBtn, chipLp(8))
-            actionRow.addView(eudicBtn, chipLp(8))
-            actionRow.addView(deeplBtn, chipLp(8))
-            cardContainer.addView(actionRow, LinearLayout.LayoutParams(
+            actionRow.addView(vocabBtn, chipLp(0))
+            actionRow.addView(expandBtn, chipLp(7))
+            actionRow.addView(copyBtn, chipLp(7))
+            actionRow.addView(eudicBtn, chipLp(7))
+            actionRow.addView(deeplBtn, chipLp(7))
+            actionRow.addView(openVocabBtn, chipLp(7))
+
+            val actionScroll = android.widget.HorizontalScrollView(context).apply {
+                isHorizontalScrollBarEnabled = false
+                overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+                addView(actionRow)
+            }
+            cardContainer.addView(actionScroll, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ).apply {
                 topMargin = dp(8f)
             })
-        }
-
-        private fun cycleLanguage() {
-            val all = QuickSearchTranslateLanguage.entries
-            val cur = overrideLang ?: resolveTargetLanguage(lastQueryText, settings.language)
-            overrideLang = all[(cur.ordinal + 1) % all.size]
-            if (lastQueryText.isNotBlank()) {
-                triggerFetch(lastQueryText, overrideLang!!)
-            }
         }
 
         private fun onInputChanged(raw: String) {
@@ -1329,8 +1585,10 @@ internal class QuickSearchTranslateHooks(
             primaryView.text = "正在查询释义与翻译..."
             meaningsView.visibility = View.GONE
             academicView.visibility = View.GONE
+            vocabBtn.visibility = View.GONE
             expandBtn.visibility = View.GONE
             copyBtn.visibility = View.GONE
+            openVocabBtn.visibility = View.VISIBLE
             updateLocalAppButtons()
             cardContainer.visibility = View.VISIBLE
             cardContainer.bringToFront()
@@ -1344,8 +1602,10 @@ internal class QuickSearchTranslateHooks(
             primaryView.text = "暂未获取到在线释义，可直接点下方本机词典查阅"
             meaningsView.visibility = View.GONE
             academicView.visibility = View.GONE
+            vocabBtn.visibility = View.GONE
             expandBtn.visibility = View.GONE
             copyBtn.visibility = View.GONE
+            openVocabBtn.visibility = View.VISIBLE
             updateLocalAppButtons()
             cardContainer.visibility = View.VISIBLE
             cardContainer.bringToFront()
@@ -1451,9 +1711,13 @@ internal class QuickSearchTranslateHooks(
                 academicView.visibility = View.GONE
             }
 
+            vocabBtn.visibility = View.VISIBLE
+            openVocabBtn.visibility = View.VISIBLE
             copyBtn.visibility = View.VISIBLE
             expandBtn.visibility = if (res.hasAcademicDetails) View.VISIBLE else View.GONE
             expandBtn.text = if (expanded) "收起详释" else "展开学术详释"
+            updateVocabButtonUi(false)
+            syncVocabForResult(res, seq.get())
             updateLocalAppButtons()
             cardContainer.visibility = View.VISIBLE
             cardContainer.bringToFront()

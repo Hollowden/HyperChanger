@@ -30,7 +30,7 @@ internal class PersonalAssistantBackgroundHooks(
     private val module: XposedModule,
     private val hookDeoptimized: (Executable) -> HookBuilder,
     loader: ClassLoader,
-    private val settings: PersonalAssistantSettings,
+    @Volatile private var settings: PersonalAssistantSettings,
 ) {
     private val overlayClass = loader.loadClass("com.miui.personalassistant.core.overlay.AssistantOverlayWindow")
     private val adapterClass = loader.loadClass("com.miui.personalassistant.device.DeviceAdapter")
@@ -100,7 +100,18 @@ internal class PersonalAssistantBackgroundHooks(
         HookModuleLogger.log(module, ModuleLog.INFO, TAG, "Installed replacement background lifecycle")
     }
 
-    fun replacesBackground(adapter: Any?): Boolean = enabled && adapter != null &&
+    fun updateSettings(newSettings: PersonalAssistantSettings) {
+        settings = newSettings
+        main.post {
+            if (newSettings.backgroundMode == 0) {
+                states.values.mapNotNull { it.get() }.forEach { it.clearReplacement() }
+            } else {
+                states.values.mapNotNull { it.get() }.forEach { it.refresh(force = true) }
+            }
+        }
+    }
+
+    fun replacesBackground(adapter: Any?): Boolean = enabled && settings.backgroundMode != 0 && adapter != null &&
         states[overlayField.get(adapter)]?.get()?.let { it.ready && it.attached } == true
 
     private fun state(overlay: Any): Background? {
@@ -172,10 +183,22 @@ internal class PersonalAssistantBackgroundHooks(
             }.onFailure(::fallback)
         }
 
-        fun refresh() {
-            if (disposed || loading || (settings.backgroundMode == 2 && ready)) return
+        fun refresh(force: Boolean = false) {
+            if (disposed || settings.backgroundMode == 0) return
+            if (!force && (loading || (settings.backgroundMode == 2 && ready))) return
             loading = true
             requestBitmap(WeakReference(this), ++generation, app)
+        }
+
+        fun clearReplacement() {
+            ready = false
+            loading = false
+            generation++
+            image.alpha = 0f
+            image.visibility = View.INVISIBLE
+            image.setRenderEffect(null)
+            image.setImageDrawable(null)
+            reapplyNativeBlur()
         }
 
         fun accept(ticket: Int, result: Result<Bitmap?>) {

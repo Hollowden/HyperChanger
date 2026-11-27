@@ -1172,6 +1172,12 @@ class HyperSystemUiModule : XposedModule() {
             }.onFailure { error -> btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install QuickSearchBox translate hooks", error) }
             return
         }
+        if (param.packageName == "com.milink.service") {
+            runCatching {
+                CirculateWorldRadiusHooks.install(this, param.defaultClassLoader, getRemotePreferences(REMOTE_PREFERENCE_GROUP))
+            }.onFailure { error -> btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install CirculateWorld radius hooks", error) }
+            return
+        }
         if (param.packageName == SETTINGS_PACKAGE) {
             runCatching {
                 othersHooks.installSettingsFloatingSearchHooks(param, getRemotePreferences(REMOTE_PREFERENCE_GROUP))
@@ -1370,6 +1376,7 @@ class HyperSystemUiModule : XposedModule() {
                     }
                     if (param.packageName == SYSTEM_UI) {
                         lockscreenHooks.installBottomTextHooks(param.defaultClassLoader, preferences)
+                        lockscreenHooks.installBottomGestureLineHooks(param.defaultClassLoader, preferences)
                     }
                     if (param.packageName == SYSTEM_UI && !lockscreenWhiteBarHookInstalled) {
                         lockscreenWhiteBarHookInstalled =
@@ -4104,8 +4111,21 @@ class HyperSystemUiModule : XposedModule() {
         if (lockscreenBackdropContainers.contains(view)) return false
         if (isControlCenterTopButtonBackground(view) || expandedIslandMaterialApplying.get() == true || expandedIslandGlassSurfaces.contains(view)) return false
         if (view.tag == SHORTCUT_GLASS_TAG || view.tag == LOCKSCREEN_CAPSULE_MATERIAL_TAG) return false
-        val caller = if (isVolumePanelSurface(view)) ShadeMaterialHotPath.VOLUME
-            else ShadeMaterialHotPath.glassCaller()
+        if (isVolumePanelSurface(view)) {
+            volumePanelSurfaceRoots.add(view)
+            return volumeGlobalGlassSelected()
+        }
+        // O(1) 快速识别控制中心卡片（媒体卡片、融合设备中心入口条、顶部大按钮及所有控制中心插件视图），
+        // 既彻底避免因 MaterialBackgroundExt/BionicsStyle 深调用栈漏掉全局柔光玻璃调参导致背景偏深，又免去抓栈开销。
+        val viewClassName = view.javaClass.name
+        if (viewClassName == MEDIA_PANEL_CLASS ||
+            viewClassName == DEVICE_CENTER_ENTRY ||
+            viewClassName == TOP_BUTTONS_CLASS ||
+            viewClassName.startsWith("miui.systemui.controlcenter.")
+        ) {
+            return true
+        }
+        val caller = ShadeMaterialHotPath.glassCaller()
         if (caller == ShadeMaterialHotPath.VOLUME) {
             // Some anonymous volume views receive their first recipe before attachment.
             volumePanelSurfaceRoots.add(view)
@@ -11594,9 +11614,7 @@ class HyperSystemUiModule : XposedModule() {
             DEVICE_CENTER_ENTRY -> hookDeviceCenterOutline(targetClass, preferences)
             SLIDER_VIEW_HOLDER_CLASS -> {
                 hookUnifiedRadiusSetter(targetClass, "setOutlineRadius", 2, preferences)
-                hookUnifiedRadiusSetter(targetClass, "setProgressRadius", 2, preferences)
                 hookUnifiedRadiusSetter(targetClass, "getOutlineRadius", 2, preferences)
-                hookUnifiedRadiusSetter(targetClass, "getProgressRadius", 2, preferences)
             }
             BRIGHTNESS_PANEL_SLIDER_DELEGATE_CLASS,
             BRIGHTNESS_PANEL_CONTROLLER_CLASS -> {
@@ -11605,7 +11623,6 @@ class HyperSystemUiModule : XposedModule() {
             SECONDARY_VOLUME_PANEL_CLASS -> {
                 hookUnifiedRadiusSetter(targetClass, "getCornerRadius", 2, preferences)
                 hookUnifiedRadiusSetter(targetClass, "setCornerRadius", 2, preferences)
-                hookUnifiedRadiusSetter(targetClass, "setProgressRadius", 2, preferences)
             }
             "miui.systemui.controlcenter.qs.tileview.QSTileItemIconView" -> hookUnifiedRadiusSetter(targetClass, "setCornerRadius", 3, preferences)
             "miui.systemui.controlcenter.panel.main.media.MediaPlayerController\$MediaPlayerViewHolder" -> {
@@ -11631,8 +11648,8 @@ class HyperSystemUiModule : XposedModule() {
     private val mediaDeviceIconMethods = java.util.concurrent.ConcurrentHashMap<Class<*>, java.util.Optional<java.lang.reflect.Method>>()
     private val miBlurCompatOutlineMethods = java.util.concurrent.ConcurrentHashMap<ClassLoader, java.util.Optional<java.lang.reflect.Method>>()
     private val secondaryPanelItemTouchedRoots = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
+    private val secondaryPanelObservedLists = Collections.newSetFromMap(WeakHashMap<ViewGroup, Boolean>())
     @Volatile private var latestMainSliderOutlineRadius: Float = -1f
-    @Volatile private var latestMainSliderProgressRadius: Float = -1f
 
     /** 快速判断视图是否属于音量面板，避免在每次 setMiBackgroundStyle 时反复抓 JVM 全栈造成长按展开音量详细面板卡顿。 */
     private fun isVolumePanelSurfaceFast(view: View): Boolean {
@@ -11685,18 +11702,16 @@ class HyperSystemUiModule : XposedModule() {
     }
 
     /**
-     * 亮度条与长按展开大亮度条圆角统一同步：
-     * - 始终对齐控制中心主亮度条的实际外框/进度条圆角（含用户自定义圆角偏移）；
-     * - 同时覆盖 setOutlineRadius / setProgressRadius / getOutlineRadius / getProgressRadius。
+     * 亮度条与长按展开大亮度条外框圆角统一同步（仅同步外框圆角，不修改内部白色进度填充液面圆角）：
+     * - 仅 Hook setOutlineRadius / getOutlineRadius，确保内部白色进度条顶部保持原生平直形态。
      */
     private fun hookBrightnessExpandedSliderRadius(targetClass: Class<*>, preferences: SharedPreferences) {
         val isDelegate = targetClass.name == BRIGHTNESS_PANEL_SLIDER_DELEGATE_CLASS
-        listOf("setOutlineRadius", "setProgressRadius", "getOutlineRadius", "getProgressRadius").forEach { methodName ->
+        listOf("setOutlineRadius", "getOutlineRadius").forEach { methodName ->
             runCatching {
                 val isGetter = methodName.startsWith("get")
                 val method = if (isGetter) targetClass.getMethod(methodName)
                 else targetClass.getMethod(methodName, Float::class.javaPrimitiveType)
-                val isProgress = methodName.contains("Progress")
                 hookDeoptimized(method).setExceptionMode(ExceptionMode.PROTECTIVE)
                     .setId("brightness-expanded-slider:${targetClass.simpleName}#$methodName")
                     .intercept { chain ->
@@ -11705,11 +11720,7 @@ class HyperSystemUiModule : XposedModule() {
                         val settings = controlRadiusSettings(preferences)
                         val view = controlRadiusView(target) ?: return@intercept chain.proceed()
                         val density = view.resources.displayMetrics.density
-                        val syncedMain = if (isProgress) {
-                            latestMainSliderProgressRadius.takeIf { it >= 0f } ?: latestMainSliderOutlineRadius.takeIf { it >= 0f }
-                        } else {
-                            latestMainSliderOutlineRadius.takeIf { it >= 0f }
-                        }
+                        val syncedMain = latestMainSliderOutlineRadius.takeIf { it >= 0f }
                         if (isGetter) {
                             val original = chain.proceed() as? Float ?: return@intercept null
                             syncedMain ?: adjustedControlCenterRadius(original, settings.sliders, density, settings.enabled)
@@ -11836,8 +11847,8 @@ class HyperSystemUiModule : XposedModule() {
         val minItemWidthPx = (84f * density).toInt()
         val rootWidth = root.width
 
-        fun adjustDrawable(drawable: Drawable?, view: View): Float? {
-            drawable ?: return null
+        fun adjustDrawable(drawable: Drawable?, view: View, depth: Int = 0): Float? {
+            if (drawable == null || depth > 5) return null
             when (drawable) {
                 is GradientDrawable -> {
                     val orig = drawable.cornerRadius
@@ -11857,8 +11868,20 @@ class HyperSystemUiModule : XposedModule() {
                 is android.graphics.drawable.LayerDrawable -> {
                     var applied: Float? = null
                     for (i in 0 until drawable.numberOfLayers) {
-                        adjustDrawable(drawable.getDrawable(i), view)?.let { applied = it }
+                        adjustDrawable(drawable.getDrawable(i), view, depth + 1)?.let { applied = it }
                     }
+                    return applied
+                }
+                is android.graphics.drawable.DrawableWrapper -> {
+                    return adjustDrawable(drawable.drawable, view, depth + 1)
+                }
+                is android.graphics.drawable.DrawableContainer -> {
+                    var applied: Float? = null
+                    val state = drawable.constantState as? android.graphics.drawable.DrawableContainer.DrawableContainerState
+                    state?.children?.forEach { child ->
+                        adjustDrawable(child, view, depth + 1)?.let { applied = it }
+                    }
+                    adjustDrawable(drawable.current, view, depth + 1)?.let { applied = it }
                     return applied
                 }
                 else -> {
@@ -11890,7 +11913,7 @@ class HyperSystemUiModule : XposedModule() {
         }
 
         fun visit(v: View, depth: Int) {
-            if (depth > 8 || v.visibility == View.GONE) return
+            if (depth > 9 || v.visibility == View.GONE) return
             if (v !== root) {
                 val clsName = v.javaClass.name
                 val isExcludedWidget = v is android.widget.CompoundButton || v is android.widget.SeekBar ||
@@ -11900,11 +11923,12 @@ class HyperSystemUiModule : XposedModule() {
                 if (!isExcludedWidget && v.background != null) {
                     val w = v.width
                     val h = v.height
-                    // 匹配内部条目横条、WLAN/设备列表容器与「更多设置」按钮，排除小图标、分割线及与整面板同宽的顶层包装器。
+                    // 匹配内部条目横条（本机/耳机、滑动定时、SIM卡卡片、WLAN分组与条目、「更多设置」按钮），排除小图标、圆形按钮与整面板顶层包装器。
                     val isFullCoverLike = rootWidth > 0 && w >= (rootWidth * 0.96f).toInt() && v.top <= (4f * density).toInt() && h > (rootWidth * 0.6f).toInt()
-                    val looksLikeCardOrBar = !isFullCoverLike && (
+                    val isCircleButton = w > 0 && h > 0 && kotlin.math.abs(w - h) <= (8f * density).toInt() && h <= (68f * density).toInt()
+                    val looksLikeCardOrBar = !isFullCoverLike && !isCircleButton && (
                         (w <= 0 && h <= 0) ||
-                            (h >= minItemHeightPx && w >= maxOf(minItemWidthPx, (rootWidth * 0.45f).toInt()))
+                            (h >= minItemHeightPx && w >= maxOf(minItemWidthPx, (rootWidth * 0.42f).toInt()))
                         )
                     if (looksLikeCardOrBar) {
                         val appliedR = adjustDrawable(v.background, v)
@@ -11915,6 +11939,22 @@ class HyperSystemUiModule : XposedModule() {
                 }
             }
             if (v is ViewGroup) {
+                // 对异步填充的列表容器（WLAN 列表 / 媒体输出设备列表）监听子项动态挂载，避免加载延迟漏改圆角
+                if (active && v.javaClass.name.contains("RecyclerView", ignoreCase = true)) {
+                    val shouldHook = synchronized(secondaryPanelObservedLists) { secondaryPanelObservedLists.add(v) }
+                    if (shouldHook) {
+                        v.setOnHierarchyChangeListener(object : ViewGroup.OnHierarchyChangeListener {
+                            override fun onChildViewAdded(parent: View?, child: View?) {
+                                child?.post {
+                                    if (settings.enabled && settings.expandedPanelItem != 0) {
+                                        visit(child, depth + 1)
+                                    }
+                                }
+                            }
+                            override fun onChildViewRemoved(parent: View?, child: View?) = Unit
+                        })
+                    }
+                }
                 for (i in 0 until v.childCount) visit(v.getChildAt(i), depth + 1)
             }
         }
@@ -12026,12 +12066,21 @@ class HyperSystemUiModule : XposedModule() {
                                 adjustNativeMediaDeviceIconInset(target, view, radius)
                             }
                             if (category == 2) {
-                                if (targetClass.name == SLIDER_VIEW_HOLDER_CLASS) {
-                                    if (methodName == "setOutlineRadius") latestMainSliderOutlineRadius = radius
-                                    else if (methodName == "setProgressRadius") latestMainSliderProgressRadius = radius
+                                if (targetClass.name == SLIDER_VIEW_HOLDER_CLASS && methodName == "setOutlineRadius") {
+                                    latestMainSliderOutlineRadius = radius
                                 }
                                 val originalRadius = synchronized(controlRadiusBaselines) { controlRadiusBaselines[target]?.get(methodName)?.originalRadius }
                                 applySliderDrawableRadius(target, radius, originalRadius)
+                                // 音量展开面板底部的「滑动定时」长条一并跟随「展开面板内部条圆角」
+                                if (targetClass.name == SECONDARY_VOLUME_PANEL_CLASS && settings.enabled && settings.expandedPanelItem != 0) {
+                                    val panelRoot = generateSequence(view.parent) { it.parent }
+                                        .filterIsInstance<View>()
+                                        .firstOrNull { p ->
+                                            val cn = p.javaClass.name
+                                            cn.endsWith("ExpandBlurFrameLayout") || cn.endsWith("VolumeBlurFrameLayout") || p.width > view.width * 2
+                                        }
+                                    panelRoot?.post { applySecondaryPanelItemRadii(panelRoot, settings) }
+                                }
                             }
                             result
                         } finally {
@@ -12194,13 +12243,12 @@ class HyperSystemUiModule : XposedModule() {
 
     private fun applySliderDrawableRadius(target: Any?, radius: Float, originalRadius: Float? = null) {
         if (target == null) return
+        // 仅修改滑块外框容器（progressBg / vToggleSliderInner），绝不触碰内部白色进度条（progress）的顶边圆角
         val views = mutableListOf<View>()
         readField(target, "binding")?.let { binding ->
-            listOf("progressBg", "progress").forEach { field ->
-                (readField(binding, field) as? View)?.let(views::add)
-            }
+            (readField(binding, "progressBg") as? View)?.let(views::add)
         }
-        listOf("getVProgressBg", "getVProgress", "getVToggleSliderInner").forEach { methodName ->
+        listOf("getVProgressBg", "getVToggleSliderInner").forEach { methodName ->
             runCatching {
                 target.javaClass.methods.firstOrNull { it.name == methodName && it.parameterCount == 0 }
                     ?.invoke(target) as? View
@@ -12213,6 +12261,7 @@ class HyperSystemUiModule : XposedModule() {
                     controlDrawableBaselines.getOrPut(drawable) { ControlCenterRadiusBaseline() }.remember(originalRadius, radius)
                 }
             }
+            updateControlOutline(view, radius, true)
             view.invalidateOutline()
         }
     }

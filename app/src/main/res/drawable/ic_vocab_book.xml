@@ -1,0 +1,37 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 渐变深海蓝圆角卡片底 -->
+    <path android:pathData="M24,10 L84,10 A14,14 0 0,1 98,24 L98,84 A14,14 0 0,1 84,98 L24,98 A14,14 0 0,1 10,84 L10,24 A14,14 0 0,1 24,10 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="14"
+                android:startY="12"
+                android:endX="94"
+                android:endY="96"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#FF2E7DFF" />
+                <item android:offset="1.0" android:color="#FF4C49E8" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- 精致生词本轮廓 -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M34,26 L72,26 C75.3,26 78,28.7 78,32 L78,76 C78,79.3 75.3,82 72,82 L34,82 C31.8,82 30,80.2 30,78 L30,30 C30,27.8 31.8,26 34,26 Z" />
+    <!-- 左侧书脊高亮条 -->
+    <path
+        android:fillColor="#332E7DFF"
+        android:pathData="M36,26 L41,26 L41,82 L36,82 Z" />
+    <!-- 书签丝带 -->
+    <path
+        android:fillColor="#FFFFB020"
+        android:pathData="M62,26 L70,26 L70,44 L66,40 L62,44 Z" />
+    <!-- 字母 A 符号 -->
+    <path
+        android:fillColor="#FF2A5EE8"
+        android:pathData="M56.5,45 L62,45 L69.5,67 L64.8,67 L63.2,61.8 L55.1,61.8 L53.5,67 L49,67 L56.5,45 Z M56.3,58 L62,58 L59.15,49.2 L56.3,58 Z" />
+</vector>

@@ -3,4 +3,6 @@
     <string name="app_name">HyperChanger</string>
     <!-- Shown as the module description in the LSPosed module list. -->
     <string name="xposed_description" translatable="false">Shape HyperOS your way.</string>
+    <string name="vocab_book_short_label">生词本</string>
+    <string name="vocab_book_long_label">下拉搜索生词本</string>
 </resources>
