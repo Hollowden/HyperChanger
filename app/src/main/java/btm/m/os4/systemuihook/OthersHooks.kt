@@ -49,22 +49,23 @@ internal class OthersHooks(
     private val logTag: String,
 ) {
     private var googleQuickShareIslandInstalled = false
-    private val contactsDialerHooks = ContactsDialerHooks(module, hookDeoptimized, logTag)
-    private val portalHooks = PortalHooks(module, hookDeoptimized, logTag)
-    private val sidebarHooks = SidebarHooks(module, hookDeoptimized, logTag)
-    private val sidebarAppearanceHooks = SidebarAppearanceHooks(module, hookDeoptimized, logTag)
-    private val sidebarIconCountHooks = SidebarIconCountHooks(module, hookDeoptimized, logTag)
-    private val widgetGlassHooks = WidgetGlassHooks(module, hookDeoptimized, logTag)
-    private val personalAssistantWallpaperHooks = PersonalAssistantWallpaperHooks(module, hookDeoptimized)
-    private val videoToolboxHooks = VideoToolboxHooks(module)
-    private val powerBatteryHooks = PowerBatteryHooks(module, hookDeoptimized)
-    private val powerBatteryInfoHooks = PowerBatteryInfoHooks(module, hookDeoptimized)
-    private val hotspotTemperatureHooks = HotspotTemperatureHooks(module)
-    private val htmlViewerHooks = HtmlViewerHooks(module)
-    private val joyoseHooks = JoyoseHooks(module)
-    private val settingsFloatingSearchHooks = SettingsFloatingSearchHooks(module, hookDeoptimized)
-    private val settingsTitleBarBlurHooks = SettingsTitleBarBlurHooks(module, hookDeoptimized)
-    private val quickSearchTranslateHooks = QuickSearchTranslateHooks(module, hookDeoptimized, logTag)
+    @Volatile private var cachedModuleLabel: String? = null
+    private val contactsDialerHooks by lazy { ContactsDialerHooks(module, hookDeoptimized, logTag) }
+    private val portalHooks by lazy { PortalHooks(module, hookDeoptimized, logTag) }
+    private val sidebarHooks by lazy { SidebarHooks(module, hookDeoptimized, logTag) }
+    private val sidebarAppearanceHooks by lazy { SidebarAppearanceHooks(module, hookDeoptimized, logTag) }
+    private val sidebarIconCountHooks by lazy { SidebarIconCountHooks(module, hookDeoptimized, logTag) }
+    private val widgetGlassHooks by lazy { WidgetGlassHooks(module, hookDeoptimized, logTag) }
+    private val personalAssistantWallpaperHooks by lazy { PersonalAssistantWallpaperHooks(module, hookDeoptimized) }
+    private val videoToolboxHooks by lazy { VideoToolboxHooks(module) }
+    private val powerBatteryHooks by lazy { PowerBatteryHooks(module, hookDeoptimized) }
+    private val powerBatteryInfoHooks by lazy { PowerBatteryInfoHooks(module, hookDeoptimized) }
+    private val hotspotTemperatureHooks by lazy { HotspotTemperatureHooks(module) }
+    private val htmlViewerHooks by lazy { HtmlViewerHooks(module) }
+    private val joyoseHooks by lazy { JoyoseHooks(module) }
+    private val settingsFloatingSearchHooks by lazy { SettingsFloatingSearchHooks(module, hookDeoptimized) }
+    private val settingsTitleBarBlurHooks by lazy { SettingsTitleBarBlurHooks(module, hookDeoptimized) }
+    private val quickSearchTranslateHooks by lazy { QuickSearchTranslateHooks(module, hookDeoptimized, logTag) }
 
     fun installQuickSearchTranslateHooks(classLoader: ClassLoader, preferences: SharedPreferences) =
         quickSearchTranslateHooks.install(classLoader, preferences)

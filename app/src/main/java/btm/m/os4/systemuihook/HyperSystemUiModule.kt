@@ -181,38 +181,44 @@ class HyperSystemUiModule : XposedModule() {
             applicationContext = { systemUiApplicationContext },
         )
     }
-    private val notificationHooks = NotificationHooks(
-        module = this,
-        readInstanceField = ::readInstanceField,
-        findDynamicIslandField = ::findDynamicIslandField,
-        systemUiPackageName = SYSTEM_UI,
-        notificationSettingsManagerClassName = SYSTEM_UI_NOTIFICATION_SETTINGS_MANAGER_CLASS,
-        notificationRowInjectorClassName = EXPANDABLE_NOTIFICATION_ROW_INJECTOR_CLASS,
-        hideMiniWindowBarKey = KEY_HIDE_NOTIFICATION_MINI_WINDOW_BAR,
-        logTag = TAG,
-    )
-    private val lockscreenHooks = LockscreenHooks(this, TAG)
-    private val statusBarHooks = StatusBarHooks(
-        module = this,
-        hookDeoptimized = ::hookDeoptimized,
-        readInstanceField = ::readInstanceField,
-        readInheritedField = ::readInheritedField,
-        systemUiPackageName = SYSTEM_UI,
-        keepThemeKey = KEY_KEEP_SOFT_GLASS_AFTER_GLOBAL_THEME,
-        hideClockTextKey = KEY_HIDE_STATUS_BAR_CLOCK_TEXT,
-        mobileNetworkTypeModeKey = KEY_MOBILE_NETWORK_TYPE_MODE,
-        stackedMobileDualContainerId = stackedMobileDualContainerId,
-        logTag = TAG,
-        applicationContext = { systemUiApplicationContext },
-    )
-    private val systemUiHooks = SystemUiHooks(
-        module = this,
-        hookDeoptimized = ::hookDeoptimized,
-        findDynamicIslandField = ::findDynamicIslandField,
-        systemUiPluginPackageName = SYSTEM_UI_PLUGIN,
-        dynamicIslandBaseContentClass = DYNAMIC_ISLAND_BASE_CONTENT_CLASS,
-        logTag = TAG,
-    )
+    private val notificationHooks by lazy {
+        NotificationHooks(
+            module = this,
+            readInstanceField = ::readInstanceField,
+            findDynamicIslandField = ::findDynamicIslandField,
+            systemUiPackageName = SYSTEM_UI,
+            notificationSettingsManagerClassName = SYSTEM_UI_NOTIFICATION_SETTINGS_MANAGER_CLASS,
+            notificationRowInjectorClassName = EXPANDABLE_NOTIFICATION_ROW_INJECTOR_CLASS,
+            hideMiniWindowBarKey = KEY_HIDE_NOTIFICATION_MINI_WINDOW_BAR,
+            logTag = TAG,
+        )
+    }
+    private val lockscreenHooks by lazy { LockscreenHooks(this, TAG) }
+    private val statusBarHooks by lazy {
+        StatusBarHooks(
+            module = this,
+            hookDeoptimized = ::hookDeoptimized,
+            readInstanceField = ::readInstanceField,
+            readInheritedField = ::readInheritedField,
+            systemUiPackageName = SYSTEM_UI,
+            keepThemeKey = KEY_KEEP_SOFT_GLASS_AFTER_GLOBAL_THEME,
+            hideClockTextKey = KEY_HIDE_STATUS_BAR_CLOCK_TEXT,
+            mobileNetworkTypeModeKey = KEY_MOBILE_NETWORK_TYPE_MODE,
+            stackedMobileDualContainerId = stackedMobileDualContainerId,
+            logTag = TAG,
+            applicationContext = { systemUiApplicationContext },
+        )
+    }
+    private val systemUiHooks by lazy {
+        SystemUiHooks(
+            module = this,
+            hookDeoptimized = ::hookDeoptimized,
+            findDynamicIslandField = ::findDynamicIslandField,
+            systemUiPluginPackageName = SYSTEM_UI_PLUGIN,
+            dynamicIslandBaseContentClass = DYNAMIC_ISLAND_BASE_CONTENT_CLASS,
+            logTag = TAG,
+        )
+    }
     private val islandSmoothingHook by lazy { IslandSmoothingHook(this) }
     private val lockscreenFaceUnlockHook by lazy { LockscreenFaceUnlockHook(this) }
     private val unlockFocusAuthHook by lazy { UnlockFocusAuthHook(this) }
@@ -229,12 +235,14 @@ class HyperSystemUiModule : XposedModule() {
         }
     }
 
-    private val othersHooks = OthersHooks(
-        module = this,
-        hookDeoptimized = ::hookDeoptimized,
-        settingsResourcesLock = HyperSystemUiModule::class.java,
-        logTag = TAG,
-    )
+    private val othersHooks by lazy {
+        OthersHooks(
+            module = this,
+            hookDeoptimized = ::hookDeoptimized,
+            settingsResourcesLock = HyperSystemUiModule::class.java,
+            logTag = TAG,
+        )
+    }
 
 
 
@@ -3209,36 +3217,33 @@ class HyperSystemUiModule : XposedModule() {
                             arrayOf(View.GONE),
                         )
                     }
-                    val resourceName = runCatching {
-                        val id = view?.id ?: View.NO_ID
-                        if (id == View.NO_ID || id == 0) null else view?.resources?.getResourceEntryName(id)
-                    }.getOrNull()
+                    val resourceName = cachedResourceEntryName(view)
                     // 0 keeps SystemUI's original presentation, 1 replaces it with the
                     // independent label, and 2 hides the network type completely.
-                    val mobileNetworkTypeMode = preferences
-                        .getInt(KEY_MOBILE_NETWORK_TYPE_MODE, 0)
-                        .coerceIn(0, 2)
-                    val hideWifiStandard = preferences.getBoolean(KEY_HIDE_STATUS_BAR_WIFI_STANDARD, false)
-                    val hideClockText = preferences.getBoolean(KEY_HIDE_STATUS_BAR_CLOCK_TEXT, false)
-                    val hideNetworkActivity = preferences.getBoolean(KEY_HIDE_STATUS_BAR_NETWORK_ACTIVITY, false)
-                    val isIndependentMobileType = statusAllowed && statusBarHooks.isIndependentMobileTypeView(view)
                     val hideSecondaryMobileRoot = statusAllowed && statusBarHooks.isStackedSecondaryMobileRoot(view)
-                    val hideOriginalDualSignal =
-                        statusAllowed &&
-                        (resourceName == "mobile_signal" || resourceName == "mobile_signal_container") &&
-                        statusBarHooks.shouldHideSystemMobileSignal(view, preferences.getInt(KEY_MOBILE_SIGNAL_HIDE_MODE, 0))
-                    val forcedHidden =
-                        hideSecondaryMobileRoot || hideOriginalDualSignal ||
-                        (notificationsAllowed && resourceName == "mini_window_bar" &&
-                            preferences.getBoolean(KEY_HIDE_NOTIFICATION_MINI_WINDOW_BAR, false)) ||
-                        (statusAllowed && (((resourceName == "mobile_type" || resourceName == "mobile_type_single" ||
-                            resourceName == "mobile_special_5G") &&
-                            mobileNetworkTypeMode != 0 &&
-                            !(resourceName == "mobile_type_single" &&
-                                isIndependentMobileType && mobileNetworkTypeMode == 1)) ||
-                            (resourceName == "wifi_standard" && hideWifiStandard) ||
-                            (resourceName in setOf("wifi_activity", "mobile_left_mobile_inout") && hideNetworkActivity) ||
-                            (resourceName == "battery_text_digit_view" && hideClockText)))
+                    val forcedHidden = hideSecondaryMobileRoot || when (resourceName) {
+                        null -> false
+                        "mobile_signal", "mobile_signal_container" ->
+                            statusAllowed && statusBarHooks.shouldHideSystemMobileSignal(
+                                view,
+                                preferences.getInt(KEY_MOBILE_SIGNAL_HIDE_MODE, 0),
+                            )
+                        "mini_window_bar" ->
+                            notificationsAllowed && preferences.getBoolean(KEY_HIDE_NOTIFICATION_MINI_WINDOW_BAR, false)
+                        "mobile_type", "mobile_special_5G" ->
+                            statusAllowed && preferences.getInt(KEY_MOBILE_NETWORK_TYPE_MODE, 0).coerceIn(0, 2) != 0
+                        "mobile_type_single" -> {
+                            val mode = if (statusAllowed) preferences.getInt(KEY_MOBILE_NETWORK_TYPE_MODE, 0).coerceIn(0, 2) else 0
+                            statusAllowed && mode != 0 && !(mode == 1 && statusBarHooks.isIndependentMobileTypeView(view))
+                        }
+                        "wifi_standard" ->
+                            statusAllowed && preferences.getBoolean(KEY_HIDE_STATUS_BAR_WIFI_STANDARD, false)
+                        "wifi_activity", "mobile_left_mobile_inout" ->
+                            statusAllowed && preferences.getBoolean(KEY_HIDE_STATUS_BAR_NETWORK_ACTIVITY, false)
+                        "battery_text_digit_view" ->
+                            statusAllowed && preferences.getBoolean(KEY_HIDE_STATUS_BAR_CLOCK_TEXT, false)
+                        else -> false
+                    }
                     if (forcedHidden) {
                         chain.proceedWith(chain.thisObject, arrayOf(View.GONE))
                     } else {
@@ -3276,17 +3281,33 @@ class HyperSystemUiModule : XposedModule() {
         }
     }
 
+    private val cachedResourceEntryNames = WeakHashMap<Resources, HashMap<Int, String>>()
+
+    private fun cachedResourceEntryName(view: View?): String? {
+        if (view == null) return null
+        val id = view.id
+        if (id == View.NO_ID || id == 0) return null
+        val resources = view.resources ?: return null
+        synchronized(cachedResourceEntryNames) {
+            val map = cachedResourceEntryNames[resources]
+            if (map != null && map.containsKey(id)) {
+                return map[id]?.takeIf { it.isNotEmpty() }
+            }
+        }
+        val resolved = runCatching { resources.getResourceEntryName(id) }.getOrNull() ?: ""
+        synchronized(cachedResourceEntryNames) {
+            cachedResourceEntryNames.getOrPut(resources) { HashMap() }[id] = resolved
+        }
+        return resolved.takeIf { it.isNotEmpty() }
+    }
+
     private fun isControlCenterEditButtonView(view: View?): Boolean {
         if (view == null || view.id == View.NO_ID || ControlCenterTopButtonsPlacement.isBottomButtonsRow(view)) return false
-        return runCatching {
-            view.resources.getResourceEntryName(view.id) == "qs_customize_button"
-        }.getOrDefault(false)
+        return cachedResourceEntryName(view) == "qs_customize_button"
     }
 
     private fun logControlCenterEditButtonHidden(view: View?, source: String) {
-        val resourceName = runCatching {
-            view?.resources?.getResourceEntryName(view.id)
-        }.getOrNull() ?: "unknown"
+        val resourceName = cachedResourceEntryName(view) ?: "unknown"
         btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.INFO, TAG, "Hid control-center edit button view ($source, id=$resourceName)")
     }
 
@@ -10515,6 +10536,53 @@ class HyperSystemUiModule : XposedModule() {
                     preferences,
                 )
             }
+
+        // XML <shape><corners android:radius="@dimen/..."/> 读取走 TypedArray，不经过 Resources.getDimension*
+        // 仅当控制中心二级面板内部条圆角生效且命中的 resourceId 为已知 7 个 dimen 时介入，平时零开销直通。
+        runCatching {
+            hook(android.content.res.TypedArray::class.java.getMethod("getDimension", Int::class.javaPrimitiveType, Float::class.javaPrimitiveType))
+                .setExceptionMode(ExceptionMode.PROTECTIVE)
+                .setId("typed-array-cc-secondary-item-dim")
+                .intercept { chain ->
+                    val orig = chain.proceed() as Float
+                    val settings = controlRadiusSettings(preferences)
+                    if (!settings.enabled || settings.expandedPanelItem == 0 || !ModuleSafetyRuntime.allows(SafetySection.CONTROL_CENTER)) {
+                        return@intercept orig
+                    }
+                    val ta = chain.thisObject as? android.content.res.TypedArray ?: return@intercept orig
+                    val resId = runCatching { ta.getResourceId(chain.getArg(0) as Int, 0) }.getOrDefault(0)
+                    if (resId == 0) return@intercept orig
+                    val res = runCatching { ta.resources }.getOrNull() ?: return@intercept orig
+                    val name = res.entryName(resId)
+                    if (name != null && name in SECONDARY_PANEL_ITEM_DIMEN_NAMES) {
+                        val density = res.displayMetrics.density
+                        (orig + settings.expandedPanelItem * density).coerceAtLeast(0f)
+                    } else orig
+                }
+            listOf("getDimensionPixelSize", "getDimensionPixelOffset").forEach { methodName ->
+                hook(android.content.res.TypedArray::class.java.getMethod(methodName, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType))
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .setId("typed-array-cc-secondary-item-$methodName")
+                    .intercept { chain ->
+                        val orig = chain.proceed() as Int
+                        val settings = controlRadiusSettings(preferences)
+                        if (!settings.enabled || settings.expandedPanelItem == 0 || !ModuleSafetyRuntime.allows(SafetySection.CONTROL_CENTER)) {
+                            return@intercept orig
+                        }
+                        val ta = chain.thisObject as? android.content.res.TypedArray ?: return@intercept orig
+                        val resId = runCatching { ta.getResourceId(chain.getArg(0) as Int, 0) }.getOrDefault(0)
+                        if (resId == 0) return@intercept orig
+                        val res = runCatching { ta.resources }.getOrNull() ?: return@intercept orig
+                        val name = res.entryName(resId)
+                        if (name != null && name in SECONDARY_PANEL_ITEM_DIMEN_NAMES) {
+                            val density = res.displayMetrics.density
+                            ((orig + settings.expandedPanelItem * density).coerceAtLeast(0f) + 0.5f).toInt()
+                        } else orig
+                    }
+            }
+        }.onFailure { error ->
+            HookModuleLogger.log(this, Log.DEBUG, TAG, "TypedArray secondary item radius hook unavailable", error)
+        }
     }
 
     private val headsUpGlassDispatching = ThreadLocal<Boolean>()
@@ -11633,6 +11701,7 @@ class HyperSystemUiModule : XposedModule() {
     private val volumeSurfaceFastCache = WeakHashMap<View, Boolean>()
     private val secondaryAnimatingMethods = java.util.concurrent.ConcurrentHashMap<Class<*>, java.util.Optional<java.lang.reflect.Method>>()
     private val secondaryContentBgMethods = java.util.concurrent.ConcurrentHashMap<Class<*>, java.util.Optional<java.lang.reflect.Method>>()
+    private val secondaryPanelContainerMethods = java.util.concurrent.ConcurrentHashMap<Class<*>, java.util.Optional<java.lang.reflect.Method>>()
     private val secondarySmoothRadiusMethods = java.util.concurrent.ConcurrentHashMap<Class<*>, java.util.Optional<java.lang.reflect.Method>>()
     private val secondarySmoothGetRadiusMethods = java.util.concurrent.ConcurrentHashMap<Class<*>, java.util.Optional<java.lang.reflect.Method>>()
     private val mediaDeviceIconMethods = java.util.concurrent.ConcurrentHashMap<Class<*>, java.util.Optional<java.lang.reflect.Method>>()
@@ -11675,6 +11744,20 @@ class HyperSystemUiModule : XposedModule() {
             java.util.Optional.ofNullable(runCatching { cls.getMethod("getContentBg") }.getOrNull())
         }.orElse(null) ?: return null
         return runCatching { m.invoke(target) as? View }.getOrNull()
+    }
+
+    /** 解析二级展开面板真正的顶层内容容器（包含所有条目卡片、列表、滑动定时与「更多设置」按钮，而非空的 contentBg 背景层）。 */
+    private fun resolveSecondaryPanelContainer(target: Any): View? {
+        val m = secondaryPanelContainerMethods.computeIfAbsent(target.javaClass) { cls ->
+            java.util.Optional.ofNullable(
+                runCatching { cls.getMethod("getSecondaryPanelContainer") }.getOrNull()
+                    ?: runCatching { cls.getMethod("getContainer") }.getOrNull()
+            )
+        }.orElse(null)
+        val container = m?.let { runCatching { it.invoke(target) as? View }.getOrNull() }
+        if (container != null) return container
+        val bg = resolveSecondaryContentBg(target)
+        return (bg?.parent as? View) ?: bg
     }
 
     /** 媒体卡片大圆角时同步让原生右上角耳机（音频输出）图标向内缩进，避免贴近大圆角斜边。 */
@@ -11748,7 +11831,7 @@ class HyperSystemUiModule : XposedModule() {
                 }
         }.onFailure { HookModuleLogger.log(this, Log.DEBUG, TAG, "Secondary getContentBgRadius hook unavailable", it) }
 
-        listOf("updateContentBg", "onAnimComplete", "forceToShow").forEach { name ->
+        listOf("updateContentBg", "onAnimComplete", "forceToShow", "onShown").forEach { name ->
             targetClass.declaredMethods.filter { it.name == name }.forEach { m ->
                 runCatching {
                     hookDeoptimized(m).setExceptionMode(ExceptionMode.PROTECTIVE)
@@ -11756,21 +11839,29 @@ class HyperSystemUiModule : XposedModule() {
                         .intercept { chain ->
                             val result = chain.proceed()
                             val target = chain.thisObject ?: return@intercept result
-                            val view = resolveSecondaryContentBg(target) ?: return@intercept result
+                            val bgView = resolveSecondaryContentBg(target)
+                            val containerView = resolveSecondaryPanelContainer(target) ?: bgView ?: return@intercept result
                             val settings = controlRadiusSettings(preferences)
-                            if (settings.enabled && settings.expandedPanel != 0 && !isSecondaryPanelAnimating(target)) {
+                            if (bgView != null && settings.enabled && settings.expandedPanel != 0 && !isSecondaryPanelAnimating(target)) {
                                 val radius = readInstanceField(target, "contentBgRadius") as? Float
                                 if (radius != null) {
-                                    (view.background as? GradientDrawable)?.mutate()?.let { (it as GradientDrawable).cornerRadius = radius }
-                                    updateControlOutline(view, radius, true)
+                                    (bgView.background as? GradientDrawable)?.mutate()?.let { (it as GradientDrawable).cornerRadius = radius }
+                                    updateControlOutline(bgView, radius, true)
                                 }
                             }
                             val itemActive = settings.enabled && settings.expandedPanelItem != 0
                             val wasTouched = synchronized(secondaryPanelItemTouchedRoots) {
-                                secondaryPanelItemTouchedRoots.contains(view)
+                                secondaryPanelItemTouchedRoots.contains(containerView)
                             }
                             if (itemActive || wasTouched) {
-                                view.post { applySecondaryPanelItemRadii(view, settings) }
+                                containerView.post {
+                                    applySecondaryPanelItemRadii(containerView, controlRadiusSettings(preferences))
+                                }
+                                containerView.postDelayed({
+                                    if (containerView.isAttachedToWindow) {
+                                        applySecondaryPanelItemRadii(containerView, controlRadiusSettings(preferences))
+                                    }
+                                }, 220L)
                             }
                             result
                         }
@@ -11779,7 +11870,7 @@ class HyperSystemUiModule : XposedModule() {
         }
     }
 
-    /** 递归调整二级展开面板内部条目卡片（如本机/耳机设备条、WLAN 条目与列表卡片、SIM 卡卡片）及底部「更多设置」按钮圆角。 */
+    /** 递归调整二级展开面板内部条目卡片（本机/耳机设备条、音量滑动定时双长条、WLAN 条目与分组卡片、SIM 卡卡片）及底部「更多设置」按钮圆角。 */
     private fun applySecondaryPanelItemRadii(root: View, settings: ControlCenterRadiusSettings) {
         val offset = settings.expandedPanelItem
         val active = settings.enabled && offset != 0
@@ -11787,23 +11878,42 @@ class HyperSystemUiModule : XposedModule() {
             synchronized(secondaryPanelItemTouchedRoots) { secondaryPanelItemTouchedRoots.add(root) }
         }
         val density = root.resources.displayMetrics.density
-        val minItemHeightPx = (34f * density).toInt()
+        val minItemHeightPx = (32f * density).toInt()
         val minItemWidthPx = (84f * density).toInt()
         val rootWidth = root.width
 
-        fun adjustDrawable(drawable: Drawable?, view: View, depth: Int = 0): Float? {
+        fun knownFixedBaseDp(view: View): Float? {
+            val cn = view.javaClass.name
+            val idName = cachedResourceEntryName(view)
+            return when {
+                cn.endsWith("DetailPanelMoreButtonView") || idName == "more_button" -> 16f
+                cn.contains("VolumeTimer", ignoreCase = true) || cn.contains("TimerSeekBar", ignoreCase = true) -> 20f
+                idName != null && (idName.contains("miplay_device", ignoreCase = true) || idName.contains("device_item", ignoreCase = true)) -> 20f
+                else -> null
+            }
+        }
+
+        fun resolveRadiusForDrawable(drawable: Drawable, view: View, current: Float, fixedBaseDp: Float?): Float? {
+            val maxR = minOf(view.width, view.height).takeIf { it > 0 }?.div(2f) ?: 999f
+            if (fixedBaseDp != null) {
+                val basePx = fixedBaseDp * density
+                return if (active) (basePx + offset * density).coerceIn(0f, maxR) else basePx.coerceAtMost(maxR)
+            }
+            val hasBase = synchronized(controlDrawableBaselines) { controlDrawableBaselines.containsKey(drawable) }
+            if (!active && !hasBase) return null
+            if (current <= 0f && !hasBase) return null
+            return synchronized(controlDrawableBaselines) {
+                controlDrawableBaselines.getOrPut(drawable) { ControlCenterRadiusBaseline() }
+                    .resolve(current, offset, density, active)
+            }.coerceAtMost(maxR)
+        }
+
+        fun adjustDrawable(drawable: Drawable?, view: View, fixedBaseDp: Float?, depth: Int = 0): Float? {
             if (drawable == null || depth > 5) return null
             when (drawable) {
                 is GradientDrawable -> {
                     val orig = drawable.cornerRadius
-                    val hasBase = synchronized(controlDrawableBaselines) { controlDrawableBaselines.containsKey(drawable) }
-                    if (!active && !hasBase) return null
-                    if (orig <= 0f && !hasBase) return null
-                    val maxR = minOf(view.width, view.height).takeIf { it > 0 }?.div(2f) ?: 999f
-                    val r = synchronized(controlDrawableBaselines) {
-                        controlDrawableBaselines.getOrPut(drawable) { ControlCenterRadiusBaseline() }
-                            .resolve(orig, offset, density, active)
-                    }.coerceAtMost(maxR)
+                    val r = resolveRadiusForDrawable(drawable, view, orig, fixedBaseDp) ?: return null
                     if (kotlin.math.abs(orig - r) > 0.1f) {
                         (drawable.mutate() as GradientDrawable).cornerRadius = r
                     }
@@ -11812,20 +11922,20 @@ class HyperSystemUiModule : XposedModule() {
                 is android.graphics.drawable.LayerDrawable -> {
                     var applied: Float? = null
                     for (i in 0 until drawable.numberOfLayers) {
-                        adjustDrawable(drawable.getDrawable(i), view, depth + 1)?.let { applied = it }
+                        adjustDrawable(drawable.getDrawable(i), view, fixedBaseDp, depth + 1)?.let { applied = it }
                     }
                     return applied
                 }
                 is android.graphics.drawable.DrawableWrapper -> {
-                    return adjustDrawable(drawable.drawable, view, depth + 1)
+                    return adjustDrawable(drawable.drawable, view, fixedBaseDp, depth + 1)
                 }
                 is android.graphics.drawable.DrawableContainer -> {
                     var applied: Float? = null
                     val state = drawable.constantState as? android.graphics.drawable.DrawableContainer.DrawableContainerState
                     state?.children?.forEach { child ->
-                        adjustDrawable(child, view, depth + 1)?.let { applied = it }
+                        adjustDrawable(child, view, fixedBaseDp, depth + 1)?.let { applied = it }
                     }
-                    adjustDrawable(drawable.current, view, depth + 1)?.let { applied = it }
+                    adjustDrawable(drawable.current, view, fixedBaseDp, depth + 1)?.let { applied = it }
                     return applied
                 }
                 else -> {
@@ -11840,14 +11950,8 @@ class HyperSystemUiModule : XposedModule() {
                             runCatching { c.getMethod("getCornerRadius") }.getOrNull()
                         )
                     }.orElse(null)
-                    val hasBase = synchronized(controlDrawableBaselines) { controlDrawableBaselines.containsKey(drawable) }
-                    if (!active && !hasBase) return null
-                    val orig = runCatching { getM?.invoke(drawable) as? Float }.getOrNull() ?: (16f * density)
-                    val maxR = minOf(view.width, view.height).takeIf { it > 0 }?.div(2f) ?: 999f
-                    val r = synchronized(controlDrawableBaselines) {
-                        controlDrawableBaselines.getOrPut(drawable) { ControlCenterRadiusBaseline() }
-                            .resolve(orig, offset, density, active)
-                    }.coerceAtMost(maxR)
+                    val orig = runCatching { getM?.invoke(drawable) as? Float }.getOrNull() ?: (18f * density)
+                    val r = resolveRadiusForDrawable(drawable, view, orig, fixedBaseDp) ?: return null
                     if (kotlin.math.abs(orig - r) > 0.1f) {
                         runCatching { setM.invoke(drawable.mutate(), r) }
                     }
@@ -11857,40 +11961,57 @@ class HyperSystemUiModule : XposedModule() {
         }
 
         fun visit(v: View, depth: Int) {
-            if (depth > 9 || v.visibility == View.GONE) return
+            if (depth > 10 || v.visibility == View.GONE) return
+            val clsName = v.javaClass.name
+            val isTimerBar = clsName.contains("VolumeTimer", ignoreCase = true) || clsName.contains("TimerSeekBar", ignoreCase = true)
             if (v !== root) {
-                val clsName = v.javaClass.name
-                val isExcludedWidget = v is android.widget.CompoundButton || v is android.widget.SeekBar ||
-                    v is android.widget.ImageView ||
-                    clsName.contains("Switch", ignoreCase = true) || clsName.contains("Slider", ignoreCase = true) ||
-                    clsName.contains("ProgressBar", ignoreCase = true)
-                if (!isExcludedWidget && v.background != null) {
+                val isExcludedWidget = !isTimerBar && (
+                    v is android.widget.CompoundButton ||
+                        v is android.widget.SeekBar ||
+                        v is android.widget.ImageView ||
+                        clsName.contains("Switch", ignoreCase = true) ||
+                        clsName.contains("SlidingButton", ignoreCase = true) ||
+                        clsName.contains("ToggleSlider", ignoreCase = true) ||
+                        clsName.contains("VolumeColumn", ignoreCase = true) ||
+                        clsName.contains("ProgressBar", ignoreCase = true)
+                    )
+                if (!isExcludedWidget) {
                     val w = v.width
                     val h = v.height
-                    // 匹配内部条目横条（本机/耳机、滑动定时、SIM卡卡片、WLAN分组与条目、「更多设置」按钮），排除小图标、圆形按钮与整面板顶层包装器。
-                    val isFullCoverLike = rootWidth > 0 && w >= (rootWidth * 0.96f).toInt() && v.top <= (4f * density).toInt() && h > (rootWidth * 0.6f).toInt()
-                    val isCircleButton = w > 0 && h > 0 && kotlin.math.abs(w - h) <= (8f * density).toInt() && h <= (68f * density).toInt()
-                    val looksLikeCardOrBar = !isFullCoverLike && !isCircleButton && (
-                        (w <= 0 && h <= 0) ||
-                            (h >= minItemHeightPx && w >= maxOf(minItemWidthPx, (rootWidth * 0.42f).toInt()))
+                    val fixedBase = knownFixedBaseDp(v)
+                    val isFullPanelBg = rootWidth > 0 && w >= (rootWidth * 0.96f).toInt() && v.top <= (4f * density).toInt() && h > (rootWidth * 0.6f).toInt()
+                    val isCircleButton = !isTimerBar && w > 0 && h > 0 && kotlin.math.abs(w - h) <= (8f * density).toInt() && h <= (68f * density).toInt()
+                    val looksLikeCardOrBar = isTimerBar || fixedBase != null || (
+                        !isFullPanelBg && !isCircleButton && (
+                            (w <= 0 && h <= 0) ||
+                                (h >= minItemHeightPx && w >= maxOf(minItemWidthPx, (rootWidth * 0.42f).toInt()))
+                            )
                         )
                     if (looksLikeCardOrBar) {
-                        val appliedR = adjustDrawable(v.background, v)
+                        var appliedR = adjustDrawable(v.background, v, fixedBase)
+                        if (isTimerBar && v is android.widget.SeekBar) {
+                            adjustDrawable(v.progressDrawable, v, fixedBase ?: 20f)?.let { appliedR = it }
+                            if (appliedR == null) {
+                                val maxR = minOf(w, h).takeIf { it > 0 }?.div(2f) ?: 999f
+                                appliedR = ((20f + if (active) offset else 0) * density).coerceIn(0f, maxR)
+                            }
+                        }
                         if (appliedR != null) {
-                            updateControlOutline(v, appliedR, active)
+                            updateControlOutline(v, appliedR!!, active)
                         }
                     }
                 }
             }
             if (v is ViewGroup) {
-                // 对异步填充的列表容器（WLAN 列表 / 媒体输出设备列表）监听子项动态挂载，避免加载延迟漏改圆角
-                if (active && v.javaClass.name.contains("RecyclerView", ignoreCase = true)) {
+                // 对异步填充的列表容器（WLAN 列表 / 移动数据列表 / 媒体输出设备列表）监听子项动态挂载，避免加载延迟漏改圆角
+                if (active && (clsName.contains("RecyclerView", ignoreCase = true) || v is android.widget.AbsListView || clsName.contains("QSDetailItems", ignoreCase = true))) {
                     val shouldHook = synchronized(secondaryPanelObservedLists) { secondaryPanelObservedLists.add(v) }
                     if (shouldHook) {
                         v.setOnHierarchyChangeListener(object : ViewGroup.OnHierarchyChangeListener {
                             override fun onChildViewAdded(parent: View?, child: View?) {
                                 child?.post {
-                                    if (settings.enabled && settings.expandedPanelItem != 0) {
+                                    val latest = controlCenterRadiusRuntime?.settings ?: settings
+                                    if (latest.enabled && latest.expandedPanelItem != 0) {
                                         visit(child, depth + 1)
                                     }
                                 }
@@ -12112,9 +12233,17 @@ class HyperSystemUiModule : XposedModule() {
             "notification_item_bg_radius" -> SafetySection.NOTIFICATIONS
             "status_bar_clock_size_new", "status_bar_padding_end", "status_bar_padding_start",
             "status_bar_height", "status_bar_padding_top" -> SafetySection.STATUS_BAR
+            in SECONDARY_PANEL_ITEM_DIMEN_NAMES -> SafetySection.CONTROL_CENTER
             else -> null
         }
         if (section != null && !ModuleSafetyRuntime.allows(section)) return null
+        if (name != null && name in SECONDARY_PANEL_ITEM_DIMEN_NAMES) {
+            val radiusSettings = controlRadiusSettings(preferences)
+            if (radiusSettings.enabled && radiusSettings.expandedPanelItem != 0) {
+                return (originalDp + radiusSettings.expandedPanelItem).coerceAtLeast(0f)
+            }
+            return null
+        }
         val layout = volumeGlassRuntime?.layout ?: VolumePanelLayoutPreferences.read(preferences)
         volumePanelLayoutDimensionDp(name, originalDp, layout)?.let { return it }
         if (!preferences.getBoolean(KEY_VOLUME_PANEL_MATERIAL_ENABLED, true) &&
@@ -12561,6 +12690,15 @@ class HyperSystemUiModule : XposedModule() {
             "miui.systemui.dynamicisland.event.IslandStateCallbackController"
         private const val DYNAMIC_ISLAND_SOURCE_PACKAGE_KEY = "miui.source.pkg"
         private val SLIDER_PART_IDS = setOf("progress_bg")
+        private val SECONDARY_PANEL_ITEM_DIMEN_NAMES = setOf(
+            "detail_panel_more_button_corner_radius",
+            "selector_qs_control_miplay_device_item_bg_radius",
+            "miplay_view_bg_radius",
+            "miui_volume_timer_corner_radius",
+            "miui_volume_timer_corner_radius_volume_expanded",
+            "miui_volume_countdown_radius",
+            "cc_detail_list_corner_radius",
+        )
         private val SHADE_BACKGROUND_IDS = setOf(
             "shade_background",
             "notification_panel_background",

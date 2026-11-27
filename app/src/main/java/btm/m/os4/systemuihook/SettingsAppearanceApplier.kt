@@ -831,6 +831,7 @@ object SettingsAppearanceApplier {
             host.minimumHeight = SettingsAppearanceApplier.tutorialDp(context, 211)
             view.visibility = View.VISIBLE
             originalChildVisibility.forEach { (child, _) -> child.visibility = View.INVISIBLE }
+            spacer?.setOnLongClickListener { view.toggleBackgroundByLongPress() }
             attachAnimationSync()
             syncCardAnimation()
             val original = spacerLayoutParams ?: return
@@ -848,7 +849,11 @@ object SettingsAppearanceApplier {
             host.removeView(view)
             host.background = originalHostBackground
             originalChildVisibility.forEach { (child, visibility) -> child.visibility = visibility }
-            spacer?.let { view -> spacerLayoutParams?.let { view.layoutParams = it } }
+            spacer?.let { targetSpacer ->
+                targetSpacer.setOnLongClickListener(null)
+                targetSpacer.isLongClickable = false
+                spacerLayoutParams?.let { targetSpacer.layoutParams = it }
+            }
         }
 
         private fun attachAnimationSync() {

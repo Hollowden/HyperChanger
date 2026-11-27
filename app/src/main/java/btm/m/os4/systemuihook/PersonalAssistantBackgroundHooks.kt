@@ -30,7 +30,7 @@ internal class PersonalAssistantBackgroundHooks(
     private val module: XposedModule,
     private val hookDeoptimized: (Executable) -> HookBuilder,
     loader: ClassLoader,
-    @Volatile private var settings: PersonalAssistantSettings,
+    private val settings: PersonalAssistantSettings,
 ) {
     private val overlayClass = loader.loadClass("com.miui.personalassistant.core.overlay.AssistantOverlayWindow")
     private val adapterClass = loader.loadClass("com.miui.personalassistant.device.DeviceAdapter")
@@ -100,18 +100,7 @@ internal class PersonalAssistantBackgroundHooks(
         HookModuleLogger.log(module, ModuleLog.INFO, TAG, "Installed replacement background lifecycle")
     }
 
-    fun updateSettings(newSettings: PersonalAssistantSettings) {
-        settings = newSettings
-        main.post {
-            if (newSettings.backgroundMode == 0) {
-                states.values.mapNotNull { it.get() }.forEach { it.clearReplacement() }
-            } else {
-                states.values.mapNotNull { it.get() }.forEach { it.refresh(force = true) }
-            }
-        }
-    }
-
-    fun replacesBackground(adapter: Any?): Boolean = enabled && settings.backgroundMode != 0 && adapter != null &&
+    fun replacesBackground(adapter: Any?): Boolean = enabled && adapter != null &&
         states[overlayField.get(adapter)]?.get()?.let { it.ready && it.attached } == true
 
     private fun state(overlay: Any): Background? {
@@ -148,7 +137,6 @@ internal class PersonalAssistantBackgroundHooks(
             isFocusable = false
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             alpha = 0f
-            visibility = View.INVISIBLE
             // A strong owner while attached, without a global Window/Context reference.
             tag = this@Background
         }
@@ -166,12 +154,6 @@ internal class PersonalAssistantBackgroundHooks(
             progress = assistantBackgroundProgress(value)
             if (!ready || disposed) return
             runCatching {
-                if (progress <= 0.001f) {
-                    if (image.alpha != 0f) image.alpha = 0f
-                    if (image.visibility != View.INVISIBLE) image.visibility = View.INVISIBLE
-                    return
-                }
-                if (image.visibility != View.VISIBLE) image.visibility = View.VISIBLE
                 val adapter = adapterRef.get() ?: return
                 val nativeProgress = assistantBackgroundProgress(progress, (offset.invoke(adapter) as Number).toFloat())
                 val radius = settings.replacementBlurRadius(nativeProgress, (maxRadius.invoke(adapter) as Number).toFloat())
@@ -179,26 +161,14 @@ internal class PersonalAssistantBackgroundHooks(
                     image.setRenderEffect(if (radius > 0f) RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP) else null)
                     lastBlur = radius
                 }
-                if (image.alpha != progress) image.alpha = progress
+                image.alpha = progress
             }.onFailure(::fallback)
         }
 
-        fun refresh(force: Boolean = false) {
-            if (disposed || settings.backgroundMode == 0) return
-            if (!force && (loading || (settings.backgroundMode == 2 && ready))) return
+        fun refresh() {
+            if (disposed || loading || (settings.backgroundMode == 2 && ready)) return
             loading = true
             requestBitmap(WeakReference(this), ++generation, app)
-        }
-
-        fun clearReplacement() {
-            ready = false
-            loading = false
-            generation++
-            image.alpha = 0f
-            image.visibility = View.INVISIBLE
-            image.setRenderEffect(null)
-            image.setImageDrawable(null)
-            reapplyNativeBlur()
         }
 
         fun accept(ticket: Int, result: Result<Bitmap?>) {
