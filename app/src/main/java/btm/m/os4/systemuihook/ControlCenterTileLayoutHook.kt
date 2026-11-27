@@ -484,22 +484,63 @@ internal class ControlCenterTileLayoutHook(private val module: XposedModule) {
                         }
                     }
                 }
+                val fromContent = call(snapshot, "getFromContent")
+                val toContent = call(snapshot, "getToContent")
+                val toMetaInfo = call(snapshot, "getToMetaInfo")
+                val metaLeft = if (toMetaInfo != null && toContent != null) {
+                    val locDiff = (call(toMetaInfo, "getLocLeft") as Number).toFloat() -
+                        (call(toContent, "getLocLeft") as Number).toFloat()
+                    val leftVal = (call(toMetaInfo, "getLeft") as Number).toFloat()
+                    if (locDiff != 0f || leftVal == 0f) locDiff else leftVal
+                } else 0f
+                val metaTop = if (toMetaInfo != null && toContent != null) {
+                    val locDiff = (call(toMetaInfo, "getLocTop") as Number).toFloat() -
+                        (call(toContent, "getLocTop") as Number).toFloat()
+                    val topVal = (call(toMetaInfo, "getTop") as Number).toFloat()
+                    if (locDiff != 0f || topVal == 0f) locDiff else topVal
+                } else 0f
+
+                // 计算子 View 相对 root（fromContent）的恒定局部矩形，再换算到 meta_data_info 坐标系；
+                // 彻底避免展开态调用 mapRect(..., progParent) 时把展开卡片与主控制中心的窗口高度差算进去导致收起错位。
+                fun localRectInMeta(child: View?): RectF? {
+                    if (child == null || child.width <= 0 || child.height <= 0) return null
+                    val r = android.graphics.Rect(0, 0, child.width, child.height)
+                    val mapped = (root as? ViewGroup)?.let { rootGroup ->
+                        runCatching {
+                            rootGroup.offsetDescendantRectToMyCoords(child, r)
+                            true
+                        }.getOrDefault(false)
+                    } ?: false
+                    if (mapped) {
+                        return RectF(
+                            r.left - metaLeft,
+                            r.top - metaTop,
+                            r.right - metaLeft,
+                            r.bottom - metaTop,
+                        )
+                    }
+                    if (fromContent != null) {
+                        val loc = IntArray(2)
+                        child.getLocationInWindow(loc)
+                        val fcL = (call(fromContent, "getLocLeft") as Number).toFloat()
+                        val fcT = (call(fromContent, "getLocTop") as Number).toFloat()
+                        val l = (loc[0] - fcL) - metaLeft
+                        val t = (loc[1] - fcT) - metaTop
+                        return RectF(l, t, l + child.width, t + child.height)
+                    }
+                    return null
+                }
+
                 val progress = mediaProgress[root]?.get()
                 val expanded = call(delegate, "getProgressContainerView") as? View
                 val endProg = call(snapshot, "getToProgressContainer")
-                val progParent = expanded?.parent as? View
-                val progStart = if (progress != null && progParent != null) {
-                    mapRect(root, RectF(progress.left.toFloat(), progress.top.toFloat(), progress.right.toFloat(), progress.bottom.toFloat()), progParent)
-                } else null
+                val progStart = localRectInMeta(progress)
                 val progEnd = endProg?.let(::snapshotRect)
 
                 val device = call(delegate, "getDeviceIconView") as? View
                 val sourceDev = find(root, "device_icon")
                 val devVisible = !settings.mediaSourceIconHidden && sourceDev?.visibility == View.VISIBLE
-                val devParent = device?.parent as? View
-                val devStart = if (devVisible && sourceDev != null && devParent != null) {
-                    mapRect(root, RectF(sourceDev.left.toFloat(), sourceDev.top.toFloat(), sourceDev.right.toFloat(), sourceDev.bottom.toFloat()), devParent)
-                } else null
+                val devStart = if (devVisible) localRectInMeta(sourceDev) else null
 
                 cached = TransitionFrameCache(
                     snapshotRef = WeakReference(snapshot),
@@ -532,13 +573,13 @@ internal class ControlCenterTileLayoutHook(private val module: XposedModule) {
             if (expanded != null && pStart != null && pEnd != null) {
                 val left = pStart.left + (pEnd.left - pStart.left) * fraction
                 val top = pStart.top + (pEnd.top - pStart.top) * fraction
-                val w = (pStart.width() + (pEnd.width() - pStart.width()) * fraction)
-                val h = (pStart.height() + (pEnd.height() - pStart.height()) * fraction)
+                val w = (pStart.width() + (pEnd.width() - pStart.width()) * clamped).coerceAtLeast(1f)
+                val h = (pStart.height() + (pEnd.height() - pStart.height()) * clamped).coerceAtLeast(1f)
                 val targetW = pEnd.width().coerceAtLeast(1f)
                 val targetH = pEnd.height().coerceAtLeast(1f)
                 expanded.pivotX = 0f; expanded.pivotY = 0f
-                expanded.scaleX = w / targetW
-                expanded.scaleY = h / targetH
+                expanded.scaleX = (w / targetW).coerceAtLeast(0.01f)
+                expanded.scaleY = (h / targetH).coerceAtLeast(0.01f)
                 val x = left.roundToInt(); val y = top.roundToInt()
                 layoutIfChanged(expanded, x, y, x + targetW.roundToInt(), y + targetH.roundToInt())
                 if (expanded.alpha != 1f) expanded.alpha = 1f
@@ -1230,30 +1271,32 @@ internal class ControlCenterTileLayoutHook(private val module: XposedModule) {
             runCatching {
                 val loader = bar.javaClass.classLoader ?: return@runCatching
                 val blurCompat = Class.forName("miui.systemui.util.MiBlurCompat", false, loader)
-                val opened = blurCompat
-                    .getMethod("getBackgroundMaterialOpenedInDefaultTheme", Context::class.java)
-                    .invoke(null, miPlayCtx) as? Boolean ?: false
-                if (opened) {
+                // 关闭会漂白未播放轨道的 CC_DETAIL_PANEL_MORE_BUTTON 混色与柔光玻璃材质，
+                // 统一采用与展开态媒体面板一致的通透中深灰未播放轨道色。
+                runCatching {
                     blurCompat.getMethod("setMiViewBlurModeCompat", View::class.java, Int::class.javaPrimitiveType)
-                        .invoke(null, bar, 2)
-                    val tokenClass = Class.forName("miui.systemui.util.MiuiColorBlendToken", false, loader)
-                    val tokenInst = tokenClass.getField("INSTANCE").get(null)
-                    val colors = tokenClass.getMethod("getCC_DETAIL_PANEL_MORE_BUTTON_BLEND_COLORS").invoke(tokenInst)
-                    val setBlend = blurCompat.methods.firstOrNull {
-                        it.name == "setMiBackgroundBlendColors" && it.parameterCount == 2
-                    }
-                    if (setBlend != null && colors != null) {
-                        setBlend.invoke(null, bar, colors)
+                        .invoke(null, bar, 0)
+                }
+                val trackColor = colorRes(
+                    miPlayCtx,
+                    "miplay_media_progress_bar_background_primary_color",
+                    0x4D1E1E1E,
+                ).let { c ->
+                    // 若系统资源色偏亮浅灰（RGB 亮度 > 140），统一压成展开态同款通透深灰
+                    val r = Color.red(c); val g = Color.green(c); val b = Color.blue(c)
+                    val lum = (r * 299 + g * 587 + b * 114) / 1000
+                    if (lum > 140) 0x4D1E1E1E else c
+                }
+                bar.javaClass.methods.firstOrNull { it.name == "setBackgroundPrimaryColor" }?.let { m ->
+                    runCatching {
+                        when (m.parameterCount) {
+                            1 -> m.invoke(bar, trackColor)
+                            2 -> m.invoke(bar, trackColor, trackColor)
+                        }
                     }
                 }
-                val tokensKt = Class.forName("com.android.systemui.miplay.material.MiPlayMaterialTokensKt", false, loader)
-                val timelineToken = tokensKt.getMethod("getTimeLineSeekBarToken").invoke(null)
-                val materialExt = Class.forName("miui.systemui.ui.material.MaterialBackgroundExt", false, loader)
-                val setMaterial = materialExt.methods.firstOrNull {
-                    it.name == "setMaterialBackground" && it.parameterCount == 3
-                }
-                if (setMaterial != null && timelineToken != null) {
-                    setMaterial.invoke(null, bar, timelineToken, false)
+                (bar.progressDrawable as? android.graphics.drawable.LayerDrawable)?.let { ld ->
+                    ld.findDrawableByLayerId(android.R.id.background)?.mutate()?.setTint(trackColor)
                 }
             }
         }
@@ -1266,8 +1309,17 @@ internal class ControlCenterTileLayoutHook(private val module: XposedModule) {
         private fun applySeekBarColors(bar: SeekBar, active: Boolean) {
             val fg = if (active) seekBarFgActiveColor else Color.TRANSPARENT
             val fgDisable = if (active) seekBarFgDisableColor else Color.TRANSPARENT
+            val bgTrack = 0x4D1E1E1E
             runCatching { call(bar, "setForegroundPrimaryColor", fg) }
             runCatching { call(bar, "setForegroundPrimaryDisableColor", fgDisable) }
+            bar.javaClass.methods.firstOrNull { it.name == "setBackgroundPrimaryColor" }?.let { m ->
+                runCatching {
+                    when (m.parameterCount) {
+                        1 -> m.invoke(bar, bgTrack)
+                        2 -> m.invoke(bar, bgTrack, bgTrack)
+                    }
+                }
+            }
         }
 
         fun preferredHeightPx(): Int {
@@ -1336,7 +1388,7 @@ internal class ControlCenterTileLayoutHook(private val module: XposedModule) {
             val state = cachedState ?: Triple(0f, 0L, 0L)
             val barH = 4f * density
             val barTop = 1f * density
-            paint.color = 0x33ffffff
+            paint.color = 0x4D1E1E1E
             canvas.drawRoundRect(RectF(0f, barTop, width.toFloat(), barTop + barH), barH, barH, paint)
             paint.color = 0xe6ffffff.toInt()
             canvas.drawRoundRect(RectF(0f, barTop, width * state.first, barTop + barH), barH, barH, paint)

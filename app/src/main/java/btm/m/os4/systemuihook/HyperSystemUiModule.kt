@@ -10781,6 +10781,55 @@ class HyperSystemUiModule : XposedModule() {
                 btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.DEBUG, TAG, "Deferred corner-radius target unavailable: $className", error)
             }
         }
+        installControlCenterHideDynamicIslandHook(classLoader, preferences)
+    }
+
+    private val dynamicIslandCcHiddenControllers = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<Any, Boolean>()))
+    private val dynamicIslandCcHookedClasses = Collections.synchronizedSet(HashSet<Class<*>>())
+
+    private fun installControlCenterHideDynamicIslandHook(classLoader: ClassLoader, preferences: SharedPreferences) {
+        if (!ModuleSafetyRuntime.allows(SafetySection.CONTROL_CENTER)) return
+        runCatching {
+            val vcClass = classLoader.loadClass("miui.systemui.dynamicisland.window.DynamicIslandWindowViewController")
+            if (!dynamicIslandCcHookedClasses.add(vcClass)) return
+            val ccExpandedMethod = vcClass.getDeclaredMethod("controlCenterExpanded", Boolean::class.javaPrimitiveType).apply { isAccessible = true }
+            val getWindowState = vcClass.getMethod("getWindowState")
+            val notifAppearanceMethod = runCatching {
+                vcClass.getDeclaredMethod("notificationAppearance", Boolean::class.javaPrimitiveType).apply { isAccessible = true }
+            }.getOrNull()
+            hookDeoptimized(ccExpandedMethod)
+                .setExceptionMode(ExceptionMode.PROTECTIVE)
+                .setId("cc-hide-dynamic-island:control-center-expanded")
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    val controller = chain.thisObject ?: return@intercept result
+                    val expanded = chain.getArg(0) as? Boolean ?: return@intercept result
+                    val enabled = ModuleSafetyRuntime.allows(SafetySection.CONTROL_CENTER) &&
+                        preferences.getBoolean(KEY_CONTROL_CENTER_HIDE_DYNAMIC_ISLAND, false)
+                    val shouldApply = if (expanded) enabled else dynamicIslandCcHiddenControllers.remove(controller)
+                    if (!shouldApply) return@intercept result
+                    if (expanded) dynamicIslandCcHiddenControllers.add(controller)
+                    runCatching {
+                        val windowState = getWindowState.invoke(controller)
+                        val notifFlow = windowState?.javaClass?.getMethod("getNotificationAppearance")?.invoke(windowState)
+                        // 优先直接写入原生 notificationAppearance 状态流，既触发原版丝滑临时隐藏动画，又不受第三方通知中心拦截开关影响
+                        val setValueMethod = notifFlow?.javaClass?.methods?.firstOrNull { m ->
+                            m.parameterCount == 1 && (m.name == "setValue" || m.name == "i")
+                        }
+                        if (setValueMethod != null) {
+                            setValueMethod.invoke(notifFlow, expanded)
+                        } else {
+                            notifAppearanceMethod?.invoke(controller, expanded)
+                        }
+                    }.onFailure { err ->
+                        HookModuleLogger.log(this, Log.DEBUG, TAG, "Could not toggle dynamic island on control-center expand", err)
+                    }
+                    result
+                }
+            HookModuleLogger.log(this, Log.INFO, TAG, "Installed control-center auto-hide dynamic island hook")
+        }.onFailure { error ->
+            HookModuleLogger.log(this, Log.DEBUG, TAG, "DynamicIslandWindowViewController unavailable for control-center hide hook", error)
+        }
     }
 
     private fun installThirdPartyWallpaperDepthHook(
@@ -11718,6 +11767,7 @@ class HyperSystemUiModule : XposedModule() {
             "miui.systemui.controlcenter.qs.tileview.QSTileItemIconView" -> hookUnifiedRadiusSetter(targetClass, "setCornerRadius", 3, preferences)
             "miui.systemui.controlcenter.panel.main.media.MediaPlayerController\$MediaPlayerViewHolder" -> {
                 hookUnifiedRadiusSetter(targetClass, "setCornerRadius", 1, preferences)
+                hookUnifiedRadiusSetter(targetClass, "getCornerRadius", 1, preferences)
             }
             SECONDARY_PANEL_CONTROLLER_BASE_CLASS -> {
                 hookSecondaryPanelRadiusAndItems(targetClass, preferences)
@@ -12235,10 +12285,17 @@ class HyperSystemUiModule : XposedModule() {
                     val view = controlRadiusView(target) ?: return@intercept chain.proceed()
                     val density = view.resources.displayMetrics.density
                     if (method.parameterCount == 0) {
-                        // VolumePanelController's setter is empty; its getter supplies transition geometry.
-                        // 绝不在此高频 getter 中遍历 View 树或 post 刷圆角，避免长按音量条展开动画掉帧。
+                        // VolumePanelController's setter is empty; MediaPlayerViewHolder writes its radius via setter.
+                        // 使用 resolveControlRadius 与 setter 共享基准，避免重复叠加同时保证动画收起终点圆角与真实卡片完全一致。
                         val original = chain.proceed() as? Float ?: return@intercept null
-                        adjustedControlCenterRadius(original, controlRadiusOffset(settings, category), density, settings.enabled)
+                        if (targetClass.name == SECONDARY_VOLUME_PANEL_CLASS) {
+                            adjustedControlCenterRadius(original, controlRadiusOffset(settings, category), density, settings.enabled)
+                        } else {
+                            val active = settings.enabled && controlRadiusOffset(settings, category) != 0
+                            val hadBaseline = synchronized(controlRadiusBaselines) { controlRadiusBaselines[target]?.containsKey("setCornerRadius") == true }
+                            if (!active && !hadBaseline) original
+                            else resolveControlRadius(target, "setCornerRadius", original, density, settings, category)
+                        }
                     } else {
                         val active = settings.enabled && controlRadiusOffset(settings, category) != 0
                         val hadBaseline = synchronized(controlRadiusBaselines) { controlRadiusBaselines[target]?.containsKey(methodName) == true }

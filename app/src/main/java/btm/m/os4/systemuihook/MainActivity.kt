@@ -8723,6 +8723,17 @@ private fun Status(
                         updateAdjustment { it.copy(controlCenterDetailListEdgeFade = enabled) }
                     },
                 )
+                SwitchPreference(
+                    title = tr("cc_hide_dynamic_island_title", "进入控制中心时自动隐藏超级岛"),
+                    summary = tr(
+                        "cc_hide_dynamic_island_summary",
+                        "下拉控制中心时自动临时收起顶部媒体岛 / 超级岛，退出控制中心后恢复，避免媒体岛实时动画拖慢控制中心媒体卡片缩放。",
+                    ),
+                    checked = adjustmentSettings.controlCenterHideDynamicIsland,
+                    onCheckedChange = { enabled ->
+                        updateAdjustment { it.copy(controlCenterHideDynamicIsland = enabled) }
+                    },
+                )
                 EditableSliderPreference(
                     title = tr("controlCenterHeaderHeight", "自定义控制中心顶栏高度"),
                     value = headerHeightSlider,

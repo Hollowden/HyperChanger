@@ -7,67 +7,93 @@ import android.os.Build
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
-import java.lang.reflect.Method
-import java.util.Optional
 import java.util.WeakHashMap
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * 为控制中心二级展开详情面板（WLAN、蓝牙、移动数据等）中的滚动列表提供顶部与底部边缘虚化渐隐，
- * 用硬件加速 AGSL 柔和虚化 + Alpha 羽化替代生硬的边界裁切；在最顶/最底静止时自动退回清晰，绝不误糊完整卡片。
+ * 为控制中心二级展开详情面板（WLAN、蓝牙、移动数据等）中的滚动列表提供硬件加速渐进模糊 + 边缘羽化渐隐：
+ * - 使用 13-tap 双环圆盘渐进高斯模糊 + 顶部/底部彻底归零的平滑 Alpha 渐隐，完全融化生硬的上下裁切线；
+ * - 直接基于子 View 像素级越界量与 OnPreDrawListener 实时自愈守护，滚动/惯性回弹/异步加载全程紧贴不消失；
+ * - 列表停在最顶或最底且无内容越界时，对应边缘自动恢复完全清晰，绝不误糊完整卡片。
  */
 internal object ControlCenterDetailListEdgeFade {
-    private const val FADE_HEIGHT_DP = 36f
-    private const val RAMP_DISTANCE_DP = 24f
+    private const val FADE_HEIGHT_DP = 46f
+    private const val DEAD_EDGE_DP = 5f
+    private const val RAMP_DISTANCE_DP = 26f
+    private const val MAX_BLUR_DP = 6.0f
 
     private const val EDGE_FADE_AGSL = """
 uniform shader content;
 uniform float height;
 uniform float fadePx;
+uniform float deadEdgePx;
+uniform float maxBlurPx;
 uniform float topStrength;
 uniform float bottomStrength;
 
-half4 sampleSoft(float2 coord, float blurAmt) {
-    if (blurAmt <= 0.05) return content.eval(coord);
-    half4 c = content.eval(coord) * 0.36;
-    c += content.eval(coord + float2(0.0, -blurAmt)) * 0.20;
-    c += content.eval(coord + float2(0.0,  blurAmt)) * 0.20;
-    c += content.eval(coord + float2(-blurAmt * 0.7, 0.0)) * 0.12;
-    c += content.eval(coord + float2( blurAmt * 0.7, 0.0)) * 0.12;
+half4 sampleBlur(float2 coord, float r) {
+    if (r <= 0.25) return content.eval(coord);
+    float r1 = r * 0.50;
+    float d1 = r1 * 0.7071;
+    float d2 = r * 0.7071;
+    half4 c = content.eval(coord) * 0.20;
+    // 内环 4 点
+    c += content.eval(coord + float2( 0.0, -r1)) * 0.09;
+    c += content.eval(coord + float2( 0.0,  r1)) * 0.09;
+    c += content.eval(coord + float2(-r1,  0.0)) * 0.08;
+    c += content.eval(coord + float2( r1,  0.0)) * 0.08;
+    // 外环 8 点
+    c += content.eval(coord + float2( 0.0, -r))  * 0.07;
+    c += content.eval(coord + float2( 0.0,  r))  * 0.07;
+    c += content.eval(coord + float2(-r,   0.0)) * 0.05;
+    c += content.eval(coord + float2( r,   0.0)) * 0.05;
+    c += content.eval(coord + float2(-d2, -d2))  * 0.055;
+    c += content.eval(coord + float2( d2, -d2))  * 0.055;
+    c += content.eval(coord + float2(-d2,  d2))  * 0.055;
+    c += content.eval(coord + float2( d2,  d2))  * 0.055;
     return c;
 }
 
 half4 main(float2 coord) {
-    float f = max(fadePx, 1.0);
-    float topT = clamp(coord.y / f, 0.0, 1.0);
-    float bottomT = clamp((height - coord.y) / f, 0.0, 1.0);
-    float topAlpha = mix(1.0, smoothstep(0.0, 1.0, topT), topStrength);
-    float bottomAlpha = mix(1.0, smoothstep(0.0, 1.0, bottomT), bottomStrength);
+    float span = max(fadePx - deadEdgePx, 1.0);
+    float topT = clamp((coord.y - deadEdgePx) / span, 0.0, 1.0);
+    float bottomT = clamp(((height - coord.y) - deadEdgePx) / span, 0.0, 1.0);
+
+    // 二次平滑曲线，在边缘最后 deadEdgePx 内彻底归零，消除硬裁切线
+    float topCurve = topT * topT * (3.0 - 2.0 * topT);
+    float bottomCurve = bottomT * bottomT * (3.0 - 2.0 * bottomT);
+
+    float topAlpha = mix(1.0, topCurve, topStrength);
+    float bottomAlpha = mix(1.0, bottomCurve, bottomStrength);
     float alpha = topAlpha * bottomAlpha;
-    if (alpha >= 0.999) return content.eval(coord);
-    float blurAmt = (1.0 - alpha) * 4.5;
-    return sampleSoft(coord, blurAmt) * half(alpha);
+
+    if (alpha >= 0.998) return content.eval(coord);
+    if (alpha <= 0.002) return half4(0.0);
+
+    float blurFactor = pow(1.0 - alpha, 1.15);
+    half4 blurred = sampleBlur(coord, blurFactor * maxBlurPx);
+    return blurred * half(alpha);
 }
 """
 
     private class Binding(
-        val view: View,
-        val scrollListener: ViewTreeObserver.OnScrollChangedListener,
-        val layoutListener: View.OnLayoutChangeListener,
+        val scrollView: View,
+        val targetView: View,
+        val preDrawListener: ViewTreeObserver.OnPreDrawListener,
         val attachListener: View.OnAttachStateChangeListener,
         var shader: RuntimeShader? = null,
+        var lastEffect: RenderEffect? = null,
         var lastHeight: Float = -1f,
         var lastTop: Float = -1f,
         var lastBottom: Float = -1f,
-        val origFadingEnabled: Boolean = view.isVerticalFadingEdgeEnabled,
-        val origFadingLength: Int = view.verticalFadingEdgeLength,
+        var attachedToVto: Boolean = false,
+        val origFadingEnabled: Boolean = scrollView.isVerticalFadingEdgeEnabled,
+        val origFadingLength: Int = scrollView.verticalFadingEdgeLength,
     )
 
     private val bindings = WeakHashMap<View, Binding>()
     private val touchedRoots = WeakHashMap<View, Boolean>()
-    private val scrollMetricMethods = ConcurrentHashMap<Class<*>, Triple<Optional<Method>, Optional<Method>, Optional<Method>>>()
 
     fun hasTouched(root: View): Boolean = synchronized(touchedRoots) { touchedRoots.containsKey(root) }
 
@@ -105,129 +131,179 @@ half4 main(float2 coord) {
             cls.contains("NestedScrollView", ignoreCase = true)
     }
 
-    private fun attach(view: View) {
-        val existing = synchronized(bindings) { bindings[view] }
+    /** 若列表被 SpringBackLayout 包裹，将模糊羽化直接施加在 SpringBackLayout 视口层上，回弹越界也不会漏出硬边。 */
+    private fun resolveViewportTarget(scrollView: View): View {
+        val parent = scrollView.parent as? View ?: return scrollView
+        return if (parent.javaClass.name.contains("SpringBackLayout", ignoreCase = true)) parent else scrollView
+    }
+
+    private fun attach(scrollView: View) {
+        val existing = synchronized(bindings) { bindings[scrollView] }
         if (existing != null) {
-            updateEffect(existing)
+            ensureVtoRegistered(existing)
+            updateEffect(existing, forceReapply = true)
             return
         }
+        val targetView = resolveViewportTarget(scrollView)
         lateinit var binding: Binding
-        val scrollListener = ViewTreeObserver.OnScrollChangedListener { updateEffect(binding) }
-        val layoutListener = View.OnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
-            // 列表异步填充新项（如 WLAN 扫描结果）时自身高度可能不变但 scrollRange 变化，
-            // updateEffect 内部带 (height, topS, bottomS) 幂等去重，开销接近于 0。
-            v.post { updateEffect(binding) }
+        val preDrawListener = ViewTreeObserver.OnPreDrawListener {
+            updateEffect(binding, forceReapply = false)
+            true
         }
         val attachListener = object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) {
-                runCatching { v.viewTreeObserver.addOnScrollChangedListener(scrollListener) }
-                v.post { updateEffect(binding) }
+                binding.attachedToVto = false
+                ensureVtoRegistered(binding)
+                updateEffect(binding, forceReapply = true)
             }
 
             override fun onViewDetachedFromWindow(v: View) {
-                runCatching { v.viewTreeObserver.removeOnScrollChangedListener(scrollListener) }
+                removeVtoListener(binding)
             }
         }
-        binding = Binding(view, scrollListener, layoutListener, attachListener)
-        synchronized(bindings) { bindings[view] = binding }
-        view.addOnLayoutChangeListener(layoutListener)
-        view.addOnAttachStateChangeListener(attachListener)
-        if (view.isAttachedToWindow) {
-            runCatching { view.viewTreeObserver.addOnScrollChangedListener(scrollListener) }
+        binding = Binding(scrollView, targetView, preDrawListener, attachListener)
+        synchronized(bindings) { bindings[scrollView] = binding }
+        targetView.addOnAttachStateChangeListener(attachListener)
+        if (targetView.isAttachedToWindow) {
+            ensureVtoRegistered(binding)
         }
-        updateEffect(binding)
-        view.post { updateEffect(binding) }
-        view.postDelayed({ if (view.isAttachedToWindow) updateEffect(binding) }, 180L)
-        view.postDelayed({ if (view.isAttachedToWindow) updateEffect(binding) }, 450L)
+        updateEffect(binding, forceReapply = true)
     }
 
-    private fun detach(view: View) {
-        val binding = synchronized(bindings) { bindings.remove(view) } ?: return
-        runCatching { view.viewTreeObserver.removeOnScrollChangedListener(binding.scrollListener) }
-        view.removeOnLayoutChangeListener(binding.layoutListener)
-        view.removeOnAttachStateChangeListener(binding.attachListener)
+    private fun ensureVtoRegistered(binding: Binding) {
+        if (binding.attachedToVto) return
+        val vto = binding.targetView.viewTreeObserver
+        if (vto.isAlive) {
+            vto.addOnPreDrawListener(binding.preDrawListener)
+            binding.attachedToVto = true
+        }
+    }
+
+    private fun removeVtoListener(binding: Binding) {
+        if (!binding.attachedToVto) return
+        val vto = binding.targetView.viewTreeObserver
+        if (vto.isAlive) {
+            vto.removeOnPreDrawListener(binding.preDrawListener)
+        }
+        binding.attachedToVto = false
+    }
+
+    private fun detach(scrollView: View) {
+        val binding = synchronized(bindings) { bindings.remove(scrollView) } ?: return
+        removeVtoListener(binding)
+        binding.targetView.removeOnAttachStateChangeListener(binding.attachListener)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            runCatching { view.setRenderEffect(null) }
+            runCatching { binding.targetView.setRenderEffect(null) }
         } else {
-            view.isVerticalFadingEdgeEnabled = binding.origFadingEnabled
-            view.setFadingEdgeLength(binding.origFadingLength)
+            scrollView.isVerticalFadingEdgeEnabled = binding.origFadingEnabled
+            scrollView.setFadingEdgeLength(binding.origFadingLength)
         }
     }
 
-    private fun computeStrengths(view: View, rampPx: Float): Pair<Float, Float> {
-        val metrics = scrollMetricMethods.computeIfAbsent(view.javaClass) { cls ->
-            fun findMethod(name: String): Optional<Method> {
-                var c: Class<*>? = cls
-                while (c != null) {
-                    val m = runCatching { c.getDeclaredMethod(name) }.getOrNull()
-                    if (m != null) {
-                        m.isAccessible = true
-                        return Optional.of(m)
-                    }
-                    c = c.superclass
-                }
-                return Optional.empty()
+    /** 基于真实子 View 越界像素 + canScrollVertically + 回弹偏移精确计算上下渐隐强度，彻底免疫 miuix RecyclerView 估算偏差。 */
+    private fun computeStrengths(binding: Binding, rampPx: Float): Pair<Float, Float> {
+        val list = binding.scrollView
+        val target = binding.targetView
+        val canUp = list.canScrollVertically(-1)
+        val canDown = list.canScrollVertically(1)
+
+        // 若 SpringBackLayout 正在阻尼越界拖动（scrollY != 0），直接计入越界量
+        val springY = if (target !== list) target.scrollY.toFloat() else 0f
+
+        var overflowTop = if (springY > 0f) springY else 0f
+        var overflowBottom = if (springY < 0f) -springY else 0f
+
+        if (list is ViewGroup && list.childCount > 0) {
+            var minTop = Int.MAX_VALUE
+            var maxBottom = Int.MIN_VALUE
+            for (i in 0 until list.childCount) {
+                val child = list.getChildAt(i)
+                if (child.visibility == View.GONE) continue
+                val t = child.top + child.translationY.roundToInt()
+                val b = child.bottom + child.translationY.roundToInt()
+                if (t < minTop) minTop = t
+                if (b > maxBottom) maxBottom = b
             }
-            Triple(
-                findMethod("computeVerticalScrollOffset"),
-                findMethod("computeVerticalScrollExtent"),
-                findMethod("computeVerticalScrollRange"),
-            )
+            if (minTop != Int.MAX_VALUE) {
+                val clipTop = if (list.clipToPadding) list.paddingTop else 0
+                if (minTop < clipTop) {
+                    overflowTop = maxOf(overflowTop, (clipTop - minTop).toFloat())
+                }
+            }
+            if (maxBottom != Int.MIN_VALUE) {
+                val clipBottom = if (list.clipToPadding) list.height - list.paddingBottom else list.height
+                if (maxBottom > clipBottom) {
+                    overflowBottom = maxOf(overflowBottom, (maxBottom - clipBottom).toFloat())
+                }
+            }
         }
-        val offset = metrics.first.orElse(null)?.let { runCatching { (it.invoke(view) as? Number)?.toFloat() }.getOrNull() }
-        val extent = metrics.second.orElse(null)?.let { runCatching { (it.invoke(view) as? Number)?.toFloat() }.getOrNull() }
-        val range = metrics.third.orElse(null)?.let { runCatching { (it.invoke(view) as? Number)?.toFloat() }.getOrNull() }
-        if (offset != null && extent != null && range != null && range > 0f && extent > 0f) {
-            val maxScroll = (range - extent).coerceAtLeast(0f)
-            if (maxScroll <= 1f) return 0f to 0f
-            val topS = if (view.canScrollVertically(-1)) (offset / rampPx).coerceIn(0.15f, 1f) else 0f
-            val remainBottom = (maxScroll - offset).coerceAtLeast(0f)
-            val bottomS = if (view.canScrollVertically(1)) (remainBottom / rampPx).coerceIn(0.15f, 1f) else 0f
-            return topS to bottomS
+
+        val topS = when {
+            overflowTop > 0.5f -> (overflowTop / rampPx).coerceIn(0.25f, 1f)
+            canUp -> 1f
+            else -> 0f
         }
-        val topS = if (view.canScrollVertically(-1)) 1f else 0f
-        val bottomS = if (view.canScrollVertically(1)) 1f else 0f
+        val bottomS = when {
+            overflowBottom > 0.5f -> (overflowBottom / rampPx).coerceIn(0.25f, 1f)
+            canDown -> 1f
+            else -> 0f
+        }
         return topS to bottomS
     }
 
-    private fun updateEffect(binding: Binding) {
-        val view = binding.view
-        val h = view.height.toFloat()
+    private fun updateEffect(binding: Binding, forceReapply: Boolean) {
+        val target = binding.targetView
+        val h = target.height.toFloat()
         if (h <= 2f) return
-        val density = view.resources.displayMetrics.density
-        val fadePx = (FADE_HEIGHT_DP * density).coerceAtMost(h * 0.28f)
+        val density = target.resources.displayMetrics.density
+        val fadePx = (FADE_HEIGHT_DP * density).coerceAtMost(h * 0.30f)
+        val deadEdgePx = (DEAD_EDGE_DP * density).coerceAtMost(fadePx * 0.22f)
         val rampPx = (RAMP_DISTANCE_DP * density).coerceAtLeast(1f)
+        val maxBlurPx = (MAX_BLUR_DP * density).coerceIn(4f, 24f)
 
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-            if (!view.isVerticalFadingEdgeEnabled) {
-                view.isVerticalFadingEdgeEnabled = true
-                view.setFadingEdgeLength(fadePx.roundToInt())
+            if (!binding.scrollView.isVerticalFadingEdgeEnabled) {
+                binding.scrollView.isVerticalFadingEdgeEnabled = true
+                binding.scrollView.setFadingEdgeLength(fadePx.roundToInt())
             }
             return
         }
 
-        val (topS, bottomS) = computeStrengths(view, rampPx)
-        if (abs(binding.lastHeight - h) < 0.5f &&
+        val (topS, bottomS) = computeStrengths(binding, rampPx)
+        val needActive = topS > 0.005f || bottomS > 0.005f
+        val unchanged = !forceReapply &&
+            abs(binding.lastHeight - h) < 0.5f &&
             abs(binding.lastTop - topS) < 0.015f &&
             abs(binding.lastBottom - bottomS) < 0.015f
-        ) {
+
+        if (unchanged) {
+            // 若系统动画/重绘意外清除了 RenderEffect，立即原地自愈重挂，绝不消失
+            if (needActive && binding.lastEffect != null) {
+                runCatching { target.setRenderEffect(binding.lastEffect) }
+            }
             return
         }
+
         binding.lastHeight = h
         binding.lastTop = topS
         binding.lastBottom = bottomS
 
-        if (topS <= 0.005f && bottomS <= 0.005f) {
-            runCatching { view.setRenderEffect(null) }
+        if (!needActive) {
+            binding.lastEffect = null
+            runCatching { target.setRenderEffect(null) }
             return
         }
         runCatching {
             val shader = binding.shader ?: RuntimeShader(EDGE_FADE_AGSL).also { binding.shader = it }
             shader.setFloatUniform("height", h)
             shader.setFloatUniform("fadePx", fadePx)
+            shader.setFloatUniform("deadEdgePx", deadEdgePx)
+            shader.setFloatUniform("maxBlurPx", maxBlurPx)
             shader.setFloatUniform("topStrength", topS)
             shader.setFloatUniform("bottomStrength", bottomS)
-            view.setRenderEffect(RenderEffect.createRuntimeShaderEffect(shader, "content"))
+            val effect = RenderEffect.createRuntimeShaderEffect(shader, "content")
+            binding.lastEffect = effect
+            target.setRenderEffect(effect)
         }
     }
 }
