@@ -8712,6 +8712,17 @@ private fun Status(
                     title = tr("\u63a7\u5236\u4e2d\u5fc3\u5706\u89d2\u8be6\u7ec6\u8bbe\u7f6e", "\u63a7\u5236\u4e2d\u5fc3\u5706\u89d2\u8be6\u7ec6\u8bbe\u7f6e"),
                     onClick = { open(PageId.CONTROL) },
                 )
+                SwitchPreference(
+                    title = tr("cc_detail_list_edge_fade_title", "展开列表上下边缘虚化渐隐"),
+                    summary = tr(
+                        "cc_detail_list_edge_fade_summary",
+                        "在 WLAN、蓝牙等控制中心展开详情列表中，用柔和的虚化渐隐替代顶部和底部的硬边界裁切。",
+                    ),
+                    checked = adjustmentSettings.controlCenterDetailListEdgeFade,
+                    onCheckedChange = { enabled ->
+                        updateAdjustment { it.copy(controlCenterDetailListEdgeFade = enabled) }
+                    },
+                )
                 EditableSliderPreference(
                     title = tr("controlCenterHeaderHeight", "自定义控制中心顶栏高度"),
                     value = headerHeightSlider,

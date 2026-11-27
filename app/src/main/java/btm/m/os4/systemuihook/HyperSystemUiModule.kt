@@ -3281,24 +3281,59 @@ class HyperSystemUiModule : XposedModule() {
         }
     }
 
-    private val cachedResourceEntryNames = WeakHashMap<Resources, HashMap<Int, String>>()
+    private val cachedResourceEntryNames = WeakHashMap<Resources, java.util.concurrent.ConcurrentHashMap<Int, String>>()
+    @Volatile private var lastCachedEntryResources: Resources? = null
+    @Volatile private var lastCachedEntryMap: java.util.concurrent.ConcurrentHashMap<Int, String>? = null
+    private val cachedSecondaryDimenFlags = WeakHashMap<Resources, java.util.concurrent.ConcurrentHashMap<Int, Boolean>>()
+    @Volatile private var lastSecondaryDimenResources: Resources? = null
+    @Volatile private var lastSecondaryDimenMap: java.util.concurrent.ConcurrentHashMap<Int, Boolean>? = null
+
+    private fun entryNameMapFor(resources: Resources): java.util.concurrent.ConcurrentHashMap<Int, String> {
+        if (lastCachedEntryResources === resources) {
+            lastCachedEntryMap?.let { return it }
+        }
+        val map = synchronized(cachedResourceEntryNames) {
+            cachedResourceEntryNames.getOrPut(resources) { java.util.concurrent.ConcurrentHashMap() }
+        }
+        lastCachedEntryResources = resources
+        lastCachedEntryMap = map
+        return map
+    }
+
+    private fun cachedEntryName(resources: Resources, id: Int): String? {
+        if (id == View.NO_ID || id == 0) return null
+        val map = entryNameMapFor(resources)
+        map[id]?.let { return it.takeIf { s -> s.isNotEmpty() } }
+        val resolved = runCatching { resources.getResourceEntryName(id) }.getOrNull() ?: ""
+        map[id] = resolved
+        return resolved.takeIf { it.isNotEmpty() }
+    }
+
+    private fun isSecondaryPanelItemDimen(resources: Resources, resId: Int): Boolean {
+        if (resId == View.NO_ID || resId == 0) return false
+        val map = if (lastSecondaryDimenResources === resources) {
+            lastSecondaryDimenMap
+        } else {
+            null
+        } ?: synchronized(cachedSecondaryDimenFlags) {
+            cachedSecondaryDimenFlags.getOrPut(resources) { java.util.concurrent.ConcurrentHashMap() }
+        }.also {
+            lastSecondaryDimenResources = resources
+            lastSecondaryDimenMap = it
+        }
+        map[resId]?.let { return it }
+        val name = cachedEntryName(resources, resId)
+        val matched = name != null && name in SECONDARY_PANEL_ITEM_DIMEN_NAMES
+        map[resId] = matched
+        return matched
+    }
 
     private fun cachedResourceEntryName(view: View?): String? {
         if (view == null) return null
         val id = view.id
         if (id == View.NO_ID || id == 0) return null
         val resources = view.resources ?: return null
-        synchronized(cachedResourceEntryNames) {
-            val map = cachedResourceEntryNames[resources]
-            if (map != null && map.containsKey(id)) {
-                return map[id]?.takeIf { it.isNotEmpty() }
-            }
-        }
-        val resolved = runCatching { resources.getResourceEntryName(id) }.getOrNull() ?: ""
-        synchronized(cachedResourceEntryNames) {
-            cachedResourceEntryNames.getOrPut(resources) { HashMap() }[id] = resolved
-        }
-        return resolved.takeIf { it.isNotEmpty() }
+        return cachedEntryName(resources, id)
     }
 
     private fun isControlCenterEditButtonView(view: View?): Boolean {
@@ -4132,7 +4167,7 @@ class HyperSystemUiModule : XposedModule() {
         if (lockscreenBackdropContainers.contains(view)) return false
         if (isControlCenterTopButtonBackground(view) || expandedIslandMaterialApplying.get() == true || expandedIslandGlassSurfaces.contains(view)) return false
         if (view.tag == SHORTCUT_GLASS_TAG || view.tag == LOCKSCREEN_CAPSULE_MATERIAL_TAG) return false
-        if (isVolumePanelSurface(view)) {
+        if (isVolumePanelSurfaceFast(view)) {
             volumePanelSurfaceRoots.add(view)
             return volumeGlobalGlassSelected()
         }
@@ -10538,7 +10573,7 @@ class HyperSystemUiModule : XposedModule() {
             }
 
         // XML <shape><corners android:radius="@dimen/..."/> 读取走 TypedArray，不经过 Resources.getDimension*
-        // 仅当控制中心二级面板内部条圆角生效且命中的 resourceId 为已知 7 个 dimen 时介入，平时零开销直通。
+        // 仅当控制中心二级面板内部条圆角生效且命中的 resourceId 命中无锁缓存的白名单 7 个 dimen 时介入，平时 O(1) 直通。
         runCatching {
             hook(android.content.res.TypedArray::class.java.getMethod("getDimension", Int::class.javaPrimitiveType, Float::class.javaPrimitiveType))
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
@@ -10546,17 +10581,16 @@ class HyperSystemUiModule : XposedModule() {
                 .intercept { chain ->
                     val orig = chain.proceed() as Float
                     val settings = controlRadiusSettings(preferences)
-                    if (!settings.enabled || settings.expandedPanelItem == 0 || !ModuleSafetyRuntime.allows(SafetySection.CONTROL_CENTER)) {
+                    val offset = settings.expandedPanelItem
+                    if (!settings.enabled || offset == 0 || !ModuleSafetyRuntime.allows(SafetySection.CONTROL_CENTER)) {
                         return@intercept orig
                     }
                     val ta = chain.thisObject as? android.content.res.TypedArray ?: return@intercept orig
                     val resId = runCatching { ta.getResourceId(chain.getArg(0) as Int, 0) }.getOrDefault(0)
                     if (resId == 0) return@intercept orig
                     val res = runCatching { ta.resources }.getOrNull() ?: return@intercept orig
-                    val name = res.entryName(resId)
-                    if (name != null && name in SECONDARY_PANEL_ITEM_DIMEN_NAMES) {
-                        val density = res.displayMetrics.density
-                        (orig + settings.expandedPanelItem * density).coerceAtLeast(0f)
+                    if (isSecondaryPanelItemDimen(res, resId)) {
+                        (orig + offset * res.displayMetrics.density).coerceAtLeast(0f)
                     } else orig
                 }
             listOf("getDimensionPixelSize", "getDimensionPixelOffset").forEach { methodName ->
@@ -10566,17 +10600,16 @@ class HyperSystemUiModule : XposedModule() {
                     .intercept { chain ->
                         val orig = chain.proceed() as Int
                         val settings = controlRadiusSettings(preferences)
-                        if (!settings.enabled || settings.expandedPanelItem == 0 || !ModuleSafetyRuntime.allows(SafetySection.CONTROL_CENTER)) {
+                        val offset = settings.expandedPanelItem
+                        if (!settings.enabled || offset == 0 || !ModuleSafetyRuntime.allows(SafetySection.CONTROL_CENTER)) {
                             return@intercept orig
                         }
                         val ta = chain.thisObject as? android.content.res.TypedArray ?: return@intercept orig
                         val resId = runCatching { ta.getResourceId(chain.getArg(0) as Int, 0) }.getOrDefault(0)
                         if (resId == 0) return@intercept orig
                         val res = runCatching { ta.resources }.getOrNull() ?: return@intercept orig
-                        val name = res.entryName(resId)
-                        if (name != null && name in SECONDARY_PANEL_ITEM_DIMEN_NAMES) {
-                            val density = res.displayMetrics.density
-                            ((orig + settings.expandedPanelItem * density).coerceAtLeast(0f) + 0.5f).toInt()
+                        if (isSecondaryPanelItemDimen(res, resId)) {
+                            ((orig + offset * res.displayMetrics.density).coerceAtLeast(0f) + 0.5f).toInt()
                         } else orig
                     }
             }
@@ -11706,8 +11739,26 @@ class HyperSystemUiModule : XposedModule() {
     private val secondarySmoothGetRadiusMethods = java.util.concurrent.ConcurrentHashMap<Class<*>, java.util.Optional<java.lang.reflect.Method>>()
     private val mediaDeviceIconMethods = java.util.concurrent.ConcurrentHashMap<Class<*>, java.util.Optional<java.lang.reflect.Method>>()
     private val miBlurCompatOutlineMethods = java.util.concurrent.ConcurrentHashMap<ClassLoader, java.util.Optional<java.lang.reflect.Method>>()
+    private val appliedBlurOutlineRadii = WeakHashMap<View, Float>()
     private val secondaryPanelItemTouchedRoots = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
     private val secondaryPanelObservedLists = Collections.newSetFromMap(WeakHashMap<ViewGroup, Boolean>())
+    private val secondaryPanelPendingRunnables = WeakHashMap<View, Runnable>()
+
+    private fun scheduleSecondaryPanelItemRadii(containerView: View, preferences: SharedPreferences) {
+        synchronized(secondaryPanelPendingRunnables) {
+            secondaryPanelPendingRunnables.remove(containerView)?.let { containerView.removeCallbacks(it) }
+            val runnable = Runnable {
+                synchronized(secondaryPanelPendingRunnables) {
+                    secondaryPanelPendingRunnables.remove(containerView)
+                }
+                if (containerView.isAttachedToWindow) {
+                    applySecondaryPanelItemRadii(containerView, controlRadiusSettings(preferences))
+                }
+            }
+            secondaryPanelPendingRunnables[containerView] = runnable
+            containerView.post(runnable)
+        }
+    }
 
     /** 快速判断视图是否属于音量面板，避免在每次 setMiBackgroundStyle 时反复抓 JVM 全栈造成长按展开音量详细面板卡顿。 */
     private fun isVolumePanelSurfaceFast(view: View): Boolean {
@@ -11787,27 +11838,31 @@ class HyperSystemUiModule : XposedModule() {
                 .intercept { chain ->
                     val target = chain.thisObject ?: return@intercept chain.proceed()
                     if (controlRadiusDispatch.get() == 5) return@intercept chain.proceed()
+                    // 展开/收起动画插值帧直接零开销透传，绝不在 120Hz 动画帧里做 GradientDrawable.mutate() 或重建 Blur Outline！
+                    if (isSecondaryPanelAnimating(target)) return@intercept chain.proceed()
                     val input = chain.getArg(0) as Float
                     val settings = controlRadiusSettings(preferences)
                     val view = resolveSecondaryContentBg(target)
-                    val animating = isSecondaryPanelAnimating(target)
-                    val radius = if (animating) {
-                        // 动画插值帧的 fromCornerRadius / toCornerRadius 已包含目标圆角，直接透传绝不重复叠加！
-                        input
-                    } else if (view != null) {
-                        val active = settings.enabled && settings.expandedPanel != 0
-                        val hadBaseline = synchronized(controlRadiusBaselines) { controlRadiusBaselines[target]?.containsKey("setContentBgRadius") == true }
-                        if (!active && !hadBaseline) input
-                        else resolveControlRadius(target, "setContentBgRadius", input, view.resources.displayMetrics.density, settings, 5)
-                    } else input
+                    val active = settings.enabled && settings.expandedPanel != 0
+                    val hadBaseline = if (view != null) {
+                        synchronized(controlRadiusBaselines) { controlRadiusBaselines[target]?.containsKey("setContentBgRadius") == true }
+                    } else false
+                    if (view == null || (!active && !hadBaseline)) return@intercept chain.proceed()
+                    val radius = resolveControlRadius(target, "setContentBgRadius", input, view.resources.displayMetrics.density, settings, 5)
 
                     val previous = controlRadiusDispatch.get()
                     controlRadiusDispatch.set(5)
                     try {
                         val res = chain.proceedWith(target, arrayOf(radius))
-                        if (view != null && (settings.enabled && (settings.expandedPanel != 0 || settings.mediaCard != 0))) {
-                            (view.background as? GradientDrawable)?.mutate()?.let { (it as GradientDrawable).cornerRadius = radius }
+                        if (active) {
+                            (view.background as? GradientDrawable)?.let { gd ->
+                                if (kotlin.math.abs(gd.cornerRadius - radius) > 0.1f) {
+                                    (gd.mutate() as GradientDrawable).cornerRadius = radius
+                                }
+                            }
                             updateControlOutline(view, radius, true)
+                        } else {
+                            updateControlOutline(view, radius, false)
                         }
                         res
                     } finally {
@@ -11839,13 +11894,20 @@ class HyperSystemUiModule : XposedModule() {
                         .intercept { chain ->
                             val result = chain.proceed()
                             val target = chain.thisObject ?: return@intercept result
+                            // 展开/收起动画进行期间（updateContentBg / onShown 刚启动动画时）绝不遍历子树或触发重绘，等 onAnimComplete 一次性完成！
+                            val animating = name != "onAnimComplete" && name != "forceToShow" && isSecondaryPanelAnimating(target)
+                            if (animating) return@intercept result
                             val bgView = resolveSecondaryContentBg(target)
                             val containerView = resolveSecondaryPanelContainer(target) ?: bgView ?: return@intercept result
                             val settings = controlRadiusSettings(preferences)
-                            if (bgView != null && settings.enabled && settings.expandedPanel != 0 && !isSecondaryPanelAnimating(target)) {
+                            if (bgView != null && settings.enabled && settings.expandedPanel != 0) {
                                 val radius = readInstanceField(target, "contentBgRadius") as? Float
                                 if (radius != null) {
-                                    (bgView.background as? GradientDrawable)?.mutate()?.let { (it as GradientDrawable).cornerRadius = radius }
+                                    (bgView.background as? GradientDrawable)?.let { gd ->
+                                        if (kotlin.math.abs(gd.cornerRadius - radius) > 0.1f) {
+                                            (gd.mutate() as GradientDrawable).cornerRadius = radius
+                                        }
+                                    }
                                     updateControlOutline(bgView, radius, true)
                                 }
                             }
@@ -11854,14 +11916,18 @@ class HyperSystemUiModule : XposedModule() {
                                 secondaryPanelItemTouchedRoots.contains(containerView)
                             }
                             if (itemActive || wasTouched) {
+                                scheduleSecondaryPanelItemRadii(containerView, preferences)
+                            }
+                            val edgeFadeEnabled = ModuleSafetyRuntime.allows(SafetySection.CONTROL_CENTER) &&
+                                preferences.getBoolean(KEY_CONTROL_CENTER_DETAIL_LIST_EDGE_FADE, false)
+                            if (edgeFadeEnabled || ControlCenterDetailListEdgeFade.hasTouched(containerView)) {
                                 containerView.post {
-                                    applySecondaryPanelItemRadii(containerView, controlRadiusSettings(preferences))
-                                }
-                                containerView.postDelayed({
                                     if (containerView.isAttachedToWindow) {
-                                        applySecondaryPanelItemRadii(containerView, controlRadiusSettings(preferences))
+                                        val latestFade = ModuleSafetyRuntime.allows(SafetySection.CONTROL_CENTER) &&
+                                            preferences.getBoolean(KEY_CONTROL_CENTER_DETAIL_LIST_EDGE_FADE, false)
+                                        ControlCenterDetailListEdgeFade.applyToPanel(containerView, latestFade)
                                     }
-                                }, 220L)
+                                }
                             }
                             result
                         }
@@ -11960,6 +12026,60 @@ class HyperSystemUiModule : XposedModule() {
             }
         }
 
+        fun isVolumeOrListContainer(view: View): Boolean {
+            val cn = view.javaClass.name
+            if (cn.contains("VolumePanel", ignoreCase = true) ||
+                cn.contains("VolumeDialog", ignoreCase = true) ||
+                cn.contains("VolumeColumn", ignoreCase = true) ||
+                cn.contains("VolumeSeekBar", ignoreCase = true) ||
+                cn.contains("Columns", ignoreCase = true) ||
+                cn.contains("ToggleSlider", ignoreCase = true) ||
+                cn.contains("RecyclerView", ignoreCase = true) ||
+                cn.contains("SpringBackLayout", ignoreCase = true) ||
+                cn.contains("NestedScrollView", ignoreCase = true) ||
+                view is android.widget.AbsListView ||
+                view is android.widget.ScrollView
+            ) {
+                return true
+            }
+            val idName = cachedResourceEntryName(view)
+            if (idName != null && (
+                idName.contains("column", ignoreCase = true) ||
+                    idName.contains("slider", ignoreCase = true) ||
+                    idName.contains("volume_dialog", ignoreCase = true) ||
+                    idName.contains("volume_panel", ignoreCase = true) ||
+                    idName.contains("volume_rows", ignoreCase = true)
+                )
+            ) {
+                return true
+            }
+            // 结构防火墙：若容器 2 层以内包含音量列或非定时滑块，绝不对该外层容器套大圆角 clipToOutline，防止削掉最左/最右音量条外侧圆角。
+            fun hasSliderChild(group: ViewGroup, depthLeft: Int): Boolean {
+                for (i in 0 until group.childCount) {
+                    val child = group.getChildAt(i)
+                    val ccn = child.javaClass.name
+                    val childIsTimer = ccn.contains("VolumeTimer", ignoreCase = true) || ccn.contains("TimerSeekBar", ignoreCase = true)
+                    if (!childIsTimer && (
+                        child is android.widget.SeekBar ||
+                            ccn.contains("VolumeColumn", ignoreCase = true) ||
+                            ccn.contains("VolumeSeekBar", ignoreCase = true) ||
+                            ccn.contains("ToggleSlider", ignoreCase = true)
+                        )
+                    ) {
+                        return true
+                    }
+                    if (depthLeft > 1 && child is ViewGroup && hasSliderChild(child, depthLeft - 1)) {
+                        return true
+                    }
+                }
+                return false
+            }
+            if (view is ViewGroup && hasSliderChild(view, 2)) {
+                return true
+            }
+            return false
+        }
+
         fun visit(v: View, depth: Int) {
             if (depth > 10 || v.visibility == View.GONE) return
             val clsName = v.javaClass.name
@@ -11973,7 +12093,8 @@ class HyperSystemUiModule : XposedModule() {
                         clsName.contains("SlidingButton", ignoreCase = true) ||
                         clsName.contains("ToggleSlider", ignoreCase = true) ||
                         clsName.contains("VolumeColumn", ignoreCase = true) ||
-                        clsName.contains("ProgressBar", ignoreCase = true)
+                        clsName.contains("ProgressBar", ignoreCase = true) ||
+                        isVolumeOrListContainer(v)
                     )
                 if (!isExcludedWidget) {
                     val w = v.width
@@ -12064,6 +12185,7 @@ class HyperSystemUiModule : XposedModule() {
             controlOriginalOutlines.putIfAbsent(view, view.outlineProvider to view.clipToOutline)
             applyRoundedOutline(view, radius)
         } else {
+            synchronized(appliedBlurOutlineRadii) { appliedBlurOutlineRadii.remove(view) }
             controlOriginalOutlines.remove(view)?.let { (provider, clip) ->
                 view.outlineProvider = provider
                 view.clipToOutline = clip
@@ -12114,16 +12236,8 @@ class HyperSystemUiModule : XposedModule() {
                     val density = view.resources.displayMetrics.density
                     if (method.parameterCount == 0) {
                         // VolumePanelController's setter is empty; its getter supplies transition geometry.
+                        // 绝不在此高频 getter 中遍历 View 树或 post 刷圆角，避免长按音量条展开动画掉帧。
                         val original = chain.proceed() as? Float ?: return@intercept null
-                        if (targetClass.name == SECONDARY_VOLUME_PANEL_CLASS && settings.enabled && settings.expandedPanelItem != 0) {
-                            val panelRoot = generateSequence(view.parent) { it.parent }
-                                .filterIsInstance<View>()
-                                .firstOrNull { p ->
-                                    val cn = p.javaClass.name
-                                    cn.endsWith("ExpandBlurFrameLayout") || cn.endsWith("VolumeBlurFrameLayout") || p.width > view.width * 2
-                                }
-                            panelRoot?.post { applySecondaryPanelItemRadii(panelRoot, settings) }
-                        }
                         adjustedControlCenterRadius(original, controlRadiusOffset(settings, category), density, settings.enabled)
                     } else {
                         val active = settings.enabled && controlRadiusOffset(settings, category) != 0
@@ -12334,40 +12448,28 @@ class HyperSystemUiModule : XposedModule() {
         }
     }
 
-    private fun Resources.entryName(resourceId: Int): String? {
-        if (resourceId == View.NO_ID || resourceId == 0) return null
-        return runCatching {
-            getResourceEntryName(resourceId)
-        }.getOrNull()
-    }
+    private fun Resources.entryName(resourceId: Int): String? =
+        cachedEntryName(this, resourceId)
 
     private fun dpToPixels(view: View, value: Float): Float =
         value.coerceIn(0f, 60f) * view.resources.displayMetrics.density
 
     private fun isControlCenterSliderPart(view: View): Boolean {
-        val id = view.id
-        if (id == View.NO_ID || id == 0) return false
-        val idName = runCatching { view.resources.getResourceEntryName(id) }.getOrNull()
+        val idName = cachedResourceEntryName(view) ?: return false
         return idName in SLIDER_PART_IDS && generateSequence(view.parent) { it.parent }
             .filterIsInstance<View>()
             .any { parent -> parent.javaClass.name.contains("ToggleSlider") }
     }
 
     private fun isControlCenterSliderBackgroundPart(view: View): Boolean {
-        val id = view.id
-        if (id == View.NO_ID || id == 0) return false
-        val idName = runCatching { view.resources.getResourceEntryName(id) }.getOrNull()
-        return idName == "progress_bg" && isControlCenterSliderPart(view)
+        val idName = cachedResourceEntryName(view) ?: return false
+        return idName == "progress_bg" && generateSequence(view.parent) { it.parent }
+            .filterIsInstance<View>()
+            .any { parent -> parent.javaClass.name.contains("ToggleSlider") }
     }
 
-    private fun volumeResourceName(view: View): String = synchronized(volumeResourceNames) {
-        val id = view.id
-        volumeResourceNames[view]?.takeIf { it.first == id }?.second ?: run {
-            val name = if (id == View.NO_ID || id == 0) "" else runCatching { view.resources.getResourceEntryName(id) }.getOrDefault("")
-            volumeResourceNames[view] = id to name
-            name
-        }
-    }
+    private fun volumeResourceName(view: View): String =
+        cachedResourceEntryName(view) ?: ""
 
     private fun isVolumePanelSurface(view: View): Boolean {
         if (volumePanelSurfaceRoots.contains(view)) return true
@@ -12414,8 +12516,15 @@ class HyperSystemUiModule : XposedModule() {
                     helper.getMethod("setBlurOutlineRoundRect", View::class.java, Float::class.javaPrimitiveType)
                 }.getOrNull())
             }.orElse(null)
-            if (compatMethod != null && runCatching { compatMethod.invoke(null, view, radius) }.isSuccess) {
-                return
+            if (compatMethod != null) {
+                val prev = synchronized(appliedBlurOutlineRadii) { appliedBlurOutlineRadii[view] }
+                if (prev != null && kotlin.math.abs(prev - radius) <= 0.1f) {
+                    return
+                }
+                if (runCatching { compatMethod.invoke(null, view, radius) }.isSuccess) {
+                    synchronized(appliedBlurOutlineRadii) { appliedBlurOutlineRadii[view] = radius }
+                    return
+                }
             }
         }
 
