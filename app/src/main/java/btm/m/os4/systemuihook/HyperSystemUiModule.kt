@@ -3475,6 +3475,7 @@ class HyperSystemUiModule : XposedModule() {
         classLoader: ClassLoader,
         preferences: SharedPreferences,
     ) {
+        installControlCenterHideDynamicIslandHook(classLoader, preferences)
         if (!ModuleSafetyRuntime.allows(SafetySection.ISLAND)) return
         installDynamicIslandBackgroundHooks(classLoader, preferences)
         systemUiHooks.installDynamicIslandLayoutHooks(classLoader, preferences)
@@ -3894,6 +3895,11 @@ class HyperSystemUiModule : XposedModule() {
                             dynamicIslandHooksInstalled = false
                             btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not initialize dynamic-island hooks from plugin loader", error)
                         }
+                    }
+                }
+                if (loadedClass.name == "miui.systemui.dynamicisland.window.DynamicIslandWindowViewController") {
+                    loadedClass.classLoader?.let { pluginClassLoader ->
+                        installControlCenterHideDynamicIslandHook(pluginClassLoader, preferences)
                     }
                 }
                 if (loadedClass.name == PLUGIN_NOTIFICATION_SETTINGS_MANAGER_CLASS &&
@@ -10785,7 +10791,9 @@ class HyperSystemUiModule : XposedModule() {
     }
 
     private val dynamicIslandCcHiddenControllers = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<Any, Boolean>()))
+    private val dynamicIslandRealNotifAppearance = Collections.synchronizedMap(WeakHashMap<Any, Boolean>())
     private val dynamicIslandCcHookedClasses = Collections.synchronizedSet(HashSet<Class<*>>())
+    private val dynamicIslandCcInternalDispatch = ThreadLocal<Boolean>()
 
     private fun installControlCenterHideDynamicIslandHook(classLoader: ClassLoader, preferences: SharedPreferences) {
         if (!ModuleSafetyRuntime.allows(SafetySection.CONTROL_CENTER)) return
@@ -10797,6 +10805,29 @@ class HyperSystemUiModule : XposedModule() {
             val notifAppearanceMethod = runCatching {
                 vcClass.getDeclaredMethod("notificationAppearance", Boolean::class.javaPrimitiveType).apply { isAccessible = true }
             }.getOrNull()
+
+            // 记录系统真实的通知中心显隐状态，防止控制中心 <-> 通知中心互滑时互相覆盖
+            if (notifAppearanceMethod != null) {
+                hookDeoptimized(notifAppearanceMethod)
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .setId("cc-hide-dynamic-island:notification-appearance-guard")
+                    .intercept { chain ->
+                        if (dynamicIslandCcInternalDispatch.get() == true) {
+                            return@intercept chain.proceed()
+                        }
+                        val controller = chain.thisObject
+                        val showing = chain.getArg(0) as? Boolean
+                        if (controller != null && showing != null) {
+                            dynamicIslandRealNotifAppearance[controller] = showing
+                            if (!showing && dynamicIslandCcHiddenControllers.contains(controller)) {
+                                // 控制中心仍展开并处于自动隐藏超级岛状态，延后到控制中心收起时再恢复
+                                return@intercept null
+                            }
+                        }
+                        chain.proceed()
+                    }
+            }
+
             hookDeoptimized(ccExpandedMethod)
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("cc-hide-dynamic-island:control-center-expanded")
@@ -10806,27 +10837,54 @@ class HyperSystemUiModule : XposedModule() {
                     val expanded = chain.getArg(0) as? Boolean ?: return@intercept result
                     val enabled = ModuleSafetyRuntime.allows(SafetySection.CONTROL_CENTER) &&
                         preferences.getBoolean(KEY_CONTROL_CENTER_HIDE_DYNAMIC_ISLAND, false)
-                    val shouldApply = if (expanded) enabled else dynamicIslandCcHiddenControllers.remove(controller)
+                    val shouldApply = if (expanded) {
+                        enabled
+                    } else {
+                        dynamicIslandCcHiddenControllers.remove(controller) &&
+                            dynamicIslandRealNotifAppearance[controller] != true
+                    }
                     if (!shouldApply) return@intercept result
                     if (expanded) dynamicIslandCcHiddenControllers.add(controller)
                     runCatching {
                         val windowState = getWindowState.invoke(controller)
+                        // 同步写入 TempHiddenType.NOTIFICATION_APPEARANCE，触发原生丝滑临时隐藏过渡
+                        if (windowState != null) {
+                            runCatching {
+                                val setTempHiddenType = windowState.javaClass.methods.firstOrNull { m ->
+                                    m.name == "setTempHiddenType" && m.parameterCount == 1
+                                }
+                                val enumType = setTempHiddenType?.parameterTypes?.firstOrNull()
+                                val notifEnum = enumType?.enumConstants?.firstOrNull { c ->
+                                    (c as? Enum<*>)?.name == "NOTIFICATION_APPEARANCE"
+                                }
+                                if (setTempHiddenType != null && notifEnum != null) {
+                                    setTempHiddenType.invoke(windowState, notifEnum)
+                                }
+                            }
+                        }
                         val notifFlow = windowState?.javaClass?.getMethod("getNotificationAppearance")?.invoke(windowState)
-                        // 优先直接写入原生 notificationAppearance 状态流，既触发原版丝滑临时隐藏动画，又不受第三方通知中心拦截开关影响
+                        // 精确匹配 StateFlow#setValue(Object) / 混淆名 i(Object)，直接驱动原生状态流，不受第三方通知中心拦截影响
                         val setValueMethod = notifFlow?.javaClass?.methods?.firstOrNull { m ->
-                            m.parameterCount == 1 && (m.name == "setValue" || m.name == "i")
+                            m.parameterCount == 1 &&
+                                m.parameterTypes[0] == Any::class.java &&
+                                (m.name == "setValue" || m.name == "i")
                         }
                         if (setValueMethod != null) {
                             setValueMethod.invoke(notifFlow, expanded)
-                        } else {
-                            notifAppearanceMethod?.invoke(controller, expanded)
+                        } else if (notifAppearanceMethod != null) {
+                            dynamicIslandCcInternalDispatch.set(true)
+                            try {
+                                notifAppearanceMethod.invoke(controller, expanded)
+                            } finally {
+                                dynamicIslandCcInternalDispatch.remove()
+                            }
                         }
                     }.onFailure { err ->
-                        HookModuleLogger.log(this, Log.DEBUG, TAG, "Could not toggle dynamic island on control-center expand", err)
+                        HookModuleLogger.log(this, Log.WARN, TAG, "Could not toggle dynamic island on control-center expand", err)
                     }
                     result
                 }
-            HookModuleLogger.log(this, Log.INFO, TAG, "Installed control-center auto-hide dynamic island hook")
+            HookModuleLogger.log(this, Log.INFO, TAG, "Installed control-center auto-hide dynamic island hook on ${vcClass.classLoader}")
         }.onFailure { error ->
             HookModuleLogger.log(this, Log.DEBUG, TAG, "DynamicIslandWindowViewController unavailable for control-center hide hook", error)
         }
