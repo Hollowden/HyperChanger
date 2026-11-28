@@ -2,12 +2,20 @@
 // Copyright 2026 btm_m
 package btm.m.os4.systemuihook
 
+import android.content.res.ColorStateList
 import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.NinePatchDrawable
+import android.graphics.drawable.RippleDrawable
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import java.lang.reflect.Field
 import java.lang.reflect.Method
+import java.util.WeakHashMap
 import kotlin.math.roundToInt
 
 internal class SettingsPreferenceCardOpacitySession(
@@ -28,6 +36,9 @@ internal class SettingsPreferenceCardOpacitySession(
     private var background: Drawable? = null
     private var originalAlpha = 255
     private var opacity = 100
+    // 兼容设置子页中不走 CardItemDecoration 的独立大圆角白卡片（例如「更多设置」底部的「在查找其他设置吗？」推荐卡片）
+    private val extraCardDrawables = WeakHashMap<Drawable, Int>()
+    private val extraCardViews = WeakHashMap<View, Int>()
     private val observer = root.viewTreeObserver
     private val listener = ViewTreeObserver.OnPreDrawListener {
         applyOpacity()
@@ -67,13 +78,12 @@ internal class SettingsPreferenceCardOpacitySession(
         }
         val drawable = list?.let(::findCardBackground)
         if (drawable !== background) {
-            restore()
+            restoreDecorationBackground()
             if (drawable != null) {
                 background = drawable.mutate()
                 originalAlpha = drawable.alpha
             }
         }
-        val surface = background ?: return
         // 白天模式下 MIUI 原生纯白卡片即使 55% 不透明度也会形成沉重大白块；
         // 对非「我的设备」的设置页按 0.28x 轻透收敛，保留温和分组感同时呈现类似深色模式的通透背景视觉。
         val effectiveOpacity = if (!devicePage && isLightMode() && opacity < 100) {
@@ -81,11 +91,113 @@ internal class SettingsPreferenceCardOpacitySession(
         } else {
             opacity
         }
-        val alpha = originalAlpha * effectiveOpacity / 100
-        if (surface.alpha != alpha) {
-            surface.alpha = alpha
-            list?.invalidate()
+        background?.let { surface ->
+            val alpha = originalAlpha * effectiveOpacity / 100
+            if (surface.alpha != alpha) {
+                surface.alpha = alpha
+                list?.invalidate()
+            }
         }
+        if (!devicePage) {
+            if (list is ViewGroup) {
+                applyExtraCardOpacities(list, list.width, effectiveOpacity)
+            }
+            if (root is ViewGroup && root !== list) {
+                applyExtraCardOpacities(root, (list?.width ?: root.width), effectiveOpacity, skipSubtree = list)
+            }
+        }
+    }
+
+    private fun applyExtraCardOpacities(
+        container: ViewGroup,
+        refWidth: Int,
+        effectiveOpacity: Int,
+        skipSubtree: View? = null,
+    ) {
+        if (refWidth <= 0) return
+        val minW = (refWidth * 0.65f).toInt()
+        val minH = (36f * container.resources.displayMetrics.density).toInt()
+
+        fun isSolidCardDrawable(d: Drawable): Boolean {
+            if (d is RippleDrawable) return false
+            if (d is GradientDrawable || d is ColorDrawable || d is NinePatchDrawable) return true
+            val cn = d.javaClass.name
+            if (cn.contains("Smooth", ignoreCase = true) ||
+                cn.contains("RoundRect", ignoreCase = true) ||
+                cn.contains("Card", ignoreCase = true) ||
+                cn.contains("MaterialShape", ignoreCase = true) ||
+                cn.contains("Recommend", ignoreCase = true)
+            ) {
+                return true
+            }
+            if (d is android.graphics.drawable.DrawableWrapper) {
+                return d.drawable?.let(::isSolidCardDrawable) == true
+            }
+            if (d is android.graphics.drawable.LayerDrawable) {
+                for (i in 0 until d.numberOfLayers) {
+                    val layer = d.getDrawable(i) ?: continue
+                    if (isSolidCardDrawable(layer)) return true
+                }
+                return false
+            }
+            if (d is android.graphics.drawable.StateListDrawable) {
+                val cur = d.current
+                return cur != null && cur !== d && isSolidCardDrawable(cur)
+            }
+            return false
+        }
+
+        fun visit(v: View, depth: Int) {
+            if (depth > 6 || v.visibility == View.GONE || v === skipSubtree) return
+            val cn = v.javaClass.name
+            // 跳过顶栏与底部悬浮搜索，绝不误伤标题栏和搜索胶囊
+            if (cn.contains("ActionBar", ignoreCase = true) || cn.contains("SettingsSearch", ignoreCase = true)) return
+            val isFullRootLike = v === root || (v.width >= root.width && v.height >= (root.height * 0.92f).toInt())
+            if (v !== container && !isFullRootLike && v is ViewGroup && v.width >= minW && v.height >= minH) {
+                // 兼容 CardView（miuix.cardview / androidx.cardview）
+                if (cn.contains("CardView", ignoreCase = true)) {
+                    runCatching {
+                        val getBg = v.javaClass.getMethod("getCardBackgroundColor")
+                        val setBg = v.javaClass.getMethod("setCardBackgroundColor", Int::class.javaPrimitiveType)
+                        val csl = getBg.invoke(v) as? ColorStateList
+                        if (csl != null) {
+                            val origColor = extraCardViews.getOrPut(v) { csl.defaultColor }
+                            val origA = Color.alpha(origColor)
+                            if (origA > 0) {
+                                val targetA = origA * effectiveOpacity / 100
+                                val targetColor = Color.argb(targetA, Color.red(origColor), Color.green(origColor), Color.blue(origColor))
+                                if (csl.defaultColor != targetColor) {
+                                    setBg.invoke(v, targetColor)
+                                }
+                            }
+                        }
+                    }
+                }
+                val bg = v.background
+                if (bg != null && bg !== background && isSolidCardDrawable(bg)) {
+                    val mutated = if (extraCardDrawables.containsKey(bg)) {
+                        bg
+                    } else {
+                        val m = bg.mutate()
+                        if (m !== bg) v.background = m
+                        extraCardDrawables.putIfAbsent(m, m.alpha)
+                        m
+                    }
+                    val origA = extraCardDrawables[mutated] ?: 255
+                    val targetA = origA * effectiveOpacity / 100
+                    if (mutated.alpha != targetA) {
+                        mutated.alpha = targetA
+                        v.invalidate()
+                    }
+                }
+            }
+            if (v is ViewGroup) {
+                for (i in 0 until v.childCount) {
+                    visit(v.getChildAt(i), depth + 1)
+                }
+            }
+        }
+        visit(container, 0)
     }
 
     private fun findCardBackground(list: View): Drawable? = runCatching {
@@ -111,7 +223,7 @@ internal class SettingsPreferenceCardOpacitySession(
         null
     }.getOrNull()
 
-    private fun restore() {
+    private fun restoreDecorationBackground() {
         background?.let { surface ->
             if (surface.alpha != originalAlpha) {
                 surface.alpha = originalAlpha
@@ -119,6 +231,22 @@ internal class SettingsPreferenceCardOpacitySession(
             }
         }
         background = null
+    }
+
+    private fun restore() {
+        restoreDecorationBackground()
+        extraCardDrawables.entries.toList().forEach { (d, origA) ->
+            runCatching {
+                if (d.alpha != origA) d.alpha = origA
+            }
+        }
+        extraCardDrawables.clear()
+        extraCardViews.entries.toList().forEach { (v, origColor) ->
+            runCatching {
+                v.javaClass.getMethod("setCardBackgroundColor", Int::class.javaPrimitiveType).invoke(v, origColor)
+            }
+        }
+        extraCardViews.clear()
     }
 
     fun remove() {
