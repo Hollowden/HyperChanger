@@ -12026,17 +12026,6 @@ class HyperSystemUiModule : XposedModule() {
                             if (itemActive || wasTouched) {
                                 scheduleSecondaryPanelItemRadii(containerView, preferences)
                             }
-                            val edgeFadeEnabled = ModuleSafetyRuntime.allows(SafetySection.CONTROL_CENTER) &&
-                                preferences.getBoolean(KEY_CONTROL_CENTER_DETAIL_LIST_EDGE_FADE, false)
-                            if (edgeFadeEnabled || ControlCenterDetailListEdgeFade.hasTouched(containerView)) {
-                                containerView.post {
-                                    if (containerView.isAttachedToWindow) {
-                                        val latestFade = ModuleSafetyRuntime.allows(SafetySection.CONTROL_CENTER) &&
-                                            preferences.getBoolean(KEY_CONTROL_CENTER_DETAIL_LIST_EDGE_FADE, false)
-                                        ControlCenterDetailListEdgeFade.applyToPanel(containerView, latestFade)
-                                    }
-                                }
-                            }
                             result
                         }
                 }

@@ -8713,17 +8713,6 @@ private fun Status(
                     onClick = { open(PageId.CONTROL) },
                 )
                 SwitchPreference(
-                    title = tr("cc_detail_list_edge_fade_title", "展开列表上下边缘虚化渐隐"),
-                    summary = tr(
-                        "cc_detail_list_edge_fade_summary",
-                        "在 WLAN、蓝牙等控制中心展开详情列表中，用柔和的虚化渐隐替代顶部和底部的硬边界裁切。",
-                    ),
-                    checked = adjustmentSettings.controlCenterDetailListEdgeFade,
-                    onCheckedChange = { enabled ->
-                        updateAdjustment { it.copy(controlCenterDetailListEdgeFade = enabled) }
-                    },
-                )
-                SwitchPreference(
                     title = tr("cc_hide_dynamic_island_title", "进入控制中心时自动隐藏超级岛"),
                     summary = tr(
                         "cc_hide_dynamic_island_summary",
