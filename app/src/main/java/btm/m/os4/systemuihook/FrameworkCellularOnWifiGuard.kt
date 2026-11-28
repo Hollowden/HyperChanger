@@ -13,18 +13,18 @@ import android.provider.Settings
 import android.util.Log
 import io.github.libxposed.api.XposedInterface.ExceptionMode
 import java.lang.reflect.Field
-import java.lang.reflect.Method
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * 阻止第三方应用在 Wi-Fi 已连接且可用时，通过 `requestNetwork(TRANSPORT_CELLULAR)`
- * 长期强占 5G/蜂窝数据通道。
+ * 阻止第三方应用通过无超时的 `requestNetwork(TRANSPORT_CELLULAR)` 长期强占 5G/蜂窝数据通道
+ * （例如微信输入法 `:hld` 等常驻进程在外出用 5G 或刚开机时注册请求，回到 Wi-Fi 后永不释放导致 5G 一直吊死不休眠）。
  *
- * 命中条件时将 `REQUEST` 无缝降级为同能力的 `LISTEN`（调用 `listenForNetwork`）：
+ * 命中条件时将 `REQUEST` / `BACKGROUND_REQUEST` 无缝降级为同能力的 `LISTEN`（调用 `listenForNetwork`）：
  * - 返回合法 `NetworkRequest`，调用方不崩溃、不触发 `onUnavailable` 重试死循环；
- * - 不会主动拉起 `MOBILE[NR]`，Wi-Fi 下蜂窝通道在 Linger 后正常休眠，消除后台 5G 偷电与反复弹跳 5GA；
- * - 放行所有系统/预装应用（含小米 WLAN 助理自动切流量）、特殊运营商通道（MMS/IMS/SUPL 等）以及带超时的短时请求（如本机号码一键登录）。
+ * - 处于纯 5G 环境时，系统默认网络本身已维持 5G 连通，`LISTEN` 仍会立即回调 `onAvailable`，不影响正常使用；
+ * - 处于或切回 Wi-Fi 环境后，不再有第三方常驻请求拉起 `MOBILE[NR]`，蜂窝通道在 Linger 后正常休眠，消除后台 5G 偷电与反复弹跳 5GA；
+ * - 放行所有系统/预装应用（含小米 WLAN 助理自动切流量）、双网加速/LinkTurbo、特殊运营商通道（MMS/IMS/SUPL 等）以及带超时的短时请求（如本机号码一键登录）。
  */
 internal object FrameworkCellularOnWifiGuard {
 
@@ -39,13 +39,20 @@ internal object FrameworkCellularOnWifiGuard {
     private val thirdPartyCache = ConcurrentHashMap<String, Boolean>()
     private val loggedPackages = ConcurrentHashMap.newKeySet<String>()
 
-    /** `NetworkRequest.Type.REQUEST` 对应的枚举 ordinal，动态解析避免跨版本写死。 */
-    private val requestTypeOrdinal: Int by lazy {
+    /** `NetworkRequest.Type.REQUEST` / `BACKGROUND_REQUEST` 对应的枚举 ordinal，动态解析避免跨版本写死。 */
+    private val activeRequestTypeOrdinals: Set<Int> by lazy {
         runCatching {
             val enumCls = Class.forName("android.net.NetworkRequest\$Type")
             val constants = enumCls.enumConstants ?: emptyArray()
-            constants.indexOfFirst { (it as? Enum<*>)?.name == "REQUEST" }
-        }.getOrDefault(-1)
+            buildSet {
+                constants.forEachIndexed { idx, value ->
+                    val name = (value as? Enum<*>)?.name
+                    if (name == "REQUEST" || name == "BACKGROUND_REQUEST") {
+                        add(idx)
+                    }
+                }
+            }
+        }.getOrDefault(emptySet())
     }
 
     /** 特殊运营商或高优先级能力，遇到这些能力时一律放行。 */
@@ -86,14 +93,19 @@ internal object FrameworkCellularOnWifiGuard {
                         .setExceptionMode(ExceptionMode.PROTECTIVE)
                         .setId("hyperchanger:fw-cell-guard-loader")
                         .intercept { chain ->
-                            val name = chain.getArg(0) as? String
-                            val serviceLoader = chain.getArg(1) as? ClassLoader
-                            if (serviceLoader != null && name != null &&
-                                name.contains("ConnectivityService", ignoreCase = true)
-                            ) {
-                                tryResolveAndHook(module, serviceLoader, prefs)
+                            val result = chain.proceed()
+                            if (!hooked.get()) {
+                                val name = chain.getArg(0) as? String
+                                val serviceLoader = (result as? Class<*>)?.classLoader
+                                    ?: (chain.getArg(1) as? ClassLoader)
+                                if (serviceLoader != null && name != null &&
+                                    (name.contains("ConnectivityService", ignoreCase = true) ||
+                                        name.contains("tethering", ignoreCase = true))
+                                ) {
+                                    tryResolveAndHook(module, serviceLoader, prefs)
+                                }
                             }
-                            chain.proceed()
+                            result
                         }
                 }
         }.onFailure { err ->
@@ -161,7 +173,6 @@ internal object FrameworkCellularOnWifiGuard {
             return
         }
 
-        val getDefaultNetworkMethod = findMethod(csClass, "getDefaultNetwork", 0)
         val contextField = findField(csClass, "mContext")
         listenMethod.isAccessible = true
 
@@ -186,18 +197,20 @@ internal object FrameworkCellularOnWifiGuard {
                 val attributionTag = chain.getArg(9) as? String
                 val declaredMethodsFlag = chain.getArg(10) as? Int ?: return@intercept chain.proceed()
 
-                // 仅处理无超时的主动 REQUEST（放行带超时的一键登录/号码认证，及非默认 uid/legacyType 请求）
-                val expectedReqOrdinal = requestTypeOrdinal
-                if (expectedReqOrdinal < 0 || reqType != expectedReqOrdinal) return@intercept chain.proceed()
-                if (targetUid != -1 || legacyType != -1 || timeoutMs > 0) return@intercept chain.proceed()
-
-                // 仅处理明确强占蜂窝且不包含 Wi-Fi 的纯互联网请求
-                if (!isThirdPartyCellularInternetOnly(nc)) return@intercept chain.proceed()
-
                 // 仅拦截三方用户应用，100% 放行系统/预装应用（含 WLAN 助理、GMS、运营商服务）
                 val callingUid = Binder.getCallingUid()
                 val appId = callingUid % 100000
                 if (appId < Process.FIRST_APPLICATION_UID) return@intercept chain.proceed()
+
+                // 仅处理无超时的主动 REQUEST / BACKGROUND_REQUEST（放行带超时的一键登录/号码认证，及代他方 uid / legacyType 请求）
+                val reqOrdinals = activeRequestTypeOrdinals
+                if (reqOrdinals.isEmpty() || reqType !in reqOrdinals) return@intercept chain.proceed()
+                if ((targetUid != -1 && targetUid != callingUid) || legacyType != -1 || timeoutMs > 0) {
+                    return@intercept chain.proceed()
+                }
+
+                // 仅处理明确强占蜂窝且不包含 Wi-Fi 的纯互联网请求
+                if (!isThirdPartyCellularInternetOnly(nc)) return@intercept chain.proceed()
 
                 val serviceInstance = chain.thisObject ?: return@intercept chain.proceed()
                 val context = runCatching { contextField?.get(serviceInstance) as? Context }.getOrNull()
@@ -208,12 +221,9 @@ internal object FrameworkCellularOnWifiGuard {
                 // 若用户手动开启了双网加速/LinkTurbo，则自动让位
                 if (isDualNetworkAccelerationEnabled(context)) return@intercept chain.proceed()
 
-                // 仅在当前默认网络为「已验证可用 Wi-Fi」时降级；Wi-Fi 异常或无网时原样放行
-                if (!isDefaultNetworkValidatedWifi(serviceInstance, getDefaultNetworkMethod)) {
-                    return@intercept chain.proceed()
-                }
-
-                // 降级为同能力的被动 LISTEN：不拉起 5G 通道，切回 5G 时仍会自动回调 onAvailable
+                // 无论发起请求瞬间是否已连 Wi-Fi，统一将三方常驻蜂窝 REQUEST 降级为被动 LISTEN：
+                // - 纯 5G 时系统默认网络本就连通 5G，LISTEN 照常立刻回调 onAvailable；
+                // - 切回 Wi-Fi 时不会因外出期间遗留的旧 REQUEST 死吊 5G 不休眠。
                 val downgraded = runCatching {
                     listenMethod.invoke(
                         serviceInstance,
@@ -233,7 +243,7 @@ internal object FrameworkCellularOnWifiGuard {
                             module,
                             Log.INFO,
                             TAG,
-                            "已将 Wi-Fi 下的三方蜂窝常驻请求降级为被动监听: pkg=$callingPkg uid=$callingUid",
+                            "已将三方常驻蜂窝请求降级为被动监听: pkg=$callingPkg uid=$callingUid",
                         )
                     }
                     downgraded
@@ -242,7 +252,7 @@ internal object FrameworkCellularOnWifiGuard {
                 }
             }
 
-        HookModuleLogger.log(module, Log.INFO, TAG, "已安装 Wi-Fi 下拦截三方抢占蜂窝 Hook (${csClass.name})")
+        HookModuleLogger.log(module, Log.INFO, TAG, "已安装全天候拦截三方常驻抢占蜂窝 Hook (${csClass.name})")
     }
 
     private fun isThirdPartyCellularInternetOnly(nc: NetworkCapabilities): Boolean {
@@ -284,32 +294,6 @@ internal object FrameworkCellularOnWifiGuard {
                 Binder.restoreCallingIdentity(token)
             }
         }.getOrDefault(false)
-    }
-
-    private fun isDefaultNetworkValidatedWifi(
-        serviceInstance: Any,
-        getDefaultNetworkMethod: Method?,
-    ): Boolean {
-        if (getDefaultNetworkMethod == null) return false
-        return runCatching {
-            val nai = getDefaultNetworkMethod.invoke(serviceInstance) ?: return@runCatching false
-            val ncField = findField(nai.javaClass, "networkCapabilities") ?: return@runCatching false
-            val defaultNc = ncField.get(nai) as? NetworkCapabilities ?: return@runCatching false
-            defaultNc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
-                defaultNc.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-        }.getOrDefault(false)
-    }
-
-    private fun findMethod(cls: Class<*>, name: String, paramCount: Int): Method? {
-        var cur: Class<*>? = cls
-        while (cur != null) {
-            cur.declaredMethods.firstOrNull { it.name == name && it.parameterCount == paramCount }?.let {
-                it.isAccessible = true
-                return it
-            }
-            cur = cur.superclass
-        }
-        return null
     }
 
     private fun findField(cls: Class<*>, name: String): Field? {

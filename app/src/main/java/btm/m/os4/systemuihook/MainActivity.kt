@@ -3624,8 +3624,8 @@ private fun FrameworkPage(back: () -> Unit) {
                     SwitchPreference(
                         title = tr("阻止三方应用在 Wi-Fi 下抢占蜂窝网络", "阻止三方应用在 Wi-Fi 下抢占蜂窝网络"),
                         summary = tr(
-                            "Wi-Fi 可用时将第三方应用的常驻 5G/流量请求降级为被动监听，避免后台常驻 5G 耗电与反复弹出 5GA；不影响系统自动切流量与运营商一键登录。",
-                            "Wi-Fi 可用时将第三方应用的常驻 5G/流量请求降级为被动监听，避免后台常驻 5G 耗电与反复弹出 5GA；不影响系统自动切流量与运营商一键登录。",
+                            "全天候将第三方应用的无超时常驻 5G/流量请求降级为被动监听，防止外出期间挂上的常驻进程在切回 Wi-Fi 后继续死吊 5G 耗电与反复弹出 5GA；不影响正常 5G 上网、系统自动切流量与运营商一键登录。",
+                            "全天候将第三方应用的无超时常驻 5G/流量请求降级为被动监听，防止外出期间挂上的常驻进程在切回 Wi-Fi 后继续死吊 5G 耗电与反复弹出 5GA；不影响正常 5G 上网、系统自动切流量与运营商一键登录。",
                         ),
                         checked = framework.blockThirdPartyCellularOnWifi,
                         onCheckedChange = { value -> apply { it.copy(blockThirdPartyCellularOnWifi = value) } },
