@@ -1,190 +1,170 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 package btm.m.os4.systemuihook
 
-import android.graphics.Color
-import android.graphics.drawable.Drawable
-import android.view.Gravity
+import android.graphics.RenderEffect
+import android.graphics.RuntimeShader
+import android.os.Build
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
-import android.widget.FrameLayout
-import android.widget.LinearLayout
-import java.lang.reflect.Method
 import java.util.WeakHashMap
 import kotlin.math.abs
-import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * 为控制中心二级展开详情面板（WLAN、蓝牙、热点等）提供与「系统设置顶栏」完全同款的小米原生硬件渐进模糊：
- * 1. 移除/消除顶栏与列表、底栏与列表之间的原生硬裁切边界与分割线；
- * 2. 通过扩展 `content (FrameLayout)` 上下负边距并同步为列表补充 `paddingTop / paddingBottom`（`clipToPadding = false`），
- *    让列表卡片向上平滑滑入标题栏（`detail_header`）背面、向下平滑滑入「更多设置」（`more_button`）背面，
- *    同时保持初始打开及滚到底时首尾卡片位置一像素不偏；
- * 3. 在 `content` 顶层叠加两块不拦截触摸的原生硬件梯度模糊遮罩（调用小米原生 `setMiBackgroundBlurMode(1)` +
- *    `setMiViewBlurMode(1)` + `setMiBackgroundBlurType(2)` + `setBackgroundGradientBlurParams(..., 1)`），
- *    并将 `detail_header` 与 `more_button` 抬升至 `translationZ = +4f` 保持锐利清晰；
- * 4. 跟随列表真实越界滚动量平滑控制上下梯度模糊层的 `alpha`（停在顶/底无内容穿透时完全透明无多余模糊）。
+ * 为控制中心二级展开详情面板（WLAN、蓝牙、移动数据等）中的滚动列表提供零布局侵入的 GPU 渐进模糊 + 边缘羽化渐隐：
+ * - 绝不修改父容器（`detail_header` / `content` / `more_button`）的任何边距、高度或层级，100% 保持原生排版绝不错位；
+ * - 使用 17-tap 三层圆盘 AGSL 渐进高斯模糊 + 独立分离的边缘羽化渐隐曲线：列表项滑向顶/底边界时先明显柔化变糊、再丝滑消融进背景柔光玻璃，彻底消除硬裁切线；
+ * - 基于真实子 View 越界像素与 `OnPreDrawListener` 实时守护，切换详情页或滚动/回弹全程稳定贴合；
+ * - 列表无需滚动或停在最顶/最底且无内容越界时，对应边缘自动恢复 100% 清晰，绝不误糊完整卡片。
  */
 internal object ControlCenterDetailListEdgeFade {
-    private const val BLUR_RADIUS_DP = 10f
-    private const val BLUR_HEIGHT_FACTOR = 1.16f
+    private const val BLUR_HEIGHT_DP = 56f
+    private const val FADE_HEIGHT_DP = 44f
+    private const val DEAD_EDGE_DP = 4f
     private const val RAMP_DISTANCE_DP = 24f
-    private const val OVERLAY_TAG_TOP = "hc_detail_top_grad_blur"
-    private const val OVERLAY_TAG_BOTTOM = "hc_detail_bottom_grad_blur"
+    private const val MAX_BLUR_DP = 10.5f
 
-    private val setBlurType: Method? by lazy {
-        runCatching { View::class.java.getMethod("setMiBackgroundBlurType", Int::class.javaPrimitiveType) }.getOrNull()
-    }
-    private val setBlurMode: Method? by lazy {
-        runCatching { View::class.java.getMethod("setMiBackgroundBlurMode", Int::class.javaPrimitiveType) }.getOrNull()
-    }
-    private val setViewBlurMode: Method? by lazy {
-        runCatching { View::class.java.getMethod("setMiViewBlurMode", Int::class.javaPrimitiveType) }.getOrNull()
-    }
-    private val setGradientBlurParams: Method? by lazy {
-        runCatching {
-            View::class.java.getMethod(
-                "setBackgroundGradientBlurParams",
-                FloatArray::class.java,
-                Int::class.javaPrimitiveType,
-            )
-        }.getOrNull()
-    }
+    private const val EDGE_FADE_AGSL = """
+uniform shader content;
+uniform float topEdge;
+uniform float bottomEdge;
+uniform float blurPx;
+uniform float fadePx;
+uniform float deadEdgePx;
+uniform float maxBlurPx;
+uniform float topStrength;
+uniform float bottomStrength;
 
-    private fun isNativeGradientBlurAvailable(): Boolean =
-        setBlurType != null && setBlurMode != null && setViewBlurMode != null && setGradientBlurParams != null
+half4 sampleBlur(float2 coord, float r) {
+    if (r <= 0.30) return content.eval(coord);
+    float r1 = r * 0.42;
+    float d1 = r1 * 0.7071;
+    float r2 = r;
+    float d2 = r2 * 0.7071;
 
-    private class BlurLayerState(
-        val view: View,
-        var lastRadius: Float = -1f,
-        var lastHeight: Int = -1,
-        var lastAlpha: Float = -1f,
-        var failed: Boolean = false,
-    )
+    half4 c = content.eval(coord) * 0.16;
+    // 内环 8 点
+    c += content.eval(coord + float2( 0.0, -r1)) * 0.065;
+    c += content.eval(coord + float2( 0.0,  r1)) * 0.065;
+    c += content.eval(coord + float2(-r1,  0.0)) * 0.060;
+    c += content.eval(coord + float2( r1,  0.0)) * 0.060;
+    c += content.eval(coord + float2(-d1, -d1))  * 0.055;
+    c += content.eval(coord + float2( d1, -d1))  * 0.055;
+    c += content.eval(coord + float2(-d1,  d1))  * 0.055;
+    c += content.eval(coord + float2( d1,  d1))  * 0.055;
+    // 外环 8 点
+    c += content.eval(coord + float2( 0.0, -r2)) * 0.050;
+    c += content.eval(coord + float2( 0.0,  r2)) * 0.050;
+    c += content.eval(coord + float2(-r2,  0.0)) * 0.045;
+    c += content.eval(coord + float2( r2,  0.0)) * 0.045;
+    c += content.eval(coord + float2(-d2, -d2))  * 0.045;
+    c += content.eval(coord + float2( d2, -d2))  * 0.045;
+    c += content.eval(coord + float2(-d2,  d2))  * 0.045;
+    c += content.eval(coord + float2( d2,  d2))  * 0.045;
+    return c;
+}
 
-    private class DividerBackup(
-        val view: View,
-        val origAlpha: Float,
-    )
+half4 main(float2 coord) {
+    // 1. 独立的模糊过渡带（更宽、更早开始平顺变糊，确保肉眼清晰可见渐进模糊层次）
+    float topBlurT = clamp((coord.y - topEdge) / max(blurPx, 1.0), 0.0, 1.0);
+    float bottomBlurT = clamp((bottomEdge - coord.y) / max(blurPx, 1.0), 0.0, 1.0);
+    float topBlur = (1.0 - topBlurT) * (1.0 - topBlurT) * topStrength;
+    float bottomBlur = (1.0 - bottomBlurT) * (1.0 - bottomBlurT) * bottomStrength;
+    float blurAmount = clamp(max(topBlur, bottomBlur), 0.0, 1.0);
 
-    private class PanelBinding(
-        val panelRoot: ViewGroup,
-        val scaleContent: ViewGroup,
-        val detailHeader: View,
-        val contentHost: FrameLayout,
-        val moreButton: View?,
-        val topBlur: BlurLayerState,
-        val bottomBlur: BlurLayerState,
+    // 2. 独立的边缘羽化渐隐带（在真实裁切线最后 deadEdgePx 内彻底归零，杜绝生硬切边）
+    float fadeSpan = max(fadePx - deadEdgePx, 1.0);
+    float topFadeT = clamp(((coord.y - topEdge) - deadEdgePx) / fadeSpan, 0.0, 1.0);
+    float bottomFadeT = clamp(((bottomEdge - coord.y) - deadEdgePx) / fadeSpan, 0.0, 1.0);
+    float topCurve = topFadeT * topFadeT * (3.0 - 2.0 * topFadeT);
+    float bottomCurve = bottomFadeT * bottomFadeT * (3.0 - 2.0 * bottomFadeT);
+    float alpha = mix(1.0, topCurve, topStrength) * mix(1.0, bottomCurve, bottomStrength);
+
+    if (blurAmount <= 0.002 && alpha >= 0.998) return content.eval(coord);
+    if (alpha <= 0.002) return half4(0.0);
+
+    half4 sampled = sampleBlur(coord, blurAmount * maxBlurPx);
+    return sampled * half(alpha);
+}
+"""
+
+    private class Binding(
+        val scrollView: View,
+        val targetView: View,
         val preDrawListener: ViewTreeObserver.OnPreDrawListener,
         val attachListener: View.OnAttachStateChangeListener,
-        // 原始布局参数备份（用于关闭开关时无损还原）
-        val origScaleClipChildren: Boolean,
-        val origScaleClipPadding: Boolean,
-        val origScaleShowDividers: Int,
-        val origScaleDividerDrawable: Drawable?,
-        val origContentTopMargin: Int,
-        val origContentBottomMargin: Int,
-        val origContentClipChildren: Boolean,
-        val origContentClipPadding: Boolean,
-        val origHeaderZ: Float,
-        val origMoreZ: Float,
-        // 当前生效的穿透高度
-        var appliedTopOverlap: Int = 0,
-        var appliedBottomOverlap: Int = 0,
-        // 当前绑定的内容列表及其原始 padding 备份
-        var currentDetailContent: ViewGroup? = null,
-        var origDetailContentPaddingBottom: Int = 0,
-        var origDetailContentClipPadding: Boolean = true,
-        var origDetailContentClipChildren: Boolean = true,
-        var currentScrollView: View? = null,
-        var origScrollPaddingLeft: Int = 0,
-        var origScrollPaddingTop: Int = 0,
-        var origScrollPaddingRight: Int = 0,
-        var origScrollPaddingBottom: Int = 0,
-        var origScrollClipPadding: Boolean = true,
-        var origScrollClipChildren: Boolean = true,
-        var origScrollBarStyle: Int = View.SCROLLBARS_INSIDE_OVERLAY,
-        val hiddenDividers: MutableList<DividerBackup> = mutableListOf(),
+        var shader: RuntimeShader? = null,
+        var lastEffect: RenderEffect? = null,
+        var lastTopEdge: Float = -1f,
+        var lastBottomEdge: Float = -1f,
+        var lastTop: Float = -1f,
+        var lastBottom: Float = -1f,
         var attachedToVto: Boolean = false,
+        val origFadingEnabled: Boolean = scrollView.isVerticalFadingEdgeEnabled,
+        val origFadingLength: Int = scrollView.verticalFadingEdgeLength,
     )
 
-    private val bindings = WeakHashMap<ViewGroup, PanelBinding>()
+    private val bindings = WeakHashMap<View, Binding>()
     private val touchedRoots = WeakHashMap<View, Boolean>()
+    private val observedContentHosts = WeakHashMap<ViewGroup, Boolean>()
     @Volatile private var lastEnabledState = false
 
     fun hasTouched(root: View): Boolean = synchronized(touchedRoots) { touchedRoots.containsKey(root) }
 
     fun applyToPanel(root: View, enabled: Boolean) {
         lastEnabledState = enabled
-        if (!isNativeGradientBlurAvailable()) return
         if (enabled) {
             synchronized(touchedRoots) { touchedRoots[root] = true }
         } else if (!hasTouched(root)) {
             return
         }
-        val rootGroup = root as? ViewGroup ?: return
-        val resolved = resolveDetailPanelParts(rootGroup)
-        if (resolved == null) {
-            if (!enabled) {
-                synchronized(touchedRoots) { touchedRoots.remove(root) }
-            }
+        val rootCls = root.javaClass.name
+        if (rootCls.contains("Volume", ignoreCase = true) || rootCls.contains("Media", ignoreCase = true)) {
+            if (!enabled) synchronized(touchedRoots) { touchedRoots.remove(root) }
             return
         }
-        if (enabled) {
-            attach(rootGroup, resolved)
-        } else {
-            detach(resolved.contentHost)
+        visit(root, enabled, 0)
+        if (!enabled) {
             synchronized(touchedRoots) { touchedRoots.remove(root) }
         }
     }
 
-    private data class DetailPanelParts(
-        val scaleContent: ViewGroup,
-        val detailHeader: View,
-        val contentHost: FrameLayout,
-        val moreButton: View?,
-    )
-
-    /** 精确识别控制中心二级详情面板（DetailPanelBinding: scale_content -> detail_header / content / more_button），绝不误伤音量或媒体面板。 */
-    private fun resolveDetailPanelParts(root: ViewGroup): DetailPanelParts? {
-        val contentHost = findViewByResName(root, "content", 0) as? FrameLayout ?: return null
-        val scaleContent = contentHost.parent as? ViewGroup ?: return null
-        val detailHeader = findChildByResName(scaleContent, "detail_header") ?: return null
-        val moreButton = findChildByResName(scaleContent, "more_button")
-            ?: (0 until scaleContent.childCount)
-                .map { scaleContent.getChildAt(it) }
-                .firstOrNull { it.javaClass.name.contains("DetailPanelMoreButton", ignoreCase = true) }
-        // 排除音量 / 滑块类面板
-        val rootCls = root.javaClass.name
-        if (rootCls.contains("Volume", ignoreCase = true) || rootCls.contains("Media", ignoreCase = true)) {
-            return null
+    private fun visit(v: View, enabled: Boolean, depth: Int) {
+        if (depth > 10 || v.visibility == View.GONE) return
+        if (isDetailScrollableList(v)) {
+            if (enabled) attach(v) else detach(v)
+            return
         }
-        return DetailPanelParts(scaleContent, detailHeader, contentHost, moreButton)
-    }
-
-    private fun resEntryName(v: View): String? {
-        if (v.id == View.NO_ID) return null
-        return runCatching { v.resources.getResourceEntryName(v.id) }.getOrNull()
-    }
-
-    private fun findChildByResName(parent: ViewGroup, targetName: String): View? {
-        for (i in 0 until parent.childCount) {
-            val child = parent.getChildAt(i)
-            if (resEntryName(child) == targetName) return child
-        }
-        return null
-    }
-
-    private fun findViewByResName(v: View, targetName: String, depth: Int): View? {
-        if (depth > 6) return null
-        if (resEntryName(v) == targetName) return v
         if (v is ViewGroup) {
+            // 监听详情页内容容器（如 DetailPanelBinding.content / QSDetailContent）动态挂载，切换 WLAN/蓝牙时新列表秒挂渐进模糊
+            if (enabled && (v.javaClass.name.contains("QSDetailContent", ignoreCase = true) ||
+                    v.id != View.NO_ID && runCatching { v.resources.getResourceEntryName(v.id) == "content" }.getOrDefault(false))
+            ) {
+                val shouldObserve = synchronized(observedContentHosts) {
+                    if (observedContentHosts.containsKey(v)) false else {
+                        observedContentHosts[v] = true
+                        true
+                    }
+                }
+                if (shouldObserve) {
+                    v.setOnHierarchyChangeListener(object : ViewGroup.OnHierarchyChangeListener {
+                        override fun onChildViewAdded(parent: View?, child: View?) {
+                            child?.post {
+                                if (child.isAttachedToWindow) {
+                                    visit(child, lastEnabledState, depth + 1)
+                                }
+                            }
+                        }
+
+                        override fun onChildViewRemoved(parent: View?, child: View?) = Unit
+                    })
+                }
+            }
             for (i in 0 until v.childCount) {
-                findViewByResName(v.getChildAt(i), targetName, depth + 1)?.let { return it }
+                visit(v.getChildAt(i), enabled, depth + 1)
             }
         }
-        return null
     }
 
     private fun isDetailScrollableList(v: View): Boolean {
@@ -196,64 +176,24 @@ internal object ControlCenterDetailListEdgeFade {
             cls.contains("NestedScrollView", ignoreCase = true)
     }
 
-    private fun findFirstScrollableList(v: View, depth: Int): View? {
-        if (depth > 8 || v.visibility == View.GONE) return null
-        if (v.tag == OVERLAY_TAG_TOP || v.tag == OVERLAY_TAG_BOTTOM) return null
-        if (isDetailScrollableList(v)) return v
-        if (v is ViewGroup) {
-            for (i in 0 until v.childCount) {
-                findFirstScrollableList(v.getChildAt(i), depth + 1)?.let { return it }
-            }
-        }
-        return null
+    /** 若列表被 SpringBackLayout 包裹，将模糊羽化直接施加在 SpringBackLayout 视口层上，回弹越界也不会漏出硬边。 */
+    private fun resolveViewportTarget(scrollView: View): View {
+        val parent = scrollView.parent as? View ?: return scrollView
+        return if (parent.javaClass.name.contains("SpringBackLayout", ignoreCase = true)) parent else scrollView
     }
 
-    private fun createBlurOverlayView(contentHost: FrameLayout, tag: String, gravity: Int): View {
-        val existing = (0 until contentHost.childCount)
-            .map { contentHost.getChildAt(it) }
-            .firstOrNull { it.tag == tag }
-        if (existing != null) return existing
-        return View(contentHost.context).apply {
-            this.tag = tag
-            isClickable = false
-            isFocusable = false
-            setBackgroundColor(Color.TRANSPARENT)
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            visibility = View.INVISIBLE
-            alpha = 0f
-            val lp = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                1,
-                gravity,
-            )
-            contentHost.addView(this, lp)
-        }
-    }
-
-    private fun attach(panelRoot: ViewGroup, parts: DetailPanelParts) {
-        val existing = synchronized(bindings) { bindings[parts.contentHost] }
+    private fun attach(scrollView: View) {
+        val existing = synchronized(bindings) { bindings[scrollView] }
         if (existing != null) {
             ensureVtoRegistered(existing)
-            syncScrollTarget(existing)
-            updatePanelLayoutAndBlur(existing, forceReapply = true)
+            updateEffect(existing, forceReapply = true)
             return
         }
-
-        val scaleContent = parts.scaleContent
-        val contentHost = parts.contentHost
-        val detailHeader = parts.detailHeader
-        val moreButton = parts.moreButton
-        val contentLp = contentHost.layoutParams as? ViewGroup.MarginLayoutParams ?: return
-
-        val topView = createBlurOverlayView(contentHost, OVERLAY_TAG_TOP, Gravity.TOP)
-        val bottomView = createBlurOverlayView(contentHost, OVERLAY_TAG_BOTTOM, Gravity.BOTTOM)
-
-        val linearScale = scaleContent as? LinearLayout
-        lateinit var binding: PanelBinding
+        val targetView = resolveViewportTarget(scrollView)
+        lateinit var binding: Binding
         val preDrawListener = ViewTreeObserver.OnPreDrawListener {
             if (lastEnabledState) {
-                syncScrollTarget(binding)
-                updatePanelLayoutAndBlur(binding, forceReapply = false)
+                updateEffect(binding, forceReapply = false)
             }
             true
         }
@@ -261,295 +201,53 @@ internal object ControlCenterDetailListEdgeFade {
             override fun onViewAttachedToWindow(v: View) {
                 binding.attachedToVto = false
                 ensureVtoRegistered(binding)
-                syncScrollTarget(binding)
-                updatePanelLayoutAndBlur(binding, forceReapply = true)
+                updateEffect(binding, forceReapply = true)
             }
 
             override fun onViewDetachedFromWindow(v: View) {
                 removeVtoListener(binding)
             }
         }
-
-        binding = PanelBinding(
-            panelRoot = panelRoot,
-            scaleContent = scaleContent,
-            detailHeader = detailHeader,
-            contentHost = contentHost,
-            moreButton = moreButton,
-            topBlur = BlurLayerState(topView),
-            bottomBlur = BlurLayerState(bottomView),
-            preDrawListener = preDrawListener,
-            attachListener = attachListener,
-            origScaleClipChildren = scaleContent.clipChildren,
-            origScaleClipPadding = scaleContent.clipToPadding,
-            origScaleShowDividers = linearScale?.showDividers ?: LinearLayout.SHOW_DIVIDER_NONE,
-            origScaleDividerDrawable = linearScale?.dividerDrawable,
-            origContentTopMargin = contentLp.topMargin,
-            origContentBottomMargin = contentLp.bottomMargin,
-            origContentClipChildren = contentHost.clipChildren,
-            origContentClipPadding = contentHost.clipToPadding,
-            origHeaderZ = detailHeader.translationZ,
-            origMoreZ = moreButton?.translationZ ?: 0f,
-        )
-        synchronized(bindings) { bindings[contentHost] = binding }
-
-        // 移除 scaleContent 上可能存在的原生分割线与硬边界
-        linearScale?.showDividers = LinearLayout.SHOW_DIVIDER_NONE
-        hideThinDividerViews(scaleContent, binding)
-        scaleContent.clipChildren = false
-        scaleContent.clipToPadding = false
-        contentHost.clipChildren = true
-        contentHost.clipToPadding = false
-        detailHeader.translationZ = binding.origHeaderZ + 4f
-        moreButton?.translationZ = binding.origMoreZ + 4f
-
-        // 监听 contentHost 切换不同详情页（WLAN <-> 蓝牙 <-> 热点）时自动重新绑定新列表并保持模糊层置顶
-        contentHost.setOnHierarchyChangeListener(object : ViewGroup.OnHierarchyChangeListener {
-            override fun onChildViewAdded(parent: View?, child: View?) {
-                if (child == null || child.tag == OVERLAY_TAG_TOP || child.tag == OVERLAY_TAG_BOTTOM) return
-                child.post {
-                    if (lastEnabledState && contentHost.isAttachedToWindow) {
-                        syncScrollTarget(binding)
-                        updatePanelLayoutAndBlur(binding, forceReapply = true)
-                    }
-                }
-            }
-
-            override fun onChildViewRemoved(parent: View?, child: View?) = Unit
-        })
-
-        contentHost.addOnAttachStateChangeListener(attachListener)
-        if (contentHost.isAttachedToWindow) {
+        binding = Binding(scrollView, targetView, preDrawListener, attachListener)
+        synchronized(bindings) { bindings[scrollView] = binding }
+        targetView.addOnAttachStateChangeListener(attachListener)
+        if (targetView.isAttachedToWindow) {
             ensureVtoRegistered(binding)
         }
-        syncScrollTarget(binding)
-        updatePanelLayoutAndBlur(binding, forceReapply = true)
+        updateEffect(binding, forceReapply = true)
     }
 
-    /** 隐藏详情容器内纯色薄横线分割 View（如顶底 divider_line），保留所有实际内容与卡片。 */
-    private fun hideThinDividerViews(container: ViewGroup, binding: PanelBinding) {
-        val maxDividerPx = (3f * container.resources.displayMetrics.density).roundToInt().coerceAtLeast(3)
-        for (i in 0 until container.childCount) {
-            val child = container.getChildAt(i)
-            if (child === binding.detailHeader || child === binding.contentHost || child === binding.moreButton) continue
-            if (child is ViewGroup) continue
-            val name = resEntryName(child)?.lowercase().orEmpty()
-            val isNamedDivider = name.contains("divider") || name.contains("line")
-            val isThinBar = child.layoutParams != null &&
-                child.layoutParams.height in 1..maxDividerPx &&
-                child.background != null
-            if (isNamedDivider || isThinBar) {
-                if (binding.hiddenDividers.none { it.view === child }) {
-                    binding.hiddenDividers.add(DividerBackup(child, child.alpha))
-                }
-                if (child.alpha != 0f) child.alpha = 0f
-            }
+    private fun ensureVtoRegistered(binding: Binding) {
+        if (binding.attachedToVto) return
+        val vto = binding.targetView.viewTreeObserver
+        if (vto.isAlive) {
+            vto.addOnPreDrawListener(binding.preDrawListener)
+            binding.attachedToVto = true
         }
     }
 
-    private fun restoreCurrentScrollTarget(binding: PanelBinding) {
-        binding.currentDetailContent?.let { dc ->
-            dc.setPadding(dc.paddingLeft, dc.paddingTop, dc.paddingRight, binding.origDetailContentPaddingBottom)
-            dc.clipToPadding = binding.origDetailContentClipPadding
-            dc.clipChildren = binding.origDetailContentClipChildren
+    private fun removeVtoListener(binding: Binding) {
+        if (!binding.attachedToVto) return
+        val vto = binding.targetView.viewTreeObserver
+        if (vto.isAlive) {
+            vto.removeOnPreDrawListener(binding.preDrawListener)
         }
-        binding.currentScrollView?.let { sv ->
-            sv.setPadding(
-                binding.origScrollPaddingLeft,
-                binding.origScrollPaddingTop,
-                binding.origScrollPaddingRight,
-                binding.origScrollPaddingBottom,
-            )
-            if (sv is ViewGroup) {
-                sv.clipToPadding = binding.origScrollClipPadding
-                sv.clipChildren = binding.origScrollClipChildren
-            }
-            sv.scrollBarStyle = binding.origScrollBarStyle
-        }
-        binding.currentDetailContent = null
-        binding.currentScrollView = null
+        binding.attachedToVto = false
     }
 
-    /** 检测 contentHost 内最新加载的 QSDetailContent 与可滚动列表，切换详情页时自动换绑。 */
-    private fun syncScrollTarget(binding: PanelBinding) {
-        val host = binding.contentHost
-        // 确保两层原生渐变模糊始终位于 contentHost 最顶层（高于列表、低于高 translationZ 的 header/moreButton）
-        val count = host.childCount
-        if (count >= 2) {
-            if (host.getChildAt(count - 2) !== binding.topBlur.view) binding.topBlur.view.bringToFront()
-            if (host.getChildAt(count - 1) !== binding.bottomBlur.view) binding.bottomBlur.view.bringToFront()
-        }
-
-        val activeScroll = findFirstScrollableList(host, 0)
-        if (activeScroll === binding.currentScrollView) return
-
-        // 切到了新页面或当前页没有滚动列表：先还原旧列表
-        restoreCurrentScrollTarget(binding)
-        if (activeScroll == null) return
-
-        // 寻找位于 contentHost 内的 QSDetailContent 容器（其自带 paddingBottom 需要移交到列表 paddingBottom）
-        var dc: ViewGroup? = null
-        var cursor: View? = activeScroll.parent as? View
-        while (cursor != null && cursor !== host) {
-            if (cursor is ViewGroup && cursor.javaClass.name.contains("QSDetailContent", ignoreCase = true)) {
-                dc = cursor
-                break
-            }
-            cursor = cursor.parent as? View
-        }
-
-        binding.currentDetailContent = dc
-        if (dc != null) {
-            binding.origDetailContentPaddingBottom = dc.paddingBottom
-            binding.origDetailContentClipPadding = dc.clipToPadding
-            binding.origDetailContentClipChildren = dc.clipChildren
+    private fun detach(scrollView: View) {
+        val binding = synchronized(bindings) { bindings.remove(scrollView) } ?: return
+        removeVtoListener(binding)
+        binding.targetView.removeOnAttachStateChangeListener(binding.attachListener)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching { binding.targetView.setRenderEffect(null) }
         } else {
-            binding.origDetailContentPaddingBottom = 0
+            scrollView.isVerticalFadingEdgeEnabled = binding.origFadingEnabled
+            scrollView.setFadingEdgeLength(binding.origFadingLength)
         }
-
-        binding.currentScrollView = activeScroll
-        binding.origScrollPaddingLeft = activeScroll.paddingLeft
-        binding.origScrollPaddingTop = activeScroll.paddingTop
-        binding.origScrollPaddingRight = activeScroll.paddingRight
-        binding.origScrollPaddingBottom = activeScroll.paddingBottom
-        if (activeScroll is ViewGroup) {
-            binding.origScrollClipPadding = activeScroll.clipToPadding
-            binding.origScrollClipChildren = activeScroll.clipChildren
-        }
-        binding.origScrollBarStyle = activeScroll.scrollBarStyle
-        // 重置已应用的重叠值，迫使下一次 updatePanelLayoutAndBlur 重新为新列表写入 padding
-        binding.appliedTopOverlap = -1
-        binding.appliedBottomOverlap = -1
     }
 
-    private fun updatePanelLayoutAndBlur(binding: PanelBinding, forceReapply: Boolean) {
-        val scrollView = binding.currentScrollView
-        if (scrollView == null || !scrollView.isAttachedToWindow) {
-            // 当前详情页没有列表（例如单开关页），恢复 content 原始边距并隐藏模糊层
-            resetContentMargins(binding)
-            hideBlurLayer(binding.topBlur)
-            hideBlurLayer(binding.bottomBlur)
-            return
-        }
-
-        val header = binding.detailHeader
-        val headerLp = header.layoutParams as? ViewGroup.MarginLayoutParams
-        val topOverlap = if (header.visibility == View.VISIBLE && header.height > 0) {
-            header.height + (headerLp?.topMargin ?: 0) + (headerLp?.bottomMargin ?: 0)
-        } else {
-            0
-        }
-
-        val more = binding.moreButton
-        val moreLp = more?.layoutParams as? ViewGroup.MarginLayoutParams
-        val footerOverlap = if (more != null && more.visibility == View.VISIBLE && more.height > 0) {
-            more.height + (moreLp?.topMargin ?: 0) + (moreLp?.bottomMargin ?: 0)
-        } else {
-            0
-        }
-        val extraContentBottomPad = binding.origDetailContentPaddingBottom
-
-        if (topOverlap <= 0 && footerOverlap <= 0) {
-            hideBlurLayer(binding.topBlur)
-            hideBlurLayer(binding.bottomBlur)
-            return
-        }
-
-        // 1. 扩展 contentHost 上下负边距，彻底消除顶底硬裁切线；同时补偿列表 padding 保持首尾原位不偏移
-        val needRelayout = binding.appliedTopOverlap != topOverlap || binding.appliedBottomOverlap != footerOverlap
-        if (needRelayout) {
-            val wasAtTop = !scrollView.canScrollVertically(-1)
-            val contentLp = binding.contentHost.layoutParams as? ViewGroup.MarginLayoutParams
-            if (contentLp != null) {
-                val targetTopMargin = binding.origContentTopMargin - topOverlap
-                val targetBottomMargin = binding.origContentBottomMargin - footerOverlap
-                if (contentLp.topMargin != targetTopMargin || contentLp.bottomMargin != targetBottomMargin) {
-                    contentLp.topMargin = targetTopMargin
-                    contentLp.bottomMargin = targetBottomMargin
-                    binding.contentHost.layoutParams = contentLp
-                }
-            }
-            binding.currentDetailContent?.let { dc ->
-                if (dc.paddingBottom != 0) {
-                    dc.setPadding(dc.paddingLeft, dc.paddingTop, dc.paddingRight, 0)
-                }
-                dc.clipToPadding = false
-                dc.clipChildren = false
-            }
-            if (scrollView is ViewGroup) {
-                scrollView.clipToPadding = false
-                scrollView.clipChildren = false
-            }
-            scrollView.scrollBarStyle = View.SCROLLBARS_INSIDE_INSET
-            val targetScrollPadTop = binding.origScrollPaddingTop + topOverlap
-            val targetScrollPadBottom = binding.origScrollPaddingBottom + footerOverlap + extraContentBottomPad
-            if (scrollView.paddingTop != targetScrollPadTop || scrollView.paddingBottom != targetScrollPadBottom) {
-                scrollView.setPadding(
-                    binding.origScrollPaddingLeft,
-                    targetScrollPadTop,
-                    binding.origScrollPaddingRight,
-                    targetScrollPadBottom,
-                )
-            }
-            // 若原本停在最顶部，避免增加 paddingTop 后首项视觉下移/偏移，重新对齐到第 0 项
-            if (wasAtTop) {
-                scrollView.post {
-                    runCatching {
-                        scrollView.javaClass.getMethod("scrollToPosition", Int::class.javaPrimitiveType)
-                            .invoke(scrollView, 0)
-                    }.onFailure {
-                        scrollView.scrollTo(0, 0)
-                    }
-                }
-            }
-            binding.appliedTopOverlap = topOverlap
-            binding.appliedBottomOverlap = footerOverlap
-        }
-
-        // 确保顶栏和底栏始终浮在模糊层之上
-        val targetHeaderZ = binding.origHeaderZ + 4f
-        if (header.translationZ != targetHeaderZ) header.translationZ = targetHeaderZ
-        if (more != null) {
-            val targetMoreZ = binding.origMoreZ + 4f
-            if (more.translationZ != targetMoreZ) more.translationZ = targetMoreZ
-        }
-
-        // 2. 隐藏列表内部可能刷出来的细横线分割项（qs_detail_item_divider，高 <= 3dp 且无子视图）
-        hideListInternalDividers(scrollView)
-
-        // 3. 根据列表真实越过 topOverlap / (height - footerOverlap) 的像素量平滑驱动上下原生渐变模糊层
-        val density = scrollView.resources.displayMetrics.density
-        val rampPx = (RAMP_DISTANCE_DP * density).coerceAtLeast(1f)
-        val (topAlpha, bottomAlpha) = computeEdgeAlphas(
-            scrollView = scrollView,
-            topLineY = binding.origScrollPaddingTop + topOverlap,
-            bottomLineY = scrollView.height - (binding.origScrollPaddingBottom + footerOverlap),
-            rampPx = rampPx,
-        )
-
-        val topBlurH = if (topOverlap > 0) (topOverlap * BLUR_HEIGHT_FACTOR).roundToInt() else 0
-        val bottomBlurH = if (footerOverlap > 0) (footerOverlap * BLUR_HEIGHT_FACTOR).roundToInt() else 0
-        val baseRadiusPx = BLUR_RADIUS_DP * density
-
-        applyGradientBlurLayer(
-            state = binding.topBlur,
-            heightPx = topBlurH,
-            radiusPx = min(baseRadiusPx, topBlurH * 0.45f),
-            alpha = topAlpha,
-            topToBottom = true,
-            forceReapply = forceReapply,
-        )
-        applyGradientBlurLayer(
-            state = binding.bottomBlur,
-            heightPx = bottomBlurH,
-            radiusPx = min(baseRadiusPx, bottomBlurH * 0.45f),
-            alpha = bottomAlpha,
-            topToBottom = false,
-            forceReapply = forceReapply,
-        )
-    }
-
-    /** 隐藏列表内单独的分割线 View（例如 qs_detail_item_divider：非 ViewGroup、无文字、高度仅 1~3dp），保留文本分组标题与卡片。 */
+    /** 隐藏列表内单独的 1~3dp 纯色分割线（如 qs_detail_item_divider），保留所有文本与卡片。 */
     private fun hideListInternalDividers(scrollView: View) {
         val vg = scrollView as? ViewGroup ?: return
         val maxLinePx = (3f * vg.resources.displayMetrics.density).roundToInt().coerceAtLeast(3)
@@ -562,172 +260,128 @@ internal object ControlCenterDetailListEdgeFade {
         }
     }
 
-    private fun computeEdgeAlphas(
-        scrollView: View,
-        topLineY: Int,
-        bottomLineY: Int,
-        rampPx: Float,
-    ): Pair<Float, Float> {
-        val canUp = scrollView.canScrollVertically(-1)
-        val canDown = scrollView.canScrollVertically(1)
-        var overflowTop = 0f
-        var overflowBottom = 0f
+    /** 基于真实子 View 越界像素 + canScrollVertically + 回弹偏移精确计算上下渐进模糊强度。 */
+    private fun computeStrengths(binding: Binding, rampPx: Float): Pair<Float, Float> {
+        val list = binding.scrollView
+        val target = binding.targetView
+        val canUp = list.canScrollVertically(-1)
+        val canDown = list.canScrollVertically(1)
 
-        if (scrollView is ViewGroup && scrollView.childCount > 0) {
+        // 若 SpringBackLayout 正在阻尼越界拖动（scrollY != 0），直接计入越界量
+        val springY = if (target !== list) target.scrollY.toFloat() else 0f
+
+        var overflowTop = if (springY > 0f) springY else 0f
+        var overflowBottom = if (springY < 0f) -springY else 0f
+
+        if (list is ViewGroup && list.childCount > 0) {
             var minTop = Int.MAX_VALUE
             var maxBottom = Int.MIN_VALUE
-            for (i in 0 until scrollView.childCount) {
-                val child = scrollView.getChildAt(i)
+            for (i in 0 until list.childCount) {
+                val child = list.getChildAt(i)
                 if (child.visibility == View.GONE || child.alpha <= 0.01f) continue
                 val t = child.top + child.translationY.roundToInt()
                 val b = child.bottom + child.translationY.roundToInt()
                 if (t < minTop) minTop = t
                 if (b > maxBottom) maxBottom = b
             }
-            if (minTop != Int.MAX_VALUE && minTop < topLineY) {
-                overflowTop = (topLineY - minTop).toFloat()
+            if (minTop != Int.MAX_VALUE) {
+                val clipTop = if (list.clipToPadding) list.paddingTop else 0
+                if (minTop < clipTop) {
+                    overflowTop = maxOf(overflowTop, (clipTop - minTop).toFloat())
+                }
             }
-            if (maxBottom != Int.MIN_VALUE && maxBottom > bottomLineY) {
-                overflowBottom = (maxBottom - bottomLineY).toFloat()
+            if (maxBottom != Int.MIN_VALUE) {
+                val clipBottom = if (list.clipToPadding) list.height - list.paddingBottom else list.height
+                if (maxBottom > clipBottom) {
+                    overflowBottom = maxOf(overflowBottom, (maxBottom - clipBottom).toFloat())
+                }
             }
         }
 
-        val topAlpha = when {
-            overflowTop > 0.5f -> (overflowTop / rampPx).coerceIn(0f, 1f)
+        val topS = when {
+            overflowTop > 0.5f -> (overflowTop / rampPx).coerceIn(0.30f, 1f)
             canUp -> 1f
             else -> 0f
         }
-        val bottomAlpha = when {
-            overflowBottom > 0.5f -> (overflowBottom / rampPx).coerceIn(0f, 1f)
+        val bottomS = when {
+            overflowBottom > 0.5f -> (overflowBottom / rampPx).coerceIn(0.30f, 1f)
             canDown -> 1f
             else -> 0f
         }
-        return topAlpha to bottomAlpha
+        return topS to bottomS
     }
 
-    /** 与 SettingsTitleBarBlurHooks 完全同款的小米原生硬件梯度模糊配置。 */
-    private fun applyGradientBlurLayer(
-        state: BlurLayerState,
-        heightPx: Int,
-        radiusPx: Float,
-        alpha: Float,
-        topToBottom: Boolean,
-        forceReapply: Boolean,
-    ) {
-        if (state.failed) return
-        if (heightPx <= 1 || radiusPx <= 0.5f) {
-            hideBlurLayer(state)
+    private fun updateEffect(binding: Binding, forceReapply: Boolean) {
+        val target = binding.targetView
+        val list = binding.scrollView
+        val h = target.height.toFloat()
+        if (h <= 2f) return
+
+        hideListInternalDividers(list)
+
+        // 精确计算真实上下裁切边界（兼容 RecyclerView / SpringBackLayout 自身的 paddingTop / paddingBottom）
+        val listOffsetY = if (target !== list) list.top.toFloat() else 0f
+        val clipTop = (listOffsetY + if (list is ViewGroup && list.clipToPadding) list.paddingTop.toFloat() else 0f)
+            .coerceIn(0f, (h - 2f).coerceAtLeast(0f))
+        val clipBottom = (listOffsetY + list.height.toFloat() -
+            if (list is ViewGroup && list.clipToPadding) list.paddingBottom.toFloat() else 0f)
+            .coerceIn(clipTop + 2f, h)
+        val visibleSpan = (clipBottom - clipTop).coerceAtLeast(2f)
+
+        val density = target.resources.displayMetrics.density
+        val blurPx = (BLUR_HEIGHT_DP * density).coerceAtMost(visibleSpan * 0.36f)
+        val fadePx = (FADE_HEIGHT_DP * density).coerceAtMost(visibleSpan * 0.30f)
+        val deadEdgePx = (DEAD_EDGE_DP * density).coerceAtMost(fadePx * 0.20f)
+        val rampPx = (RAMP_DISTANCE_DP * density).coerceAtLeast(1f)
+        val maxBlurPx = (MAX_BLUR_DP * density).coerceIn(8f, 36f)
+
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            if (!list.isVerticalFadingEdgeEnabled) {
+                list.isVerticalFadingEdgeEnabled = true
+                list.setFadingEdgeLength(fadePx.roundToInt())
+            }
             return
         }
-        val clampedAlpha = alpha.coerceIn(0f, 1f)
-        val lp = state.view.layoutParams
-        if (lp != null && lp.height != heightPx) {
-            lp.height = heightPx
-            state.view.layoutParams = lp
-        }
-        if (clampedAlpha <= 0.005f) {
-            if (state.lastAlpha != 0f) {
-                state.view.alpha = 0f
-                state.lastAlpha = 0f
-            }
-            if (state.view.visibility != View.INVISIBLE) {
-                state.view.visibility = View.INVISIBLE
+
+        val (topS, bottomS) = computeStrengths(binding, rampPx)
+        val needActive = topS > 0.005f || bottomS > 0.005f
+        val unchanged = !forceReapply &&
+            abs(binding.lastTopEdge - clipTop) < 0.5f &&
+            abs(binding.lastBottomEdge - clipBottom) < 0.5f &&
+            abs(binding.lastTop - topS) < 0.015f &&
+            abs(binding.lastBottom - bottomS) < 0.015f
+
+        if (unchanged) {
+            // 若系统动画/重绘意外清除了 RenderEffect，立即原地自愈重挂，绝不消失
+            if (needActive && binding.lastEffect != null) {
+                runCatching { target.setRenderEffect(binding.lastEffect) }
             }
             return
         }
-        if (forceReapply || abs(state.lastRadius - radiusPx) > 0.25f || state.lastHeight != heightPx) {
-            runCatching {
-                setBlurMode?.invoke(state.view, 1)
-                setViewBlurMode?.invoke(state.view, 1)
-                setBlurType?.invoke(state.view, 2)
-                val params = if (topToBottom) {
-                    floatArrayOf(0f, 0f, radiusPx, 0f, heightPx.toFloat(), 0f)
-                } else {
-                    floatArrayOf(0f, 0f, 0f, 0f, heightPx.toFloat(), radiusPx)
-                }
-                setGradientBlurParams?.invoke(state.view, params, 1)
-                state.lastRadius = radiusPx
-                state.lastHeight = heightPx
-            }.onFailure {
-                state.failed = true
-                hideBlurLayer(state)
-                return
-            }
-        }
-        if (abs(state.lastAlpha - clampedAlpha) > 0.01f) {
-            state.view.alpha = clampedAlpha
-            state.lastAlpha = clampedAlpha
-        }
-        if (state.view.visibility != View.VISIBLE) {
-            state.view.visibility = View.VISIBLE
-        }
-    }
 
-    private fun hideBlurLayer(state: BlurLayerState) {
-        state.view.visibility = View.INVISIBLE
-        state.view.alpha = 0f
-        if (state.lastRadius >= 0f || state.failed) {
-            runCatching { setBlurType?.invoke(state.view, 0) }
-            runCatching { setViewBlurMode?.invoke(state.view, 0) }
-            runCatching { setBlurMode?.invoke(state.view, 0) }
-        }
-        state.lastRadius = -1f
-        state.lastHeight = -1
-        state.lastAlpha = 0f
-    }
+        binding.lastTopEdge = clipTop
+        binding.lastBottomEdge = clipBottom
+        binding.lastTop = topS
+        binding.lastBottom = bottomS
 
-    private fun resetContentMargins(binding: PanelBinding) {
-        if (binding.appliedTopOverlap == 0 && binding.appliedBottomOverlap == 0) return
-        val lp = binding.contentHost.layoutParams as? ViewGroup.MarginLayoutParams
-        if (lp != null) {
-            lp.topMargin = binding.origContentTopMargin
-            lp.bottomMargin = binding.origContentBottomMargin
-            binding.contentHost.layoutParams = lp
+        if (!needActive) {
+            binding.lastEffect = null
+            runCatching { target.setRenderEffect(null) }
+            return
         }
-        binding.appliedTopOverlap = 0
-        binding.appliedBottomOverlap = 0
-    }
-
-    private fun ensureVtoRegistered(binding: PanelBinding) {
-        if (binding.attachedToVto) return
-        val vto = binding.contentHost.viewTreeObserver
-        if (vto.isAlive) {
-            vto.addOnPreDrawListener(binding.preDrawListener)
-            binding.attachedToVto = true
+        runCatching {
+            val shader = binding.shader ?: RuntimeShader(EDGE_FADE_AGSL).also { binding.shader = it }
+            shader.setFloatUniform("topEdge", clipTop)
+            shader.setFloatUniform("bottomEdge", clipBottom)
+            shader.setFloatUniform("blurPx", blurPx)
+            shader.setFloatUniform("fadePx", fadePx)
+            shader.setFloatUniform("deadEdgePx", deadEdgePx)
+            shader.setFloatUniform("maxBlurPx", maxBlurPx)
+            shader.setFloatUniform("topStrength", topS)
+            shader.setFloatUniform("bottomStrength", bottomS)
+            val effect = RenderEffect.createRuntimeShaderEffect(shader, "content")
+            binding.lastEffect = effect
+            target.setRenderEffect(effect)
         }
-    }
-
-    private fun removeVtoListener(binding: PanelBinding) {
-        if (!binding.attachedToVto) return
-        val vto = binding.contentHost.viewTreeObserver
-        if (vto.isAlive) {
-            vto.removeOnPreDrawListener(binding.preDrawListener)
-        }
-        binding.attachedToVto = false
-    }
-
-    private fun detach(contentHost: ViewGroup) {
-        val binding = synchronized(bindings) { bindings.remove(contentHost) } ?: return
-        removeVtoListener(binding)
-        contentHost.removeOnAttachStateChangeListener(binding.attachListener)
-        contentHost.setOnHierarchyChangeListener(null)
-        hideBlurLayer(binding.topBlur)
-        hideBlurLayer(binding.bottomBlur)
-        runCatching { contentHost.removeView(binding.topBlur.view) }
-        runCatching { contentHost.removeView(binding.bottomBlur.view) }
-        restoreCurrentScrollTarget(binding)
-        resetContentMargins(binding)
-        binding.scaleContent.clipChildren = binding.origScaleClipChildren
-        binding.scaleContent.clipToPadding = binding.origScaleClipPadding
-        (binding.scaleContent as? LinearLayout)?.let {
-            it.showDividers = binding.origScaleShowDividers
-            it.dividerDrawable = binding.origScaleDividerDrawable
-        }
-        binding.contentHost.clipChildren = binding.origContentClipChildren
-        binding.contentHost.clipToPadding = binding.origContentClipPadding
-        binding.detailHeader.translationZ = binding.origHeaderZ
-        binding.moreButton?.translationZ = binding.origMoreZ
-        binding.hiddenDividers.forEach { it.view.alpha = it.origAlpha }
-        binding.hiddenDividers.clear()
     }
 }
