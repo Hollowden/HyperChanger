@@ -8,6 +8,7 @@
     "cc_top_buttons_bottom_gap": "Gap below Control Center tiles",
     "cc_tile_wlan": "WLAN",
     "cc_tile_data": "移动数据",
+    "cc_tile_corner_smoothing": "磁贴圆角平滑度",
     "cc_tile_media": "媒体播放",
     "cc_tile_brightness": "亮度",
     "cc_tile_volume": "音量",

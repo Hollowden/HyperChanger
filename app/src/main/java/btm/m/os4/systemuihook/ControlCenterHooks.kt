@@ -27,6 +27,7 @@ internal class ControlCenterHooks(
     private val controlCenterCarrierHook by lazy { ControlCenterCarrierHook(module) }
     private val controlCenterClockHook by lazy { ControlCenterClockHook(module) }
     private val controlCenterTileLayoutHook by lazy { ControlCenterTileLayoutHook(module) }
+    private val controlCenterTileSmoothingHook by lazy { ControlCenterTileSmoothingHook(module) }
     private val controlCenterFocusModeHook by lazy { ControlCenterFocusModeHook(module) }
     private val controlCenterMediaBigCoverHook by lazy { ControlCenterMediaBigCoverHook(module) }
     private val controlCenterMultiPageHook by lazy {
@@ -48,6 +49,7 @@ internal class ControlCenterHooks(
         controlCenterFocusModeHook.install(classLoader, preferences)
         controlCenterMultiPageHook.install(classLoader, preferences)
         controlCenterMediaBigCoverHook.install(classLoader, preferences)
+        controlCenterTileSmoothingHook.install(classLoader, preferences)
     }
 
     fun onHeaderClassLoaded(loadedClass: Class<*>, preferences: SharedPreferences) {
@@ -59,6 +61,7 @@ internal class ControlCenterHooks(
         controlCenterFocusModeHook.onClassLoaded(loadedClass, preferences)
         controlCenterMultiPageHook.onClassLoaded(loadedClass, preferences)
         controlCenterMediaBigCoverHook.onClassLoaded(loadedClass, preferences)
+        controlCenterTileSmoothingHook.onClassLoaded(loadedClass, preferences)
     }
 
     /** Clears the "force new control center" flag so the legacy shade comes back. */
