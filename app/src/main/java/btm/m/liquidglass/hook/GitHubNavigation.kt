@@ -1,5 +1,7 @@
 package btm.m.liquidglass.hook
 
+import btm.m.os4.systemuihook.BuildConfig
+
 import android.app.Activity
 import android.content.Context
 import android.content.res.Configuration
@@ -272,7 +274,7 @@ internal object GitHubNavigation {
     internal class Detector(private val activity: Activity) {
         private val icons = mutableMapOf<Int, ImageBitmap>()
         private val moduleContext by lazy {
-            runCatching { activity.createPackageContext("btm.m.os4.systemuihook", Context.CONTEXT_IGNORE_SECURITY) }.getOrNull()
+            runCatching { activity.createPackageContext(BuildConfig.APPLICATION_ID, Context.CONTEXT_IGNORE_SECURITY) }.getOrNull()
         }
 
         fun detect(content: ViewGroup): Bar? = runCatching {

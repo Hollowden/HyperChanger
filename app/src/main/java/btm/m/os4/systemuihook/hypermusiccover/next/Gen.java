@@ -2,6 +2,8 @@
 // Original licenses/notices: see NOTICE and docs/hypermusiccover-source-manifest.json.
 package btm.m.os4.systemuihook.hypermusiccover.next;
 
+import btm.m.os4.systemuihook.BuildConfig;
+
 import android.animation.Animator;
 import android.content.BroadcastReceiver;
 import android.content.ContentResolver;
@@ -111,7 +113,7 @@ public final class Gen {
      * in the process shares java.lang.System. Gone with the process, so a crash mid-teardown
      * leaves nothing behind.
      */
-    private static final String TEARDOWN_MARK = "btm.m.os4.systemuihook.hypermusiccover.next.hr.teardown";
+    private static final String TEARDOWN_MARK = BuildConfig.APPLICATION_ID + ".hypermusiccover.next.hr.teardown";
 
     /**
      * The whole retirement as one main-thread task: [check] decides, and on its yes the

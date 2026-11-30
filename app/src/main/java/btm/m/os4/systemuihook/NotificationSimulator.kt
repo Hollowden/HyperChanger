@@ -24,7 +24,7 @@ internal object NotificationSimulator {
     private const val NEXT_SCHEDULE_ID_KEY = "next_schedule_id"
     private const val NORMAL_CHANNEL_ID = "hyperchanger_normal_test"
     private const val NORMAL_IMAGE_FILE = "normal_notification_image.webp"
-    private const val ACTION_SEND_SCHEDULED_NORMAL = "btm.m.os4.systemuihook.SEND_SCHEDULED_NORMAL"
+    private const val ACTION_SEND_SCHEDULED_NORMAL = BuildConfig.APPLICATION_ID + ".SEND_SCHEDULED_NORMAL"
     private const val EXTRA_TITLE = "title"
     private const val EXTRA_CONTENT = "content"
 

@@ -14,7 +14,7 @@ import io.github.libxposed.api.XposedInterface.HookBuilder
 import io.github.libxposed.api.XposedModule
 import java.lang.reflect.Executable
 
-internal const val PORTAL_OCR_AUTHORITY = "btm.m.os4.systemuihook.portalocr"
+internal const val PORTAL_OCR_AUTHORITY = BuildConfig.APPLICATION_ID + ".portalocr"
 internal const val PORTAL_OCR_MAX_PIXELS = 16_777_216L
 
 /** No OCR engine/JNI is loaded in the target process; the module provider owns the model. */

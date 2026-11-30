@@ -13,7 +13,7 @@ import org.json.JSONObject
 
 /** Runs outside the media gates so detection also works when every local feature is off. */
 object HmcConflictMonitor {
-    internal const val STATUS_ACTION = "btm.m.os4.systemuihook.MUSIC_OWNERSHIP"
+    internal const val STATUS_ACTION = BuildConfig.APPLICATION_ID + ".MUSIC_OWNERSHIP"
     @Volatile internal var policy = MusicLockscreenPolicy()
         private set
     private var context: Context? = null

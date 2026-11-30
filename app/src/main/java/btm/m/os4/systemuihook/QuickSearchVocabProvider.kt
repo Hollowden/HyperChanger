@@ -10,7 +10,7 @@ import android.os.Bundle
 import android.os.Process
 import org.json.JSONObject
 
-internal const val VOCAB_PROVIDER_AUTHORITY = "btm.m.os4.systemuihook.vocab"
+internal const val VOCAB_PROVIDER_AUTHORITY = BuildConfig.APPLICATION_ID + ".vocab"
 
 /**
  * 供系统「搜索」(com.android.quicksearchbox) 与本应用跨进程同步生词本的轻量 ContentProvider。

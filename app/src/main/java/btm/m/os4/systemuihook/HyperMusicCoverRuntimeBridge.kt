@@ -128,7 +128,7 @@ object HyperMusicCoverRuntimeBridge {
 
     private fun send(op: String, configure: Intent.() -> Unit = {}) {
         val ctx = context ?: return
-        val intent = Intent("btm.m.os4.systemuihook.hypermusiccover.next.PROBE")
+        val intent = Intent(BuildConfig.APPLICATION_ID + ".hypermusiccover.next.PROBE")
             .setPackage("com.android.systemui").putExtra("op", op).apply(configure)
         val key = op + ":" + intent.getStringExtra("key").orEmpty()
         val value = intent.toUri(0)

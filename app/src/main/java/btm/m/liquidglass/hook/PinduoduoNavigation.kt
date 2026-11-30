@@ -1,5 +1,7 @@
 package btm.m.liquidglass.hook
 
+import btm.m.os4.systemuihook.BuildConfig
+
 import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -92,7 +94,7 @@ internal object PinduoduoNavigation {
             val name = "${stem}_${if (selected) "selected" else "normal"}.png"
             if (!assetIcons.containsKey(name)) {
                 assetIcons[name] = runCatching {
-                    activity.createPackageContext("btm.m.os4.systemuihook", 4).assets
+                    activity.createPackageContext(BuildConfig.APPLICATION_ID, 4).assets
                         .open("navigation/pinduoduo/$name")
                         .use { BitmapFactory.decodeStream(it)?.asImageBitmap() }
                 }.getOrNull()

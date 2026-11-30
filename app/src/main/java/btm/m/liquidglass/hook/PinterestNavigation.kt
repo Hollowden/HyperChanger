@@ -1,5 +1,7 @@
 package btm.m.liquidglass.hook
 
+import btm.m.os4.systemuihook.BuildConfig
+
 import android.app.Activity
 import android.content.Context
 import android.graphics.Bitmap
@@ -42,7 +44,7 @@ internal object PinterestNavigation {
         private val snapshots = IdentityHashMap<ImageView, Snapshot>()
         private val resourceIcons = mutableMapOf<Int, ImageBitmap>()
         private val moduleContext by lazy {
-            activity.createPackageContext("btm.m.os4.systemuihook", Context.CONTEXT_IGNORE_SECURITY)
+            activity.createPackageContext(BuildConfig.APPLICATION_ID, Context.CONTEXT_IGNORE_SECURITY)
         }
 
         fun detect(root: ViewGroup): Bar? = runCatching {

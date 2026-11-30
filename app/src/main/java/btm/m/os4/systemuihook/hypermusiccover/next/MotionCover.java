@@ -2,6 +2,8 @@
 // Original licenses/notices: see NOTICE and docs/hypermusiccover-source-manifest.json.
 package btm.m.os4.systemuihook.hypermusiccover.next;
 
+import btm.m.os4.systemuihook.BuildConfig;
+
 import btm.m.os4.systemuihook.hypermusiccover.next.lyrics.TrackName;
 import android.content.Context;
 import android.content.Intent;
@@ -164,7 +166,7 @@ final class MotionCover {
         if (key.equals(sWantKey) && sWantCard == card) {
             if (!card && sPlayingFile != null && Main.sBias != sSentBias) {
                 sSentBias = Main.sBias;
-                Intent i = new Intent("btm.m.os4.systemuihook.hypermusiccover.next.WPROBE");
+                Intent i = new Intent(BuildConfig.APPLICATION_ID + ".hypermusiccover.next.WPROBE");
                 i.setPackage("com.miui.miwallpaper");
                 i.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
                 i.putExtra("op", "vidbias");
@@ -229,7 +231,7 @@ final class MotionCover {
             if (shared == null) return;
             Main.main().post(() -> {
                 if (!f.getPath().equals(sPlayingFile) || sPlayingCard) return;
-                Intent i = new Intent("btm.m.os4.systemuihook.hypermusiccover.next.WPROBE");
+                Intent i = new Intent(BuildConfig.APPLICATION_ID + ".hypermusiccover.next.WPROBE");
                 i.setPackage("com.miui.miwallpaper");
                 i.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
                 i.putExtra("op", "vidtex");
@@ -254,7 +256,7 @@ final class MotionCover {
         } else {
             Context ctx = Main.sAppCtx;
             if (ctx == null) return;
-            Intent i = new Intent("btm.m.os4.systemuihook.hypermusiccover.next.WPROBE");
+            Intent i = new Intent(BuildConfig.APPLICATION_ID + ".hypermusiccover.next.WPROBE");
             i.setPackage("com.miui.miwallpaper");
             i.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
             i.putExtra("op", "vidtex");

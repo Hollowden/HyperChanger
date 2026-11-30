@@ -70,7 +70,7 @@
             android:label="@string/vocab_book_short_label"
             android:icon="@drawable/ic_vocab_book"
             android:roundIcon="@drawable/ic_vocab_book"
-            android:taskAffinity="btm.m.os4.systemuihook.vocab"
+            android:taskAffinity="${applicationId}.vocab"
             android:windowSoftInputMode="adjustResize" />
         <receiver
             android:name=".MediaNotificationActionReceiver"
@@ -95,16 +95,16 @@
         </service>
         <provider
             android:name=".SettingsAppearanceProvider"
-            android:authorities="btm.m.os4.systemuihook.settingsappearance"
+            android:authorities="${applicationId}.settingsappearance"
             android:exported="true"
             android:grantUriPermissions="true" />
         <provider
             android:name=".SettingsEntryIconProvider"
-            android:authorities="btm.m.os4.systemuihook.settingsentryicons"
+            android:authorities="${applicationId}.settingsentryicons"
             android:exported="true" />
         <provider
             android:name=".StatusBarIconProvider"
-            android:authorities="btm.m.os4.systemuihook.statusbaricons"
+            android:authorities="${applicationId}.statusbaricons"
             android:exported="true" />
         <provider
             android:name=".PortalOcrProvider"
@@ -112,7 +112,7 @@
             android:exported="true" />
         <provider
             android:name=".DockMaterialProvider"
-            android:authorities="btm.m.os4.systemuihook.dockmaterial"
+            android:authorities="${applicationId}.dockmaterial"
             android:exported="true" />
         <provider
             android:name=".PersonalAssistantBackgroundProvider"
@@ -120,7 +120,7 @@
             android:exported="true" />
         <provider
             android:name=".QuickSearchVocabProvider"
-            android:authorities="btm.m.os4.systemuihook.vocab"
+            android:authorities="${applicationId}.vocab"
             android:exported="true" />
     </application>
 </manifest>

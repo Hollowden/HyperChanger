@@ -1315,7 +1315,7 @@ internal class QuickSearchTranslateHooks(
 
         private fun launchVocabBook() {
             val intent = Intent().apply {
-                setClassName("btm.m.os4.systemuihook", "btm.m.os4.systemuihook.VocabBookActivity")
+                setClassName(BuildConfig.APPLICATION_ID, "btm.m.os4.systemuihook.VocabBookActivity")
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             runCatching { context.startActivity(intent) }.onFailure {

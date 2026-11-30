@@ -50,7 +50,7 @@ internal fun readRoProductMarketName(): String {
     return value.ifBlank { android.os.Build.MODEL.orEmpty().ifBlank { "Android" } }
 }
 
-private const val MODULE_PACKAGE = "btm.m.os4.systemuihook"
+private const val MODULE_PACKAGE = BuildConfig.APPLICATION_ID
 private const val CLOCK_DATA_UTILS_CLASS = "com.miui.clock.utils.DataUtils"
 private const val WIDGET_WIDTH_DP = 360f
 private const val WIDGET_HEIGHT_DP = 64f

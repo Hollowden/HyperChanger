@@ -7,7 +7,7 @@ import android.content.SharedPreferences
 import io.github.libxposed.service.XposedService
 
 const val SETTINGS_APPEARANCE_PREFERENCES = "settings_appearance"
-const val SETTINGS_APPEARANCE_AUTHORITY = "btm.m.os4.systemuihook.settingsappearance"
+const val SETTINGS_APPEARANCE_AUTHORITY = BuildConfig.APPLICATION_ID + ".settingsappearance"
 
 const val APPEARANCE_SLOT_HOME = "home"
 const val APPEARANCE_SLOT_DEVICE = "device"

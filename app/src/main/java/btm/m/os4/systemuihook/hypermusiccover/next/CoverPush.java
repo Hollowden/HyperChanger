@@ -1,6 +1,8 @@
 // Imported from HyperMusicCover snapshot 2026-10-30; adapted for HyperChanger.
 // Original licenses/notices: see NOTICE and docs/hypermusiccover-source-manifest.json.
 package btm.m.os4.systemuihook.hypermusiccover.next;
+
+import btm.m.os4.systemuihook.BuildConfig;
 import btm.m.os4.systemuihook.hypermusiccover.next.Gen;
 
 import btm.m.os4.systemuihook.hypermusiccover.next.lyrics.LockLyrics;
@@ -1177,7 +1179,7 @@ public final class CoverPush {
     }
 
     static Intent wallpaperIntent(String op) {
-        Intent out = new Intent("btm.m.os4.systemuihook.hypermusiccover.next.WPROBE");
+        Intent out = new Intent(BuildConfig.APPLICATION_ID + ".hypermusiccover.next.WPROBE");
         out.setPackage("com.miui.miwallpaper");
         out.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
         out.putExtra("op", op);

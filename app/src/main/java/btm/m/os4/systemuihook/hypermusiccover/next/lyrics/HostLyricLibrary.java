@@ -2,6 +2,8 @@
 // Copyright 2026 btm_m
 package btm.m.os4.systemuihook.hypermusiccover.next.lyrics;
 
+import btm.m.os4.systemuihook.BuildConfig;
+
 import btm.m.os4.systemuihook.hypermusiccover.next.Xp;
 import java.util.List;
 import java.util.Collections;
@@ -16,7 +18,7 @@ final class HostLyricLibrary {
         android.database.Cursor cursor = null;
         try {
             android.net.Uri library = android.net.Uri.parse(
-                    "content://btm.m.os4.systemuihook.settingsappearance/lyrics");
+                    "content://" + BuildConfig.APPLICATION_ID + ".settingsappearance/lyrics");
             cursor = context.getContentResolver().query(library, null, null, null, null);
             if (cursor == null) {
                 return Collections.<LyricLine>emptyList();

@@ -11190,7 +11190,7 @@ class HyperSystemUiModule : XposedModule() {
                     }
                     val bitmap = runCatching {
                             activity.contentResolver.openFileDescriptor(
-                                android.net.Uri.parse("content://btm.m.os4.systemuihook.settingsappearance/${SettingsAppearanceProvider.LOCKSCREEN_EDITOR_BACKGROUND_SLOT}"),
+                                android.net.Uri.parse("content://" + BuildConfig.APPLICATION_ID + ".settingsappearance/${SettingsAppearanceProvider.LOCKSCREEN_EDITOR_BACKGROUND_SLOT}"),
                                 "r",
                             )?.use { descriptor -> BitmapFactory.decodeFileDescriptor(descriptor.fileDescriptor) }
                         }.getOrNull() ?: return@intercept result
@@ -13060,7 +13060,7 @@ class HyperSystemUiModule : XposedModule() {
         private const val KEY_LOCKSCREEN_MUSIC_LYRICS_KEEP_SCREEN_ON =
             "lockscreen_music_lyrics_keep_screen_on"
         private const val HYPER_MUSIC_COVER_ACTION =
-            "btm.m.os4.systemuihook.hypermusiccover.PROBE"
+            BuildConfig.APPLICATION_ID + ".hypermusiccover.PROBE"
         private const val HYPER_MUSIC_COVER_CARD_RESET_DELAY_MS = 720L
         private const val MUSIC_CLOCK_SCALE = 0.62f
         /** Presentation to restore when the lyric overlay is closed from its media-card button. */

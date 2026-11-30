@@ -491,7 +491,7 @@ public final class HotReload {
         }
     }
 
-    private static final String PROBE_ACTION = "btm.m.os4.systemuihook.hypermusiccover.next.PROBE";
+    private static final String PROBE_ACTION = BuildConfig.APPLICATION_ID + ".hypermusiccover.next.PROBE";
 
     /**
      * All an inert generation still answers: the app's per-package question, and in SystemUI

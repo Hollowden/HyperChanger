@@ -81,6 +81,6 @@ internal fun publishNavigationPreview(context: Context, packageName: String, tab
     }
     val payload = JSONObject().put("tabs", JSONArray().apply { tabs.forEach { put(encode(it)) } })
     if (action != null) payload.put("action", encode(action))
-    context.contentResolver.call(Uri.parse("content://btm.m.os4.systemuihook.navigationpreview"), "publish", packageName,
+    context.contentResolver.call(Uri.parse("content://${BuildConfig.APPLICATION_ID}.navigationpreview"), "publish", packageName,
         Bundle().apply { putString("payload", payload.toString()) })
 }

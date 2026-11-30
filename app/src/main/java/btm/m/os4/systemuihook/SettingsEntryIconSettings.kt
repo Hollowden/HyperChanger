@@ -17,7 +17,7 @@ import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 internal const val KEY_SETTINGS_ENTRY_ICONS_REVISION = "settings_entry_icons_revision"
-internal const val SETTINGS_ENTRY_ICON_AUTHORITY = "btm.m.os4.systemuihook.settingsentryicons"
+internal const val SETTINGS_ENTRY_ICON_AUTHORITY = BuildConfig.APPLICATION_ID + ".settingsentryicons"
 internal const val SETTINGS_ENTRY_ICON_FILE = "settings_entry_icons.zip"
 private const val KEY_ICON_SOURCE_NAME = "settings_entry_icons_source_name"
 

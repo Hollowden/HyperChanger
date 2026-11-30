@@ -1,5 +1,7 @@
 package btm.m.liquidglass.hook
 
+import btm.m.os4.systemuihook.BuildConfig
+
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -266,7 +268,7 @@ internal object XNavigation {
         private var active: Bridge? = null
         private val icons = mutableMapOf<String, ImageBitmap>()
         private val moduleContext by lazy {
-            activity.createPackageContext("btm.m.os4.systemuihook", Context.CONTEXT_IGNORE_SECURITY)
+            activity.createPackageContext(BuildConfig.APPLICATION_ID, Context.CONTEXT_IGNORE_SECURITY)
         }
 
         fun detect(root: ViewGroup): Bar? {

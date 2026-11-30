@@ -181,7 +181,7 @@ internal class LockscreenCapsuleImmersiveHost(
     private val host: ViewGroup,
 ) {
     companion object {
-        const val ACTION = "btm.m.os4.systemuihook.LOCKSCREEN_CAPSULE_IMMERSIVE"
+        const val ACTION = BuildConfig.APPLICATION_ID + ".LOCKSCREEN_CAPSULE_IMMERSIVE"
         const val EXTRA_STATE = "state"
         const val EXTRA_OVERVIEW = "overview"
         const val STATE_READY = "ready"

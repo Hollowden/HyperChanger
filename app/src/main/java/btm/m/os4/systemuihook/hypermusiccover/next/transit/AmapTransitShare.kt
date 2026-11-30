@@ -1,6 +1,8 @@
 // Imported from HyperMusicCover snapshot 2026-10-30; adapted for HyperChanger.
 // Original licenses/notices: see NOTICE and docs/hypermusiccover-source-manifest.json.
 package btm.m.os4.systemuihook.hypermusiccover.next.transit
+
+import btm.m.os4.systemuihook.BuildConfig
 import btm.m.os4.systemuihook.hypermusiccover.next.ProbeGuard
 import btm.m.os4.systemuihook.hypermusiccover.next.Gen
 import btm.m.os4.systemuihook.hypermusiccover.next.Xp
@@ -52,7 +54,7 @@ internal object AmapTransitShare {
 
     private const val TAG = "MCAmap: transit: "
     private const val SYSUI = "com.android.systemui"
-    private const val SYSUI_PROBE = "btm.m.os4.systemuihook.hypermusiccover.next.PROBE"
+    private const val SYSUI_PROBE = BuildConfig.APPLICATION_ID + ".hypermusiccover.next.PROBE"
     private const val WEARABLE = "com.amap.bundle.wearable.ajx.NativesModuleWearable"
 
     /** The trip card's channel (third_sdk_oppo_aod), and its begin and end are the navigation's. */

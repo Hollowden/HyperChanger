@@ -22,7 +22,8 @@ android {
 
 
     defaultConfig {
-        applicationId = "btm.m.os4.systemuihook"
+        applicationId = "kzg.os4.systemuihook"
+        resValue("string", "module_application_id", requireNotNull(applicationId))
         minSdk = 35
         targetSdk = 37
         versionCode = 1020262
@@ -65,6 +66,7 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        resValues = true
     }
 
     packaging {

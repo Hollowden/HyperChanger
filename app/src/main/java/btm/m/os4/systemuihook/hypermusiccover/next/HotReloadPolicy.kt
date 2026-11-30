@@ -2,6 +2,8 @@
 // Original licenses/notices: see NOTICE and docs/hypermusiccover-source-manifest.json.
 package btm.m.os4.systemuihook.hypermusiccover.next
 
+import btm.m.os4.systemuihook.BuildConfig
+
 /**
  * What the module and the app have to agree on for a hot reload: the protocol number in the
  * extras, the process list both sides work from, and the remote preferences that switch it off.
@@ -25,7 +27,7 @@ object HotReloadPolicy {
      * the ordered broadcast comes straight back empty. LSPosed reports such a process as up to
      * date - the adoption failed after its part was done - so this is the only way to learn it.
      */
-    const val ACTION_INERT = "btm.m.os4.systemuihook.hypermusiccover.next.INERT"
+    const val ACTION_INERT = BuildConfig.APPLICATION_ID + ".hypermusiccover.next.INERT"
     /** The answer's process names, accumulated across the package's processes. */
     const val KEY_INERT_PROCS = "hr_inert_procs"
 

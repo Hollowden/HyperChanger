@@ -49,7 +49,7 @@ internal object AmapImmerse {
     private const val TAG = "MCAmap: "
     private const val ACTION = AmapNavScene.AMAP_PROBE
     private const val SYSUI = "com.android.systemui"
-    private const val SYSUI_PROBE = "btm.m.os4.systemuihook.hypermusiccover.next.PROBE"
+    private const val SYSUI_PROBE = BuildConfig.APPLICATION_ID + ".hypermusiccover.next.PROBE"
     private const val MODULE = "com.autonavi.minimap.immersenavi.module.NativesModuleImmerseNavi"
 
     private const val SERVICE = "com.autonavi.minimap.immersenavi.AMapImmerseNaviService"

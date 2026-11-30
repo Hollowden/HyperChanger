@@ -1,6 +1,8 @@
 // Imported from HyperMusicCover snapshot 2026-10-30; adapted for HyperChanger.
 // Original licenses/notices: see NOTICE and docs/hypermusiccover-source-manifest.json.
 package btm.m.os4.systemuihook.hypermusiccover.next.lyrics;
+
+import btm.m.os4.systemuihook.BuildConfig;
 import btm.m.os4.systemuihook.hypermusiccover.next.Main;
 import btm.m.os4.systemuihook.hypermusiccover.next.Gen;
 import btm.m.os4.systemuihook.hypermusiccover.next.Xp;
@@ -289,7 +291,7 @@ public final class LyricSource {
      * AppleLyrics.
      */
     static final String KEY_LYRIC_REF = "mcLyricRef";
-    static final String CMD_LYRIC = "btm.m.os4.systemuihook.hypermusiccover.next.LYRIC";
+    static final String CMD_LYRIC = BuildConfig.APPLICATION_ID + ".hypermusiccover.next.LYRIC";
 
     /** Which song's payload, and which payload: a lyric rebuilt for the same song is a new one. */
     static String lyricRef(String id, String payload) {

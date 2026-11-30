@@ -35,7 +35,7 @@ internal object MediaNotificationSimulator {
     private const val COVER_FILE = "media_notification_cover.webp"
     private const val CHANNEL_ID = "hyperchanger_media_test"
     private const val NOTIFICATION_ID = 11027
-    private const val ACTION_PREFIX = "btm.m.os4.systemuihook.MEDIA_"
+    private const val ACTION_PREFIX = BuildConfig.APPLICATION_ID + ".MEDIA_"
     const val ACTION_PREVIOUS = ACTION_PREFIX + "PREVIOUS"
     const val ACTION_PLAY_PAUSE = ACTION_PREFIX + "PLAY_PAUSE"
     const val ACTION_NEXT = ACTION_PREFIX + "NEXT"

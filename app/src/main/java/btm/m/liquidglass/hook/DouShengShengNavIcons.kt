@@ -1,5 +1,7 @@
 package btm.m.liquidglass.hook
 
+import btm.m.os4.systemuihook.BuildConfig
+
 import android.app.Activity
 import android.content.Context
 import android.graphics.Bitmap
@@ -16,7 +18,7 @@ import java.util.IdentityHashMap
 
 internal class DouShengShengNavIcons(private val activity: Activity) {
     private val moduleContext by lazy {
-        activity.createPackageContext("btm.m.os4.systemuihook", Context.CONTEXT_IGNORE_SECURITY)
+        activity.createPackageContext(BuildConfig.APPLICATION_ID, Context.CONTEXT_IGNORE_SECURITY)
     }
     private val fallbackIcons = mutableMapOf<Int, ImageBitmap>()
     private val snapshots = IdentityHashMap<View, Snapshot>()

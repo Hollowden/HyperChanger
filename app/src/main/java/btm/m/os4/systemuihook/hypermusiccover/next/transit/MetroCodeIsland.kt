@@ -80,13 +80,13 @@ internal object MetroCodeIsland {
     private const val ACTION_COMPLETE = "com.miui.servicedelivery.completeService"
     private const val EXTRA_ENTITY = "deliveryEntity"
     private const val EXTRA_IDS = "instanceIds"
-    private const val ACTION_DISMISS = "btm.m.os4.systemuihook.hypermusiccover.next.METRO_DISMISSED"
+    private const val ACTION_DISMISS = BuildConfig.APPLICATION_ID + ".hypermusiccover.next.METRO_DISMISSED"
     /** 高德's plan and SystemUI's way out ([onTrip]), from the module's own processes. */
-    const val ACTION_TRIP = "btm.m.os4.systemuihook.hypermusiccover.next.METRO_TRIP"
+    const val ACTION_TRIP = BuildConfig.APPLICATION_ID + ".hypermusiccover.next.METRO_TRIP"
     private const val AMAP = "com.autonavi.minimap"
     private const val SYSUI = "com.android.systemui"
     /** The probe: `am broadcast -a btm.m.os4.systemuihook.hypermusiccover.next.METRO -p com.miui.personalassistant`. */
-    private const val ACTION_PROBE = "btm.m.os4.systemuihook.hypermusiccover.next.METRO"
+    private const val ACTION_PROBE = BuildConfig.APPLICATION_ID + ".hypermusiccover.next.METRO"
 
     const val PKG = "com.miui.personalassistant"
     /** 小米智能卡, whose 「简洁刷卡」 island [official] is drawn after. */

@@ -1,5 +1,7 @@
 package btm.m.liquidglass.hook
 
+import btm.m.os4.systemuihook.BuildConfig
+
 import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -235,7 +237,7 @@ internal object QQNavigation {
         val cacheKey = fileName
         iconCache[cacheKey]?.let { return it }
         return runCatching {
-            activity.createPackageContext("btm.m.os4.systemuihook", 4).assets
+            activity.createPackageContext(BuildConfig.APPLICATION_ID, 4).assets
                 .open("navigation/qq/$fileName").use { stream ->
                     android.graphics.BitmapFactory.decodeStream(stream)?.asImageBitmap()?.also {
                         iconCache[cacheKey] = it

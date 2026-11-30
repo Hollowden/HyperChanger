@@ -8,7 +8,7 @@
         android:shortcutLongLabel="@string/vocab_book_long_label">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetPackage="btm.m.os4.systemuihook"
+            android:targetPackage="@string/module_application_id"
             android:targetClass="btm.m.os4.systemuihook.VocabBookActivity" />
     </shortcut>
 </shortcuts>

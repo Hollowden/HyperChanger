@@ -1,6 +1,8 @@
 // Imported from HyperMusicCover snapshot 2026-10-30; adapted for HyperChanger.
 // Original licenses/notices: see NOTICE and docs/hypermusiccover-source-manifest.json.
 package btm.m.os4.systemuihook.hypermusiccover.next.transit;
+
+import btm.m.os4.systemuihook.BuildConfig;
 import btm.m.os4.systemuihook.hypermusiccover.next.immersive.LiveAlertScene;
 import btm.m.os4.systemuihook.hypermusiccover.next.Gen;
 import btm.m.os4.systemuihook.hypermusiccover.next.ProbeGuard;
@@ -31,7 +33,7 @@ public final class AmapNavScene extends LiveAlertScene {
     public static final String ID = "amap-nav";
     public static final String PKG = "com.autonavi.minimap";
     /** AmapImmerse's receiver in 高德's main process. */
-    static final String AMAP_PROBE = "btm.m.os4.systemuihook.hypermusiccover.next.AMAPPROBE";
+    static final String AMAP_PROBE = BuildConfig.APPLICATION_ID + ".hypermusiccover.next.AMAPPROBE";
 
     public static final AmapNavScene INSTANCE = new AmapNavScene();
 

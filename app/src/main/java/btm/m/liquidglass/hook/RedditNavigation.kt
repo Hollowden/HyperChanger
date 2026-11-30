@@ -1,5 +1,7 @@
 package btm.m.liquidglass.hook
 
+import btm.m.os4.systemuihook.BuildConfig
+
 import android.app.Activity
 import android.content.Context
 import android.content.res.Configuration
@@ -352,7 +354,7 @@ internal object RedditNavigation {
         private var avatarCheckAt = -500L
         private var avatarGeneration = 0
         private val moduleContext by lazy { runCatching {
-            activity.createPackageContext("btm.m.os4.systemuihook", Context.CONTEXT_IGNORE_SECURITY)
+            activity.createPackageContext(BuildConfig.APPLICATION_ID, Context.CONTEXT_IGNORE_SECURITY)
         }.getOrNull() }
 
         fun detect(content: ViewGroup): Bar? = runCatching {

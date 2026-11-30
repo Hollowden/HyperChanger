@@ -1,5 +1,7 @@
 package btm.m.liquidglass.hook
 
+import btm.m.os4.systemuihook.BuildConfig
+
 import android.app.Activity
 import android.content.Context
 import android.graphics.Bitmap
@@ -18,7 +20,7 @@ import java.util.IdentityHashMap
 /** Text-only native tabs use the extracted APK vectors, never unrelated generic icons. */
 internal class XiaohongshuNavIcons(private val activity: Activity) {
     private val moduleContext by lazy {
-        activity.createPackageContext("btm.m.os4.systemuihook", Context.CONTEXT_IGNORE_SECURITY)
+        activity.createPackageContext(BuildConfig.APPLICATION_ID, Context.CONTEXT_IGNORE_SECURITY)
     }
     private val resources = mutableMapOf<Int, ImageBitmap>()
     private val snapshots = IdentityHashMap<ImageView, Snapshot>()

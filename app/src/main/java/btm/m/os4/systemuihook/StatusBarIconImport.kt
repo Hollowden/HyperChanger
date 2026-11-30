@@ -21,7 +21,7 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
-internal const val STATUS_BAR_ICON_AUTHORITY = "btm.m.os4.systemuihook.statusbaricons"
+internal const val STATUS_BAR_ICON_AUTHORITY = BuildConfig.APPLICATION_ID + ".statusbaricons"
 internal const val KEY_STATUS_BAR_ICON_IMPORT_ENABLED = "status_bar_icon_import_enabled"
 internal const val KEY_STATUS_BAR_ICON_IMPORT_REVISION = "status_bar_icon_import_revision"
 internal const val KEY_SYSTEM_UI_RESOURCE_IMPORT_SCOPE = "system_ui_resource_import_scope"

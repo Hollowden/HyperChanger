@@ -1,5 +1,7 @@
 package btm.m.os4.systemuihook.hypermusiccover;
 
+import btm.m.os4.systemuihook.BuildConfig;
+
 import android.app.Application;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -39,7 +41,7 @@ import java.lang.reflect.Modifier;
 public class WallpaperProbe {
 
     private static final String TAG = "[MCWall] ";
-    private static final String ACTION = "btm.m.os4.systemuihook.hypermusiccover.WPROBE";
+    private static final String ACTION = BuildConfig.APPLICATION_ID + ".hypermusiccover.WPROBE";
     private static final String PKG = "com.miui.miwallpaper";
 
     private static ClassLoader sCl;
@@ -195,7 +197,7 @@ public class WallpaperProbe {
         sAskedAt = now;
         sAsks++;
         try {
-            Intent out = new Intent("btm.m.os4.systemuihook.hypermusiccover.PROBE");
+            Intent out = new Intent(BuildConfig.APPLICATION_ID + ".hypermusiccover.PROBE");
             out.setPackage("com.android.systemui");
             out.putExtra("op", "needart");
             out.putExtra("why", why);
@@ -1796,7 +1798,7 @@ public class WallpaperProbe {
     /** Tells SystemUI this build composes covers from their source. See Main.sWpComposes. */
     private static void sayHello(Context c) {
         try {
-            Intent out = new Intent("btm.m.os4.systemuihook.hypermusiccover.PROBE");
+            Intent out = new Intent(BuildConfig.APPLICATION_ID + ".hypermusiccover.PROBE");
             out.setPackage("com.android.systemui");
             out.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
             out.putExtra("op", "wphello");

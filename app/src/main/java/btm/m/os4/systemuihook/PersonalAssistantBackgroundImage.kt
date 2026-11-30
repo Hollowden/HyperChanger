@@ -20,7 +20,7 @@ import java.io.File
 import java.util.UUID
 
 internal const val ASSISTANT_BACKGROUND_DIRECTORY = "personal_assistant_background"
-private const val ASSISTANT_BACKGROUND_AUTHORITY = "btm.m.os4.systemuihook.assistantbackground"
+private const val ASSISTANT_BACKGROUND_AUTHORITY = BuildConfig.APPLICATION_ID + ".assistantbackground"
 private val backgroundIdPattern = Regex("[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}")
 
 internal fun assistantBackgroundUri(id: String): Uri = Uri.Builder().scheme("content")
