@@ -10,6 +10,7 @@ internal data class SoftGlassPreset(
     val settings: SoftGlassSettings,
     val id: String = UUID.randomUUID().toString(),
     val builtIn: Boolean = false,
+    val clearFrost: ClearFrostSettings? = null,
 ) {
     fun applyTo(current: SoftGlassSettings): SoftGlassSettings {
         return settings.copy(enabled = current.enabled).normalized()
@@ -21,8 +22,11 @@ internal object SoftGlassPresetCodec {
 
     fun encode(preset: SoftGlassPreset): String = JSONObject().apply {
         put("type", "HyperChangerSoftGlassPreset")
-        put("version", 5)
+        put("version", if (preset.clearFrost == null) 5 else 6)
         put("name", preset.name.trim().take(40))
+        preset.clearFrost?.let { frost ->
+            put("clear_frost", JSONObject(ClearFrostPresetCodec.encode(ClearFrostPreset(preset.name, frost))))
+        }
         val s = preset.settings.normalized()
         put("glass", JSONObject().apply {
             softGlassParameters.forEach { put(it.key, s.adjustments[it.key] ?: 0) }
@@ -39,8 +43,12 @@ internal object SoftGlassPresetCodec {
         val root = JSONObject(payload)
         require(root.get("type") == "HyperChangerSoftGlassPreset" && root.get("version") is Number)
         val version = root.getDouble("version")
-        require(version in setOf(1.0, 2.0, 3.0, 4.0, 5.0))
-        val rootKeys = setOf("type", "version", "name", "glass", "background") + if (version < 4.0) setOf("scope") else emptySet()
+        require(version in setOf(1.0, 2.0, 3.0, 4.0, 5.0, 6.0))
+        val rootKeys = setOf("type", "version", "name", "glass", "background") + when {
+            version < 4.0 -> setOf("scope")
+            version == 6.0 -> setOf("clear_frost")
+            else -> emptySet()
+        }
         require(root.keys().asSequence().all { it in rootKeys })
         // Old partial presets become complete presets, with stock values for their
         // missing half. Keep custom libraries/imports usable without retaining scopes.
@@ -77,6 +85,7 @@ internal object SoftGlassPresetCodec {
                 } else obj.number(definition.key, definition.adjustmentRange)
             }
         }.orEmpty()
+        val frost = if (version == 6.0) ClearFrostPresetCodec.decode(root.getJSONObject("clear_frost").toString()).settings else null
         return SoftGlassPreset(name, SoftGlassSettings(
             adjustments = adjustments,
             refractionBlur = when {
@@ -87,7 +96,7 @@ internal object SoftGlassPresetCodec {
             backgroundBlur = background?.number("blur", 0..200) ?: 100,
             backgroundScale = background?.number("scale", 0..200) ?: 100,
             backgroundOpacity = background?.number("opacity", 0..200) ?: 100,
-        ).normalized())
+        ).normalized(), clearFrost = frost)
     }
 
     fun encodeLibrary(presets: List<SoftGlassPreset>): String = JSONArray().apply {

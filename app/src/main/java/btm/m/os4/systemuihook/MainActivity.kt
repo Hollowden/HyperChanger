@@ -320,7 +320,7 @@ private enum class PageId {
     SHADE_PRESETS,
     SOFT_GLASS_PARAMETERS,
     SOFT_GLASS_PRESETS,
-    IOS_NOTIFICATION_CLOCK_GLASS, CONTROL_CENTER_TOP_BUTTONS, CONTROL_CENTER_TILE_LAYOUT, CONTROL_CENTER_TILE_LAYOUT_LANDSCAPE, CONTROL_CENTER_MULTI_PAGE, CONTROL_CENTER_FOCUS_MODE, CONTROL_CENTER_FOCUS_MODE_EDITOR,
+    IOS_NOTIFICATION_CLOCK_GLASS, CONTROL_CENTER_TOP_BUTTONS, CONTROL_CENTER_TILE_LAYOUT, CONTROL_CENTER_TILE_LAYOUT_LANDSCAPE, CONTROL_CENTER_MULTI_PAGE, CONTROL_CENTER_FOCUS_MODE, CLASSIC_CONTROL_CENTER, CLASSIC_CONTROL_CENTER_PRESETS, CLEAR_FROST_PARAMETERS, CONTROL_CENTER_FOCUS_MODE_EDITOR,
     GESTURE_HANDLE_STYLE, DESKTOP, DESKTOP_MATERIAL,
     ISLAND, ISLAND_COLLAPSED, ISLAND_EXPANDED, ISLAND_EXPANDED_BACKGROUND, IOS_NOTIFICATION_CENTER, IOS_NOTIFICATION_HEADER_SETTINGS, UNLOCK_ISLAND, NOTIFICATION_RESTRICTIONS, NOTIFICATION_MEDIA_CARD, STATUS, STATUS_ADJUSTMENT, STATUS_SIGNAL_CUSTOMIZATION, STATUS_SIGNAL_TUNING, CONTROL, LOCK, LOCKSCREEN_MUSIC, LOCKSCREEN_CAPSULE, LOCKSCREEN_SHORTCUT_BACKGROUND, LIFT_TO_WAKE_SCHEDULE, LOCKSCREEN_WIDGET_EDITOR, LOCKSCREEN_WIDGET_BACKGROUND, LYRIC_LIBRARY, RASTER_WALLPAPER, SUPER_XIAOAI, CAMERA, CAMERA_PALETTE, SYSTEM_UPDATE, SYSTEM_SETTINGS, SYSTEM_FRAMEWORK, DEVICE_PROFILE,
     DEVICE_PROFILE_PRESETS, DEVICE_PROFILE_CLOUD_PRESETS, CUSTOM_DEPTH_WALLPAPER,
@@ -738,7 +738,7 @@ private data class ShadePresetActions(
     val exportQr: (ShadePreset) -> Unit,
 )
 
-private data class QrShareRequest(val name: String, val payload: String)
+internal data class QrShareRequest(val name: String, val payload: String)
 
 private enum class ModulePresetExportMode { JSON, ZIP }
 
@@ -1216,6 +1216,8 @@ private fun Root(
                 ControlCenterTileLayoutLandscapeSettingsStore(context).syncRemote(it)
                 ControlCenterMultiPageSettingsStore(context).syncRemote(it)
                 ControlCenterMediaBigCoverSettingsStore(context).syncRemote(it)
+                ClearFrostSettingsStore(context).syncRemote(it)
+                ClassicControlCenterSettingsStore(context).syncRemote(it)
                 ControlCenterFocusModeSettingsStore(context).syncRemote(it)
                 IosNotificationBottomOffsetSettingsStore(context).syncRemote(it)
                 IosNotificationExpansionSettingsStore(context).syncRemote(it)
@@ -5097,6 +5099,9 @@ private fun Detail(
             modeId = pendingFocusModeEditId,
             back = back,
         )
+        PageId.CLEAR_FROST_PARAMETERS -> ClearFrostParametersPage({ openPage(PageId.SOFT_GLASS_PRESETS) }, back)
+        PageId.CLASSIC_CONTROL_CENTER -> ClassicControlCenterPage({ openPage(PageId.CLASSIC_CONTROL_CENTER_PRESETS) }, back)
+        PageId.CLASSIC_CONTROL_CENTER_PRESETS -> ClassicControlCenterPresetsPage(back)
         PageId.STATUS -> Status(settings, update, openPage, back)
         PageId.STATUS_ADJUSTMENT -> StatusAdjustment(settings, update, back)
         PageId.STATUS_SIGNAL_CUSTOMIZATION -> StatusSignalCustomization(settings, update, openPage, back)
@@ -6603,6 +6608,14 @@ private fun SoftGlassParametersPage(openPage: (PageId) -> Unit, back: () -> Unit
     ) { padding, scroll ->
         AppList(padding, scroll, 28) {
             item {
+            Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                SharedViewArrowPreference(
+                    title = tr("clearFrostTitle", "清透磨砂材质参数调整"),
+                    onClick = { openPage(PageId.CLEAR_FROST_PARAMETERS) },
+                )
+            }
+        }
+        item {
                 Group(tr("柔光玻璃统一策略", "柔光玻璃统一策略")) {
                     OverlayDropdownPreference(
                         title = tr("柔光玻璃材质策略", "柔光玻璃材质策略"),
@@ -6830,10 +6843,17 @@ private fun SoftGlassPresetsPage(back: () -> Unit) {
         changed()
         toast("预设已应用")
     }
+    fun matchesPreset(preset: SoftGlassPreset): Boolean {
+        if (!currentSettings.matchesSoftGlassParameters(preset.settings)) return false
+        val frost = preset.clearFrost ?: return true
+        val preferences = context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE)
+        return readClearFrostSettings(preferences).matchesParameters(frost)
+    }
+
     fun hasUnsavedPresetChanges(): Boolean {
-        val baseline = (builtInSoftGlassPresets() + presets).firstOrNull { it.id == appliedPresetId }?.settings
+        val baseline = (builtInSoftGlassPresets() + presets).firstOrNull { it.id == appliedPresetId }
             ?: return false
-        return !currentSettings.matchesSoftGlassParameters(baseline)
+        return !matchesPreset(baseline)
     }
     fun resetAndOpenNewPreset() {
         store.update(service) { it.resetParameters() }
@@ -6951,10 +6971,24 @@ private fun SoftGlassPresetsPage(back: () -> Unit) {
                         PresetRow(
                             display(preset),
                             applied = applied,
-                            modified = applied && !currentSettings.matchesSoftGlassParameters(preset.settings),
+                            modified = applied && !matchesPreset(preset),
                             onUse = { applyPreset(preset) },
                             onClick = { selected = preset },
                             onLongPress = { selected = preset },
+                        )
+                    }
+                }
+            }
+            item {
+                Group(tr("clearFrostPresets", "清透磨砂材质预设")) {
+                    builtInClearFrostPresets().forEach { preset ->
+                        SharedViewArrowPreference(
+                            title = tr(preset.name, preset.name),
+                            onClick = {
+                                ClearFrostSettingsStore(context).applyPreset(service, preset)
+                                changed()
+                                toast("预设已应用")
+                            },
                         )
                     }
                 }
@@ -6967,7 +7001,7 @@ private fun SoftGlassPresetsPage(back: () -> Unit) {
                         PresetRow(
                             display(preset),
                             applied = applied,
-                            modified = applied && !currentSettings.matchesSoftGlassParameters(preset.settings),
+                            modified = applied && !matchesPreset(preset),
                             onUse = { applyPreset(preset) },
                             onClick = { selected = preset },
                             onLongPress = { selected = preset },
@@ -6979,7 +7013,7 @@ private fun SoftGlassPresetsPage(back: () -> Unit) {
     }
     SavePresetDialog(showSave, { showSave = false }, titleKey = if (saveAs) "另存为" else "新建预设") { name ->
         store.reload()
-        val preset = SoftGlassPreset(name.trim(), currentSettings.copy(enabled = false).normalized())
+        val preset = SoftGlassPreset(name.trim(), currentSettings.copy(enabled = false).normalized(), clearFrost = readClearFrostSettings(context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE)))
         store.savePreset(service, preset)
         presets = store.presets
         appliedPresetId = preset.id
@@ -7003,11 +7037,12 @@ private fun SoftGlassPresetsPage(back: () -> Unit) {
     selected?.let { preset ->
         SoftGlassPresetActionDialog(
             preset = display(preset),
-            canSave = !preset.builtIn && !currentSettings.matchesSoftGlassParameters(preset.settings),
+            canSave = !preset.builtIn && !matchesPreset(preset),
             onDismiss = { selected = null },
             onSave = {
                 if (!preset.builtIn) {
-                    val updated = preset.copy(settings = currentSettings.copy(enabled = false).normalized(), builtIn = false)
+                    val updated = preset.copy(settings = currentSettings.copy(enabled = false).normalized(), builtIn = false,
+                        clearFrost = readClearFrostSettings(context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE)))
                     store.savePreset(service, updated)
                     presets = store.presets
                     appliedPresetId = updated.id
@@ -7357,7 +7392,7 @@ private fun ShadePresets(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PresetRow(
+internal fun PresetRow(
     preset: ShadePreset,
     applied: Boolean = false,
     modified: Boolean = false,
@@ -7578,7 +7613,7 @@ private fun builtInShadePresets(settings: HookSettings): List<ShadePreset> {
 }
 
 @Composable
-private fun SavePresetDialog(show: Boolean, onDismiss: () -> Unit, titleKey: String = "新建预设", onSave: (String) -> Unit) {
+internal fun SavePresetDialog(show: Boolean, onDismiss: () -> Unit, titleKey: String = "新建预设", onSave: (String) -> Unit) {
     var name by remember(show) { mutableStateOf("") }
     WindowDialog(show = show, onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -7606,7 +7641,7 @@ private fun SavePresetDialog(show: Boolean, onDismiss: () -> Unit, titleKey: Str
 }
 
 @Composable
-private fun ImportPresetDialog(show: Boolean, onDismiss: () -> Unit, onJson: () -> Unit, onQr: () -> Unit) {
+internal fun ImportPresetDialog(show: Boolean, onDismiss: () -> Unit, onJson: () -> Unit, onQr: () -> Unit) {
     WindowDialog(show = show, onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(tr("导入预设", "导入预设"), style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
@@ -7796,7 +7831,7 @@ private fun ModulePresetResetDialog(
 }
 
 @Composable
-private fun PresetActionDialog(
+internal fun PresetActionDialog(
     preset: ShadePreset,
     onDismiss: () -> Unit,
     onUse: () -> Unit,
@@ -7815,7 +7850,7 @@ private fun PresetActionDialog(
 }
 
 @Composable
-private fun SoftGlassPresetActionDialog(
+internal fun SoftGlassPresetActionDialog(
     preset: ShadePreset,
     canSave: Boolean,
     editableName: Boolean,
@@ -7875,7 +7910,7 @@ private fun SoftGlassPresetActionDialog(
 }
 
 @Composable
-private fun NewPresetConfirmationDialog(
+internal fun NewPresetConfirmationDialog(
     show: Boolean,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
@@ -7893,7 +7928,7 @@ private fun NewPresetConfirmationDialog(
 }
 
 @Composable
-private fun PresetDeleteConfirmationDialog(
+internal fun PresetDeleteConfirmationDialog(
     name: String,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
@@ -7914,7 +7949,7 @@ private fun PresetDeleteConfirmationDialog(
 }
 
 @Composable
-private fun ExportPresetDialog(
+internal fun ExportPresetDialog(
     show: Boolean,
     preset: ShadePreset,
     onDismiss: () -> Unit,
@@ -7932,7 +7967,7 @@ private fun ExportPresetDialog(
 }
 
 @Composable
-private fun QrShareDialog(request: QrShareRequest, onDismiss: () -> Unit, onSave: () -> Unit) {
+internal fun QrShareDialog(request: QrShareRequest, onDismiss: () -> Unit, onSave: () -> Unit) {
     val bitmap = remember(request.payload) { createPresetQrCode(request.payload) }
     WindowDialog(show = true, onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -8656,6 +8691,10 @@ private fun Status(
         item {
             Group(tr("\u63a7\u5236\u4e2d\u5fc3", "\u63a7\u5236\u4e2d\u5fc3")) {
                 SharedViewArrowPreference(
+                    title = tr("classic_cc_title", "经典控制中心优化"),
+                    onClick = { open(PageId.CLASSIC_CONTROL_CENTER) },
+                )
+                SharedViewArrowPreference(
                     title = tr("cc_layout_title", "控制中心磁贴布局自定义"),
                     onClick = { open(PageId.CONTROL_CENTER_TILE_LAYOUT) },
                 )
@@ -8800,6 +8839,30 @@ private fun Status(
                                 updateControlCenterTopContent { it.copy(signalIconStyle = style) }
                             },
                         )
+                        OverlayDropdownPreference(
+                            title = tr("controlCenterSignalSimBadgeStyle", "双卡文本显示样式"),
+                            items = listOf(
+                                tr("controlCenterSignalSimBadgeKnockout", "镂空"),
+                                tr("controlCenterSignalSimBadgeOutline", "描边"),
+                            ),
+                            selectedIndex = controlCenterTopContentSettings.simBadge.style,
+                            onSelectedIndexChange = { style ->
+                                updateControlCenterTopContent { it.copy(simBadge = it.simBadge.copy(style = style)) }
+                            },
+                        )
+                        AnimatedVisibility(
+                            visible = controlCenterTopContentSettings.simBadge.style == CONTROL_CENTER_SIM_BADGE_KNOCKOUT,
+                            enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = .96f),
+                            exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = .96f),
+                        ) {
+                            SwitchPreference(
+                                title = tr("controlCenterSignalSimBadgeKnockoutEmoji", "镂空显示 Emoji"),
+                                checked = controlCenterTopContentSettings.simBadge.knockoutEmoji,
+                                onCheckedChange = { enabled ->
+                                    updateControlCenterTopContent { it.copy(simBadge = it.simBadge.copy(knockoutEmoji = enabled)) }
+                                },
+                            )
+                        }
                         SharedViewArrowPreference(
                             title = tr("controlCenterSignalDualSimLabel", "双卡文本自定义"),
                             summary = "${controlCenterTopContentSettings.sim1Label.ifBlank { "1" }} / ${controlCenterTopContentSettings.sim2Label.ifBlank { "2" }}",
@@ -8947,7 +9010,7 @@ private fun ControlCenterDualSimLabelDialog(
             )
             TextField(
                 value = sim1,
-                onValueChange = { sim1 = it.take(8) },
+                onValueChange = { sim1 = limitControlCenterSimBadgeLabel(it) },
                 label = tr("controlCenterSignalSim1Label", "卡 1 文本（留空显示 1）"),
                 useLabelAsPlaceholder = true,
                 singleLine = true,
@@ -8956,7 +9019,7 @@ private fun ControlCenterDualSimLabelDialog(
             )
             TextField(
                 value = sim2,
-                onValueChange = { sim2 = it.take(8) },
+                onValueChange = { sim2 = limitControlCenterSimBadgeLabel(it) },
                 label = tr("controlCenterSignalSim2Label", "卡 2 文本（留空显示 2）"),
                 useLabelAsPlaceholder = true,
                 singleLine = true,
@@ -9498,7 +9561,6 @@ private fun Control(back: () -> Unit) {
                         ParameterIntSlide(tr("圆形按钮圆角", "圆形按钮圆角"), settings.smallButtons, -40..80, " dp", defaultValue = 0) { save(settings.copy(smallButtons = it)) }
                         ParameterIntSlide(tr("融合台设备中心卡片圆角", "融合台设备中心卡片圆角"), settings.deviceCenter, -40..80, " dp", defaultValue = 0) { save(settings.copy(deviceCenter = it)) }
                         ParameterIntSlide(tr("展开面板圆角", "展开面板圆角"), settings.expandedPanel, -40..80, " dp", defaultValue = 0) { save(settings.copy(expandedPanel = it)) }
-                        ParameterIntSlide(tr("展开面板内部条圆角", "展开面板内部条圆角"), settings.expandedPanelItem, -40..80, " dp", defaultValue = 0) { save(settings.copy(expandedPanelItem = it)) }
                     }
                 }
             }
@@ -12968,7 +13030,7 @@ private fun IntSlide(title: String, value: Int, range: IntRange, defaultValue: I
 }
 
 @Composable
-private fun ParameterIntSlide(
+internal fun ParameterIntSlide(
     title: String,
     value: Int,
     range: IntRange,
@@ -12992,7 +13054,7 @@ private fun ParameterIntSlide(
 }
 
 @Composable
-private fun ParameterDpSlide(
+internal fun ParameterDpSlide(
     title: String,
     value: Float,
     range: ClosedFloatingPointRange<Float>,
@@ -13018,7 +13080,7 @@ private fun ParameterDpSlide(
 }
 
 @Composable
-private fun ParameterFloatSlide(
+internal fun ParameterFloatSlide(
     title: String,
     value: Float,
     range: ClosedFloatingPointRange<Float>,

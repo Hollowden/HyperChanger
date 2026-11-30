@@ -179,6 +179,7 @@ class HyperSystemUiModule : XposedModule() {
             module = this,
             readContext = ::readContext,
             applicationContext = { systemUiApplicationContext },
+            showGlobalActions = ::showCachedGlobalActions,
         )
     }
     private val notificationHooks by lazy {
@@ -3207,8 +3208,10 @@ class HyperSystemUiModule : XposedModule() {
                 .intercept { chain ->
                     val view = chain.thisObject as? View
                     val requestedVisibility = chain.getArg(0) as? Int
+                    val resourceName = cachedResourceEntryName(view)
                     if (controlAllowed && preferences.getBoolean(KEY_HIDE_CONTROL_CENTER_EDIT_BUTTON, false) &&
-                        isControlCenterEditButtonView(view) &&
+                        resourceName == "qs_customize_button" &&
+                        !ControlCenterTopButtonsPlacement.isBottomButtonsRow(view) &&
                         requestedVisibility != View.GONE
                     ) {
                         logControlCenterEditButtonHidden(view, "visibility")
@@ -3217,7 +3220,6 @@ class HyperSystemUiModule : XposedModule() {
                             arrayOf(View.GONE),
                         )
                     }
-                    val resourceName = cachedResourceEntryName(view)
                     // 0 keeps SystemUI's original presentation, 1 replaces it with the
                     // independent label, and 2 hides the network type completely.
                     val hideSecondaryMobileRoot = statusAllowed && statusBarHooks.isStackedSecondaryMobileRoot(view)
@@ -4091,7 +4093,9 @@ class HyperSystemUiModule : XposedModule() {
         generateSequence<View>(view) { it.parent as? View }.any { it.javaClass.name.contains("dynamicisland", true) }
 
     private var softGlassRuntime: SoftGlassRuntimeSettings? = null
+    private var clearFrostHooks: ClearFrostHooks? = null
     private var iosNotificationClockGlassRuntime: btm.m.os4.systemuihook.newnotificationcenter.IosNotificationClockGlassRuntime? = null
+    private var classicCcShadeRuntime: ClassicControlCenterRuntimeSettings? = null
     private var volumeGlassRuntime: VolumePanelGlassRuntimeSettings? = null
     private var controlCenterRadiusRuntime: ControlCenterRadiusRuntimeSettings? = null
     private val volumeGlobalRecipes = WeakHashMap<View, SoftGlassRecipeCache>()
@@ -4105,6 +4109,7 @@ class HyperSystemUiModule : XposedModule() {
     private val softGlassBlendDispatching = ThreadLocal<Boolean>()
     private val volumeMaterialDispatching = ThreadLocal<Boolean>()
     private val standaloneSoftGlassSurfaces = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
+    private val classicCcShadeSurfaces = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<View, Boolean>()))
     private val softGlassRefresh = Runnable {
         val surfaces = synchronized(softGlassBaselines) {
             softGlassBaselines.map { (view, setters) -> view to setters.toMap() }
@@ -4128,10 +4133,12 @@ class HyperSystemUiModule : XposedModule() {
             softGlassRefreshing.remove()
             if (softGlassRuntime?.settings?.enabled != true) {
                 val retainClock = iosNotificationClockGlassRuntime?.settings?.enabled == true
-                if (retainClock) {
+                val retainClassicShade = classicCcShadeRuntime?.settings?.enabled == true
+                if (retainClock || retainClassicShade) {
                     synchronized(softGlassBaselines) {
                         val retired = softGlassBaselines.keys.filterNot {
-                            btm.m.os4.systemuihook.newnotificationcenter.IosNotificationCenterPresentation.isHostedClockView(it)
+                            (retainClock && btm.m.os4.systemuihook.newnotificationcenter.IosNotificationCenterPresentation.isHostedClockView(it)) ||
+                                (retainClassicShade && isClassicCcShadeSurface(it))
                         }
                         retired.forEach { softGlassBaselines.remove(it); softGlassArrayPairs.remove(it); softGlassLegacyBlends.remove(it); volumeGlobalRecipes.remove(it) }
                     }
@@ -4164,49 +4171,137 @@ class HyperSystemUiModule : XposedModule() {
         else selected.glass.copy(enabled = true)
     }
 
+    private fun isOwnedLockscreenMaterial(view: View): Boolean =
+        view.tag == SHORTCUT_GLASS_TAG || view.tag == LOCKSCREEN_CAPSULE_MATERIAL_TAG
+
+    private fun currentSystemNotificationMaterialType(classLoader: ClassLoader): String? = runCatching {
+        val compat = Class.forName("com.miui.systemui.util.MiBlurCompat", false, classLoader)
+        val field = compat.getDeclaredField("materialStyle").apply { isAccessible = true }
+        (field.get(null) as? Enum<*>)?.name ?: field.get(null)?.toString()
+    }.getOrNull()
+
+    private fun isClassicCcManagedSurface(view: View): Boolean =
+        view.getTag(CLASSIC_CC_MANAGED_SURFACE_TAG_KEY) == true
+
+    private fun isClassicCcShadeSurface(view: View): Boolean {
+        if (isClassicCcManagedSurface(view) ||
+            lockscreenBackdropContainers.contains(view) ||
+            isControlCenterTopButtonBackground(view) ||
+            expandedIslandMaterialApplying.get() == true ||
+            expandedIslandGlassSurfaces.contains(view) ||
+            isNotificationRowBackground(view) ||
+            isMediaNotificationView(view) ||
+            isVolumePanelSurface(view) ||
+            isOwnedLockscreenMaterial(view)
+        ) return false
+        if (classicCcShadeSurfaces.contains(view)) return true
+        if (isShadeBackgroundView(view)) {
+            classicCcShadeSurfaces.add(view)
+            return true
+        }
+        val cls = view.javaClass.name
+        if (cls.contains("NotificationShadeWindowView") || cls.contains("NotificationPanelView")) {
+            classicCcShadeSurfaces.add(view)
+            return true
+        }
+        val stack = Thread.currentThread().stackTrace
+        for (frame in stack) {
+            val name = frame.className
+            if (name.contains("ShadeBlendBlurController", ignoreCase = true) ||
+                name.contains("ShadeWindowBlurController", ignoreCase = true) ||
+                name.contains("ShadeSolidBackgroundController", ignoreCase = true)
+            ) {
+                classicCcShadeSurfaces.add(view)
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun classicCcShadeOverride(view: View): ClassicControlCenterSettings? {
+        val s = classicCcShadeRuntime?.settings ?: return null
+        if (!s.enabled || !s.shadeBackgroundCustomEnabled) return null
+        val isClassic = runCatching {
+            android.provider.Settings.System.getInt(view.context.contentResolver, "use_control_panel", 1) == 0
+        }.getOrDefault(false)
+        if (!isClassic) return null
+        return if (isClassicCcShadeSurface(view)) s else null
+    }
+
+    private fun classicCcShadeGlassBlurFallback(view: View): Int? {
+        val s = classicCcShadeRuntime?.settings ?: return null
+        if (!s.enabled || s.shadeBackgroundCustomEnabled || s.useGlobalSoftGlass) return null
+        if (s.softGlass.refractionBlur == 100) return null
+        val isClassic = runCatching {
+            android.provider.Settings.System.getInt(view.context.contentResolver, "use_control_panel", 1) == 0
+        }.getOrDefault(false)
+        if (!isClassic) return null
+        return if (isClassicCcShadeSurface(view)) s.softGlass.refractionBlur else null
+    }
+
     // These module-owned layers already resolve and apply their complete recipe.
     // Exclude them from the global setter hooks even inside a vendor control-center call.
     private fun isControlCenterTopButtonBackground(view: View): Boolean =
         view.tag == "$CONTROL_CENTER_PLUS_TAG.background" || view.tag == "$CONTROL_CENTER_POWER_TAG.background"
 
     private fun isSoftGlassSurface(view: View): Boolean {
+        if (isClassicCcManagedSurface(view)) return false
         if (lockscreenBackdropContainers.contains(view)) return false
         if (isControlCenterTopButtonBackground(view) || expandedIslandMaterialApplying.get() == true || expandedIslandGlassSurfaces.contains(view)) return false
-        if (view.tag == SHORTCUT_GLASS_TAG || view.tag == LOCKSCREEN_CAPSULE_MATERIAL_TAG) return false
-        if (isVolumePanelSurfaceFast(view)) {
+        if (isOwnedLockscreenMaterial(view)) return false
+        if (isVolumePanelSurface(view)) {
             volumePanelSurfaceRoots.add(view)
             return volumeGlobalGlassSelected()
         }
-        // O(1) 快速识别控制中心卡片（媒体卡片、融合设备中心入口条、顶部大按钮及所有控制中心插件视图），
-        // 既彻底避免因 MaterialBackgroundExt/BionicsStyle 深调用栈漏掉全局柔光玻璃调参导致背景偏深，又免去抓栈开销。
-        val viewClassName = view.javaClass.name
-        if (viewClassName == MEDIA_PANEL_CLASS ||
-            viewClassName == DEVICE_CENTER_ENTRY ||
-            viewClassName == TOP_BUTTONS_CLASS ||
-            viewClassName.startsWith("miui.systemui.controlcenter.")
+        if (softGlassRefreshing.get() == true || isNotificationRowBackground(view) ||
+            isShadeBackgroundView(view) || isMediaNotificationView(view)
         ) {
             return true
         }
-        val caller = ShadeMaterialHotPath.glassCaller()
-        if (caller == ShadeMaterialHotPath.VOLUME) {
-            // Some anonymous volume views receive their first recipe before attachment.
-            volumePanelSurfaceRoots.add(view)
-            return volumeGlobalGlassSelected()
+        // Inspect the stack trace at most ONCE instead of up to 3 separate times.
+        val stack = Thread.currentThread().stackTrace
+        for (frame in stack) {
+            val name = frame.className
+            if (name.contains("com.android.systemui.miui.volume.", ignoreCase = true)) {
+                volumePanelSurfaceRoots.add(view)
+                return volumeGlobalGlassSelected()
+            }
+            if (name.startsWith("miui.systemui.controlcenter.") ||
+                name.startsWith("com.android.systemui.statusbar.notification.") ||
+                name.startsWith("com.android.systemui.shade.") ||
+                name.startsWith("com.miui.systemui.shade.")
+            ) {
+                return true
+            }
         }
-        return softGlassRefreshing.get() == true || isNotificationRowBackground(view) || isShadeBackgroundView(view) ||
-            caller == ShadeMaterialHotPath.SHADE || isMediaNotificationView(view)
+        return false
     }
 
-    private fun isSoftGlassPanelLayer(view: View): Boolean =
-        !lockscreenBackdropContainers.contains(view) && !isControlCenterTopButtonBackground(view) && expandedIslandMaterialApplying.get() != true && !expandedIslandGlassSurfaces.contains(view) && view.tag != SHORTCUT_GLASS_TAG && view.tag != LOCKSCREEN_CAPSULE_MATERIAL_TAG && (
-            (volumeGlobalGlassSelected() && (isVolumePanelSurface(view) || stackContainsClass("com.android.systemui.miui.volume."))) ||
-            isShadeBackgroundView(view) || stackContainsClass("ShadeBlendBlurController") ||
-            stackContainsClass("ShadeWindowBlurController") || stackContainsClass("ShadeSolidBackgroundController"))
+    private fun isSoftGlassPanelLayer(view: View): Boolean {
+        if (isClassicCcManagedSurface(view) || lockscreenBackdropContainers.contains(view) || isControlCenterTopButtonBackground(view) ||
+            expandedIslandMaterialApplying.get() == true || expandedIslandGlassSurfaces.contains(view) ||
+            isOwnedLockscreenMaterial(view)
+        ) return false
+        val volumeGlobal = volumeGlobalGlassSelected()
+        if ((volumeGlobal && isVolumePanelSurface(view)) || isShadeBackgroundView(view)) return true
+        // Inspect the stack trace at most ONCE instead of up to 4 separate times.
+        val stack = Thread.currentThread().stackTrace
+        for (frame in stack) {
+            val name = frame.className
+            if (volumeGlobal && name.contains("com.android.systemui.miui.volume.", ignoreCase = true)) return true
+            if (name.contains("ShadeBlendBlurController", ignoreCase = true) ||
+                name.contains("ShadeWindowBlurController", ignoreCase = true) ||
+                name.contains("ShadeSolidBackgroundController", ignoreCase = true)
+            ) return true
+        }
+        return false
+    }
 
     private fun isSoftGlassBlendSurface(view: View): Boolean {
+        if (isClassicCcManagedSurface(view)) return false
         if (lockscreenBackdropContainers.contains(view)) return false
         if (isControlCenterTopButtonBackground(view) || expandedIslandMaterialApplying.get() == true || expandedIslandGlassSurfaces.contains(view)) return false
-        if (view.tag == SHORTCUT_GLASS_TAG || view.tag == LOCKSCREEN_CAPSULE_MATERIAL_TAG) return false
+        if (isOwnedLockscreenMaterial(view)) return false
         if (isVolumePanelSurface(view)) return volumeGlobalGlassSelected()
         return (isNotificationRowBackground(view) && isHeadsUpNotificationSurface(view)) ||
             isSoftGlassPanelLayer(view) || softGlassRefreshing.get() == true
@@ -4238,7 +4333,29 @@ class HyperSystemUiModule : XposedModule() {
             softGlassRefreshHandler.removeCallbacks(softGlassRefresh)
             softGlassRefreshHandler.postDelayed(softGlassRefresh, 16L)
         }
+        clearFrostHooks = ClearFrostHooks(
+            module = this,
+            hookDeoptimized = ::hookDeoptimized,
+            logTag = TAG,
+            isExcludedSurface = { view ->
+                isClassicCcManagedSurface(view) ||
+                    lockscreenBackdropContainers.contains(view) ||
+                    isControlCenterTopButtonBackground(view) ||
+                    expandedIslandMaterialApplying.get() == true ||
+                    expandedIslandGlassSurfaces.contains(view) ||
+                    isOwnedLockscreenMaterial(view) ||
+                    classicCcShadeOverride(view) != null
+            },
+            isShadeBackgroundView = ::isShadeBackgroundView,
+            isNotificationRowBackground = ::isNotificationRowBackground,
+            isMediaNotificationView = ::isMediaNotificationView,
+            isVolumePanelSurface = ::isVolumePanelSurface,
+        ).also { it.install(preferences, classLoader) }
         iosNotificationClockGlassRuntime = btm.m.os4.systemuihook.newnotificationcenter.IosNotificationClockGlassRuntime(preferences) {
+            softGlassRefreshHandler.removeCallbacks(softGlassRefresh)
+            softGlassRefreshHandler.postDelayed(softGlassRefresh, 16L)
+        }
+        classicCcShadeRuntime = ClassicControlCenterRuntimeSettings(preferences) {
             softGlassRefreshHandler.removeCallbacks(softGlassRefresh)
             softGlassRefreshHandler.postDelayed(softGlassRefresh, 16L)
         }
@@ -4288,6 +4405,7 @@ class HyperSystemUiModule : XposedModule() {
                         return@intercept result
                     }
                     val normal = if (original.size >= 42 && original.any { it != 0f } &&
+                        currentSystemNotificationMaterialType(classLoader) == "GLASS" &&
                         shouldUseNormalNotificationMaterial(view, preferences)) normalNotificationGlassParams(view) else null
                     if (settings?.enabled != true || !isSoftGlassSurface(view)) {
                         updateStandaloneSoftGlass(view, false)
@@ -4332,7 +4450,28 @@ class HyperSystemUiModule : XposedModule() {
                             softGlassBlur(chain.getArg(1) as Int, clockSettings.refractionBlur),
                         ))
                     }
-                    if (!settings.enabled || !isSoftGlassSurface(view)) return@intercept chain.proceed()
+                    val classicShade = classicCcShadeOverride(view)
+                    if (classicShade != null) {
+                        rememberSoftGlassBaseline(view, method, arrayOf(chain.getArg(0), chain.getArg(1)))
+                        return@intercept chain.proceedWith(view, arrayOf(
+                            softGlassBlur(chain.getArg(0) as Int, classicShade.shadeGlassBlur),
+                            softGlassBlur(chain.getArg(1) as Int, classicShade.shadeGlassBlur),
+                        ))
+                    }
+                    if (isClassicCcShadeSurface(view)) {
+                        rememberSoftGlassBaseline(view, method, arrayOf(chain.getArg(0), chain.getArg(1)))
+                    }
+                    if (!settings.enabled) {
+                        val classicRefraction = classicCcShadeGlassBlurFallback(view)
+                        if (classicRefraction != null) {
+                            return@intercept chain.proceedWith(view, arrayOf(
+                                softGlassBlur(chain.getArg(0) as Int, classicRefraction),
+                                softGlassBlur(chain.getArg(1) as Int, classicRefraction),
+                            ))
+                        }
+                        return@intercept chain.proceed()
+                    }
+                    if (!isSoftGlassSurface(view)) return@intercept chain.proceed()
                     rememberSoftGlassBaseline(view, method, arrayOf(chain.getArg(0), chain.getArg(1)))
                     // GlassToken.blurRadius is separate from the ordinary background blur.
                     // Keep both native samples and their animation-zero values independent.
@@ -4352,6 +4491,17 @@ class HyperSystemUiModule : XposedModule() {
                         rememberSoftGlassBaseline(view, method, arrayOf(chain.getArg(0)))
                         return@intercept chain.proceedWith(view, arrayOf(softGlassBlur(chain.getArg(0) as Int, clockSettings.backgroundBlur)))
                     }
+                    val classicShade = classicCcShadeOverride(view)
+                    if (classicShade != null) {
+                        rememberSoftGlassBaseline(view, method, arrayOf(chain.getArg(0)))
+                        return@intercept chain.proceedWith(view, arrayOf(softGlassBlur(chain.getArg(0) as Int, classicShade.shadeBackgroundBlur)))
+                    }
+                    if (isClassicCcShadeSurface(view)) {
+                        rememberSoftGlassBaseline(view, method, arrayOf(chain.getArg(0)))
+                    }
+                    clearFrostHooks?.handleBackgroundBlurRadius(view, method, chain.getArg(0) as Int) { args ->
+                        chain.proceedWith(view, args)
+                    }?.takeIf { it.first }?.let { return@intercept it.second }
                     if (!settings.enabled || !isSoftGlassSurface(view)) return@intercept chain.proceed()
                     rememberSoftGlassBaseline(view, method, arrayOf(chain.getArg(0)))
                     chain.proceedWith(view, arrayOf(softGlassBlur(chain.getArg(0) as Int, settings.backgroundBlur)))
@@ -4370,6 +4520,17 @@ class HyperSystemUiModule : XposedModule() {
                         rememberSoftGlassBaseline(view, method, arrayOf(chain.getArg(0)))
                         return@intercept chain.proceedWith(view, arrayOf(softGlassScale(chain.getArg(0) as Float, clockSettings.backgroundScale)))
                     }
+                    val classicShade = classicCcShadeOverride(view)
+                    if (classicShade != null) {
+                        rememberSoftGlassBaseline(view, method, arrayOf(chain.getArg(0)))
+                        return@intercept chain.proceedWith(view, arrayOf(softGlassScale(chain.getArg(0) as Float, classicShade.shadeBackgroundScale)))
+                    }
+                    if (isClassicCcShadeSurface(view)) {
+                        rememberSoftGlassBaseline(view, method, arrayOf(chain.getArg(0)))
+                    }
+                    clearFrostHooks?.handleBackgroundBlurScaleRatio(view, method, chain.getArg(0) as Float) { args ->
+                        chain.proceedWith(view, args)
+                    }?.takeIf { it.first }?.let { return@intercept it.second }
                     if (!settings.enabled || !isSoftGlassSurface(view)) return@intercept chain.proceed()
                     rememberSoftGlassBaseline(view, method, arrayOf(chain.getArg(0)))
                     chain.proceedWith(view, arrayOf(softGlassScale(chain.getArg(0) as Float, settings.backgroundScale)))
@@ -4381,7 +4542,7 @@ class HyperSystemUiModule : XposedModule() {
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("soft-glass-v4-blend-batch")
                 .intercept { chain ->
-                    if (softGlassBlendDispatching.get() == true) return@intercept chain.proceed()
+                    if (softGlassBlendDispatching.get() == true || clearFrostHooks?.isDispatching() == true) return@intercept chain.proceed()
                     val view = chain.thisObject as? View ?: return@intercept chain.proceed()
                     val original = chain.getArg(0) as? ArrayList<*> ?: return@intercept chain.proceed()
                     val clockSettings = iosClockGlassSettings(view)
@@ -4395,6 +4556,24 @@ class HyperSystemUiModule : XposedModule() {
                             softGlassBlendDispatching.remove()
                         }
                     }
+                    val classicShade = classicCcShadeOverride(view)
+                    if (classicShade != null) {
+                        val copy = ArrayList(original.filterIsInstance<Point>().map { Point(it.x, it.y) })
+                        rememberSoftGlassBaseline(view, method, arrayOf(copy))
+                        softGlassBlendDispatching.set(true)
+                        try {
+                            return@intercept chain.proceedWith(view, arrayOf(softGlassBlendPoints(copy, classicShade.shadeBackgroundOpacity)))
+                        } finally {
+                            softGlassBlendDispatching.remove()
+                        }
+                    }
+                    if (isClassicCcShadeSurface(view)) {
+                        val copy = ArrayList(original.filterIsInstance<Point>().map { Point(it.x, it.y) })
+                        rememberSoftGlassBaseline(view, method, arrayOf(copy))
+                    }
+                    clearFrostHooks?.handleBackgroundBlendColors(view, method, original) { args ->
+                        chain.proceedWith(view, args)
+                    }?.takeIf { it.first }?.let { return@intercept it.second }
                     val normal = if (isVolumePanelSurface(view)) null else normalNotificationBlendPoints(view, preferences)
                     val settings = softGlassRuntime?.settings
                     if (settings?.enabled != true || !isSoftGlassBlendSurface(view)) {
@@ -4428,7 +4607,7 @@ class HyperSystemUiModule : XposedModule() {
             hookDeoptimized(add).setExceptionMode(ExceptionMode.PROTECTIVE).setId("soft-glass-v4-blend-add").intercept { chain ->
                 val view = chain.thisObject as? View ?: return@intercept chain.proceed()
                 val settings = softGlassRuntime?.settings ?: return@intercept chain.proceed()
-                if (softGlassBlendDispatching.get() == true) return@intercept chain.proceed()
+                if (softGlassBlendDispatching.get() == true || clearFrostHooks?.isDispatching() == true) return@intercept chain.proceed()
                 val clockSettings = iosClockGlassSettings(view)
                 if (clockSettings != null) {
                     if (softGlassRefreshing.get() != true) synchronized(softGlassBaselines) {
@@ -4441,6 +4620,24 @@ class HyperSystemUiModule : XposedModule() {
                         softGlassBlendDispatching.remove()
                     }
                 }
+                val classicShade = classicCcShadeOverride(view)
+                if (classicShade != null) {
+                    if (softGlassRefreshing.get() != true) synchronized(softGlassBaselines) {
+                        softGlassLegacyBlends.getOrPut(view) { arrayListOf() }.add(Point(chain.getArg(0) as Int, chain.getArg(1) as Int))
+                    }
+                    softGlassBlendDispatching.set(true)
+                    return@intercept try {
+                        chain.proceedWith(view, arrayOf(softGlassColorAlpha(chain.getArg(0) as Int, classicShade.shadeBackgroundOpacity), chain.getArg(1)))
+                    } finally {
+                        softGlassBlendDispatching.remove()
+                    }
+                }
+                if (isClassicCcShadeSurface(view) && softGlassRefreshing.get() != true) {
+                    synchronized(softGlassBaselines) {
+                        softGlassLegacyBlends.getOrPut(view) { arrayListOf() }.add(Point(chain.getArg(0) as Int, chain.getArg(1) as Int))
+                    }
+                }
+                if (clearFrostHooks?.isActive(view) == true) return@intercept chain.proceed()
                 if (!settings.enabled || !isSoftGlassBlendSurface(view)) return@intercept chain.proceed()
                 if (softGlassRefreshing.get() != true) synchronized(softGlassBaselines) {
                     softGlassLegacyBlends.getOrPut(view) { arrayListOf() }.add(Point(chain.getArg(0) as Int, chain.getArg(1) as Int))
@@ -4460,8 +4657,29 @@ class HyperSystemUiModule : XposedModule() {
                     val view = chain.thisObject as? View ?: return@intercept chain.proceed()
                     val settings = softGlassRuntime?.settings ?: return@intercept chain.proceed()
                     if (isVolumePanelSurface(view)) return@intercept chain.proceed()
+                    val originalSelf = chain.getArg(1) as? ArrayList<*>
+                    val classicShade = classicCcShadeOverride(view)
+                    if (classicShade != null && originalSelf != null) {
+                        val copy = ArrayList(originalSelf.filterIsInstance<Point>().map { Point(it.x, it.y) })
+                        rememberSoftGlassBaseline(view, method, arrayOf(chain.getArg(0), copy))
+                        softGlassBlendDispatching.set(true)
+                        return@intercept try {
+                            chain.proceedWith(view, arrayOf(softGlassBlur(chain.getArg(0) as Int, classicShade.shadeBackgroundBlur), softGlassBlendPoints(copy, classicShade.shadeBackgroundOpacity)))
+                        } finally {
+                            softGlassBlendDispatching.remove()
+                        }
+                    }
+                    if (originalSelf != null && isClassicCcShadeSurface(view)) {
+                        val copy = ArrayList(originalSelf.filterIsInstance<Point>().map { Point(it.x, it.y) })
+                        rememberSoftGlassBaseline(view, method, arrayOf(chain.getArg(0), copy))
+                    }
+                    if (originalSelf != null) {
+                        clearFrostHooks?.handleSelfBlur(view, method, chain.getArg(0) as Int, originalSelf) { args ->
+                            chain.proceedWith(view, args)
+                        }?.takeIf { it.first }?.let { return@intercept it.second }
+                    }
                     if (!settings.enabled || (!stackContainsClass("ShadeWindowBlurController") && softGlassRefreshing.get() != true)) return@intercept chain.proceed()
-                    val original = chain.getArg(1) as? ArrayList<*> ?: return@intercept chain.proceed()
+                    val original = originalSelf ?: return@intercept chain.proceed()
                     val copy = ArrayList(original.filterIsInstance<Point>().map { Point(it.x, it.y) })
                     rememberSoftGlassBaseline(view, method, arrayOf(chain.getArg(0), copy))
                     val percent = settings.backgroundOpacity
@@ -4478,11 +4696,24 @@ class HyperSystemUiModule : XposedModule() {
                 .intercept { chain ->
                     val view = chain.thisObject as? View ?: return@intercept chain.proceed()
                     val settings = softGlassRuntime?.settings ?: return@intercept chain.proceed()
+                    val classicShade = classicCcShadeOverride(view)
+                    if (classicShade != null &&
+                        (softGlassRefreshing.get() == true || stackContainsAny("ShadeWindowBlurController", "ShadeSolidBackgroundController"))
+                    ) {
+                        rememberSoftGlassBaseline(view, method, arrayOf(chain.getArg(0)))
+                        return@intercept chain.proceedWith(view, arrayOf(softGlassColorAlpha(chain.getArg(0) as Int, classicShade.shadeBackgroundOpacity)))
+                    }
+                    if (stackContainsAny("ShadeWindowBlurController", "ShadeSolidBackgroundController") && isClassicCcShadeSurface(view)) {
+                        rememberSoftGlassBaseline(view, method, arrayOf(chain.getArg(0)))
+                    }
+                    clearFrostHooks?.handleBackgroundColor(view, method, chain.getArg(0) as Int) { args ->
+                        chain.proceedWith(view, args)
+                    }?.takeIf { it.first }?.let { return@intercept it.second }
                     if (!settings.enabled) return@intercept chain.proceed()
                     if (isVolumePanelSurface(view)) return@intercept chain.proceed()
-                    val dim = stackContainsClass("ShadeWindowBlurController")
-                    val solid = stackContainsClass("ShadeSolidBackgroundController")
-                    if (!settings.enabled || (!dim && !solid && softGlassRefreshing.get() != true)) return@intercept chain.proceed()
+                    if (softGlassRefreshing.get() != true &&
+                        !stackContainsAny("ShadeWindowBlurController", "ShadeSolidBackgroundController")
+                    ) return@intercept chain.proceed()
                     rememberSoftGlassBaseline(view, method, arrayOf(chain.getArg(0)))
                     val percent = settings.backgroundOpacity
                     chain.proceedWith(view, arrayOf(softGlassColorAlpha(chain.getArg(0) as Int, percent)))
@@ -6074,6 +6305,14 @@ class HyperSystemUiModule : XposedModule() {
 
     private fun stackContainsClass(classNamePart: String): Boolean =
         Thread.currentThread().stackTrace.any { it.className.contains(classNamePart, ignoreCase = true) }
+
+    private fun stackContainsAny(first: String, second: String): Boolean {
+        for (frame in Thread.currentThread().stackTrace) {
+            val name = frame.className
+            if (name.contains(first, ignoreCase = true) || name.contains(second, ignoreCase = true)) return true
+        }
+        return false
+    }
 
     private fun stackContains(classNamePart: String, methodNamePart: String): Boolean =
         Thread.currentThread().stackTrace.any {
@@ -11813,22 +12052,32 @@ class HyperSystemUiModule : XposedModule() {
         if (!ModuleSafetyRuntime.allows(SafetySection.CONTROL_CENTER)) return
         if (!cornerTargetClasses.add(targetClass)) return
         when (targetClass.name) {
-            TOP_BUTTONS_CLASS -> {
-                hookUnifiedRadiusSetter(targetClass, "setCornerRadius", 0, preferences)
-                hookControlCenterCardRadiusReset(targetClass, preferences)
-            }
+            TOP_BUTTONS_CLASS -> hookUnifiedRadiusSetter(targetClass, "setCornerRadius", 0, preferences)
             MEDIA_PANEL_CLASS -> hookUnifiedRadiusSetter(targetClass, "setCornerRadius", 1, preferences)
             DEVICE_CENTER_ENTRY -> hookDeviceCenterOutline(targetClass, preferences)
             SLIDER_VIEW_HOLDER_CLASS,
             BRIGHTNESS_PANEL_SLIDER_DELEGATE_CLASS -> hookUnifiedRadiusSetter(targetClass, "setOutlineRadius", 2, preferences)
             SECONDARY_VOLUME_PANEL_CLASS -> hookUnifiedRadiusSetter(targetClass, "getCornerRadius", 2, preferences)
             "miui.systemui.controlcenter.qs.tileview.QSTileItemIconView" -> hookUnifiedRadiusSetter(targetClass, "setCornerRadius", 3, preferences)
-            "miui.systemui.controlcenter.panel.main.media.MediaPlayerController\$MediaPlayerViewHolder" -> {
-                hookUnifiedRadiusSetter(targetClass, "setCornerRadius", 1, preferences)
-                hookUnifiedRadiusSetter(targetClass, "getCornerRadius", 1, preferences)
-            }
+            "miui.systemui.controlcenter.panel.main.media.MediaPlayerController\$MediaPlayerViewHolder" -> hookUnifiedRadiusSetter(targetClass, "setCornerRadius", 1, preferences)
             SECONDARY_PANEL_CONTROLLER_BASE_CLASS -> {
-                hookSecondaryPanelRadiusAndItems(targetClass, preferences)
+                hookUnifiedRadiusSetter(targetClass, "setContentBgRadius", 5, preferences)
+                hookSecondaryPanelItemRadii(targetClass, preferences)
+                runCatching {
+                    hookDeoptimized(targetClass.getDeclaredMethod("updateContentBg", Boolean::class.javaPrimitiveType))
+                        .setExceptionMode(ExceptionMode.PROTECTIVE).setId("control-center-expanded-background-radius")
+                        .intercept { chain ->
+                            val result = chain.proceed()
+                            val target = chain.thisObject ?: return@intercept result
+                            val settings = controlRadiusSettings(preferences)
+                            if (settings.enabled && settings.expandedPanel != 0) {
+                                val view = runCatching { target.javaClass.getMethod("getContentBg").invoke(target) as? View }.getOrNull()
+                                val radius = readInstanceField(target, "contentBgRadius") as? Float
+                                if (view != null && radius != null) (view.background as? GradientDrawable)?.mutate()?.let { (it as GradientDrawable).cornerRadius = radius }
+                            }
+                            result
+                        }
+                }
             }
             MI_BACKGROUND_STYLE_CLASS -> hookMaterialStyle(targetClass, preferences)
             else -> cornerTargetClasses.remove(targetClass)
@@ -11919,81 +12168,7 @@ class HyperSystemUiModule : XposedModule() {
         return (bg?.parent as? View) ?: bg
     }
 
-    /** 媒体卡片大圆角时同步让原生右上角耳机（音频输出）图标向内缩进，避免贴近大圆角斜边。 */
-    private fun adjustNativeMediaDeviceIconInset(target: Any, view: View, radiusPx: Float) {
-        if (ControlCenterTileLayoutHook.isCustomMediaActive(view)) return
-        val getter = mediaDeviceIconMethods.computeIfAbsent(target.javaClass) { cls ->
-            java.util.Optional.ofNullable(runCatching { cls.getMethod("getDeviceIconView") }.getOrNull())
-        }.orElse(null) ?: return
-        val deviceIcon = runCatching { getter.invoke(target) as? View }.getOrNull() ?: return
-        val d = view.resources.displayMetrics.density
-        val extra = ((radiusPx - 20f * d).coerceAtLeast(0f) * 0.36f)
-        if (deviceIcon.translationX != -extra) deviceIcon.translationX = -extra
-        if (deviceIcon.translationY != extra) deviceIcon.translationY = extra
-    }
-
-    /**
-     * 二级展开面板（媒体 / WLAN / 移动数据 / 蓝牙等）：
-     * 1. 静态配置时叠加 expandedPanel 偏移，并同步覆盖 GradientDrawable 与 OutlineProvider（确保上下四个圆角完全统一）；
-     * 2. 展开/缩小动画帧（isAnimating() == true）直接透传动画插值圆角，彻底消除缩小结束瞬间因二次叠加造成的圆角闪跳；
-     * 3. 同步调整展开面板内部横条卡片与「更多设置」按钮的圆角（expandedPanelItem）。
-     */
-    private fun hookSecondaryPanelRadiusAndItems(targetClass: Class<*>, preferences: SharedPreferences) {
-        runCatching {
-            val setter = targetClass.getMethod("setContentBgRadius", Float::class.javaPrimitiveType)
-            hookDeoptimized(setter).setExceptionMode(ExceptionMode.PROTECTIVE)
-                .setId("secondary-panel-bg-radius:set")
-                .intercept { chain ->
-                    val target = chain.thisObject ?: return@intercept chain.proceed()
-                    if (controlRadiusDispatch.get() == 5) return@intercept chain.proceed()
-                    // 展开/收起动画插值帧直接零开销透传，绝不在 120Hz 动画帧里做 GradientDrawable.mutate() 或重建 Blur Outline！
-                    if (isSecondaryPanelAnimating(target)) return@intercept chain.proceed()
-                    val input = chain.getArg(0) as Float
-                    val settings = controlRadiusSettings(preferences)
-                    val view = resolveSecondaryContentBg(target)
-                    val active = settings.enabled && settings.expandedPanel != 0
-                    val hadBaseline = if (view != null) {
-                        synchronized(controlRadiusBaselines) { controlRadiusBaselines[target]?.containsKey("setContentBgRadius") == true }
-                    } else false
-                    if (view == null || (!active && !hadBaseline)) return@intercept chain.proceed()
-                    val radius = resolveControlRadius(target, "setContentBgRadius", input, view.resources.displayMetrics.density, settings, 5)
-
-                    val previous = controlRadiusDispatch.get()
-                    controlRadiusDispatch.set(5)
-                    try {
-                        val res = chain.proceedWith(target, arrayOf(radius))
-                        if (active) {
-                            (view.background as? GradientDrawable)?.let { gd ->
-                                if (kotlin.math.abs(gd.cornerRadius - radius) > 0.1f) {
-                                    (gd.mutate() as GradientDrawable).cornerRadius = radius
-                                }
-                            }
-                            updateControlOutline(view, radius, true)
-                        } else {
-                            updateControlOutline(view, radius, false)
-                        }
-                        res
-                    } finally {
-                        if (previous == null) controlRadiusDispatch.remove() else controlRadiusDispatch.set(previous)
-                    }
-                }
-        }.onFailure { HookModuleLogger.log(this, Log.DEBUG, TAG, "Secondary setContentBgRadius hook unavailable", it) }
-
-        runCatching {
-            val getter = targetClass.getMethod("getContentBgRadius")
-            hookDeoptimized(getter).setExceptionMode(ExceptionMode.PROTECTIVE)
-                .setId("secondary-panel-bg-radius:get")
-                .intercept { chain ->
-                    val original = chain.proceed() as? Float ?: return@intercept null
-                    val target = chain.thisObject ?: return@intercept original
-                    if (isSecondaryPanelAnimating(target)) return@intercept original
-                    val settings = controlRadiusSettings(preferences)
-                    if (!settings.enabled || settings.expandedPanel == 0) return@intercept original
-                    val view = resolveSecondaryContentBg(target) ?: return@intercept original
-                    resolveControlRadius(target, "setContentBgRadius", original, view.resources.displayMetrics.density, settings, 5)
-                }
-        }.onFailure { HookModuleLogger.log(this, Log.DEBUG, TAG, "Secondary getContentBgRadius hook unavailable", it) }
-
+    private fun hookSecondaryPanelItemRadii(targetClass: Class<*>, preferences: SharedPreferences) {
         listOf("updateContentBg", "onAnimComplete", "forceToShow", "onShown").forEach { name ->
             targetClass.declaredMethods.filter { it.name == name }.forEach { m ->
                 runCatching {
@@ -12002,23 +12177,16 @@ class HyperSystemUiModule : XposedModule() {
                         .intercept { chain ->
                             val result = chain.proceed()
                             val target = chain.thisObject ?: return@intercept result
+                            if (generateSequence(target.javaClass as Class<*>) { it.superclass }
+                                    .any { ".brightness." in it.name || "Brightness" in it.simpleName }) {
+                                return@intercept result
+                            }
                             // 展开/收起动画进行期间（updateContentBg / onShown 刚启动动画时）绝不遍历子树或触发重绘，等 onAnimComplete 一次性完成！
                             val animating = name != "onAnimComplete" && name != "forceToShow" && isSecondaryPanelAnimating(target)
                             if (animating) return@intercept result
                             val bgView = resolveSecondaryContentBg(target)
                             val containerView = resolveSecondaryPanelContainer(target) ?: bgView ?: return@intercept result
                             val settings = controlRadiusSettings(preferences)
-                            if (bgView != null && settings.enabled && settings.expandedPanel != 0) {
-                                val radius = readInstanceField(target, "contentBgRadius") as? Float
-                                if (radius != null) {
-                                    (bgView.background as? GradientDrawable)?.let { gd ->
-                                        if (kotlin.math.abs(gd.cornerRadius - radius) > 0.1f) {
-                                            (gd.mutate() as GradientDrawable).cornerRadius = radius
-                                        }
-                                    }
-                                    updateControlOutline(bgView, radius, true)
-                                }
-                            }
                             val itemActive = settings.enabled && settings.expandedPanelItem != 0
                             val wasTouched = synchronized(secondaryPanelItemTouchedRoots) {
                                 secondaryPanelItemTouchedRoots.contains(containerView)
@@ -12291,32 +12459,9 @@ class HyperSystemUiModule : XposedModule() {
         }
     }
 
-    private fun hookControlCenterCardRadiusReset(targetClass: Class<*>, preferences: SharedPreferences) {
-        runCatching {
-            val reset = targetClass.getDeclaredMethod("updateCornerRadius")
-            val field = targetClass.getDeclaredField("_cornerRadius").apply { isAccessible = true }
-            hookDeoptimized(reset)
-                .setExceptionMode(ExceptionMode.PROTECTIVE)
-                .setId("control-center-card-radius-reset")
-                .intercept { chain ->
-                    val result = chain.proceed()
-                    val view = chain.thisObject as? View ?: return@intercept result
-                    val settings = controlRadiusSettings(preferences)
-                    if (!settings.enabled || settings.topButtons == 0) return@intercept result
-
-                    // The plugin writes the stock radius directly before rebuilding its background.
-                    val original = field.getFloat(view)
-                    val radius = adjustedControlCenterRadius(original, settings.topButtons, view.resources.displayMetrics.density, true)
-                    field.setFloat(view, radius)
-                    synchronized(controlRadiusBaselines) {
-                        controlRadiusBaselines.getOrPut(view) { mutableMapOf() }
-                            .getOrPut("setCornerRadius") { ControlCenterRadiusBaseline() }
-                            .remember(original, radius)
-                    }
-                    view.invalidateOutline()
-                    result
-                }
-        }.onFailure { error -> HookModuleLogger.log(this, Log.DEBUG, TAG, "Control-center card radius reset hook unavailable", error) }
+    private fun isConnectivityCardView(view: View): Boolean {
+        val state = readField(view, "state") ?: return false
+        return readField(state, "spec") == CC_CONNECTIVITY_TILE_SPEC
     }
 
     private fun hookUnifiedRadiusSetter(targetClass: Class<*>, methodName: String, category: Int, preferences: SharedPreferences) {
@@ -12330,19 +12475,12 @@ class HyperSystemUiModule : XposedModule() {
                     if (controlRadiusDispatch.get() == category) return@intercept chain.proceed()
                     val settings = controlRadiusSettings(preferences)
                     val view = controlRadiusView(target) ?: return@intercept chain.proceed()
+                    if (category == 0 && isConnectivityCardView(view)) return@intercept chain.proceed()
                     val density = view.resources.displayMetrics.density
                     if (method.parameterCount == 0) {
-                        // VolumePanelController's setter is empty; MediaPlayerViewHolder writes its radius via setter.
-                        // 使用 resolveControlRadius 与 setter 共享基准，避免重复叠加同时保证动画收起终点圆角与真实卡片完全一致。
+                        // VolumePanelController's setter is empty; its getter supplies transition geometry.
                         val original = chain.proceed() as? Float ?: return@intercept null
-                        if (targetClass.name == SECONDARY_VOLUME_PANEL_CLASS) {
-                            adjustedControlCenterRadius(original, controlRadiusOffset(settings, category), density, settings.enabled)
-                        } else {
-                            val active = settings.enabled && controlRadiusOffset(settings, category) != 0
-                            val hadBaseline = synchronized(controlRadiusBaselines) { controlRadiusBaselines[target]?.containsKey("setCornerRadius") == true }
-                            if (!active && !hadBaseline) original
-                            else resolveControlRadius(target, "setCornerRadius", original, density, settings, category)
-                        }
+                        adjustedControlCenterRadius(original, controlRadiusOffset(settings, category), density, settings.enabled)
                     } else {
                         val active = settings.enabled && controlRadiusOffset(settings, category) != 0
                         val hadBaseline = synchronized(controlRadiusBaselines) { controlRadiusBaselines[target]?.containsKey(methodName) == true }
@@ -12353,10 +12491,7 @@ class HyperSystemUiModule : XposedModule() {
                         try {
                             val result = chain.proceedWith(target, arrayOf(radius))
                             if (category == 0) updateControlOutline(view, radius, active)
-                            if (category == 1) {
-                                (view.background as? GradientDrawable)?.mutate()?.let { (it as GradientDrawable).cornerRadius = radius }
-                                adjustNativeMediaDeviceIconInset(target, view, radius)
-                            }
+                            if (category == 1) (view.background as? GradientDrawable)?.mutate()?.let { (it as GradientDrawable).cornerRadius = radius }
                             if (category == 2) {
                                 val originalRadius = synchronized(controlRadiusBaselines) { controlRadiusBaselines[target]?.get(methodName)?.originalRadius }
                                 applySliderDrawableRadius(target, radius, originalRadius)
@@ -12400,7 +12535,7 @@ class HyperSystemUiModule : XposedModule() {
                 .setId("material-style:${method.parameterCount}").intercept { chain ->
                     val result = chain.proceed()
                     val view = chain.getArg(0) as? View ?: return@intercept result
-                    if (view.javaClass.name == TOP_BUTTONS_CLASS) {
+                    if (view.javaClass.name == TOP_BUTTONS_CLASS && !isConnectivityCardView(view)) {
                         val settings = controlRadiusSettings(preferences)
                         val input = readField(view, "_cornerRadius") as? Float
                         if (input != null) {
@@ -12530,10 +12665,11 @@ class HyperSystemUiModule : XposedModule() {
 
     private fun applySliderDrawableRadius(target: Any?, radius: Float, originalRadius: Float? = null) {
         if (target == null) return
-        // 仅修改滑块外框容器（progressBg / vToggleSliderInner），绝不触碰内部白色进度条（progress）的顶边圆角
         val views = mutableListOf<View>()
         readField(target, "binding")?.let { binding ->
-            (readField(binding, "progressBg") as? View)?.let(views::add)
+            listOf("progressBg").forEach { field ->
+                (readField(binding, field) as? View)?.let(views::add)
+            }
         }
         listOf("getVProgressBg", "getVToggleSliderInner").forEach { methodName ->
             runCatching {
@@ -12559,17 +12695,15 @@ class HyperSystemUiModule : XposedModule() {
         value.coerceIn(0f, 60f) * view.resources.displayMetrics.density
 
     private fun isControlCenterSliderPart(view: View): Boolean {
-        val idName = cachedResourceEntryName(view) ?: return false
+        val idName = runCatching { view.resources.getResourceEntryName(view.id) }.getOrNull()
         return idName in SLIDER_PART_IDS && generateSequence(view.parent) { it.parent }
             .filterIsInstance<View>()
             .any { parent -> parent.javaClass.name.contains("ToggleSlider") }
     }
 
     private fun isControlCenterSliderBackgroundPart(view: View): Boolean {
-        val idName = cachedResourceEntryName(view) ?: return false
-        return idName == "progress_bg" && generateSequence(view.parent) { it.parent }
-            .filterIsInstance<View>()
-            .any { parent -> parent.javaClass.name.contains("ToggleSlider") }
+        val idName = runCatching { view.resources.getResourceEntryName(view.id) }.getOrNull()
+        return idName == "progress_bg" && isControlCenterSliderPart(view)
     }
 
     private fun volumeResourceName(view: View): String =

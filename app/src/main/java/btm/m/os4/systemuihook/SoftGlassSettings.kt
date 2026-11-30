@@ -88,6 +88,11 @@ internal class SoftGlassSettingsStore(private val local: SharedPreferences, priv
 
     fun applyPreset(service: XposedService?, preset: SoftGlassPreset): SoftGlassSettings {
         settings = preset.applyTo(settings)
+        preset.clearFrost?.let { frost ->
+            val updated = frost.copy(enabled = readClearFrostSettings(local).enabled)
+            writeClearFrostSettings(local, updated)
+            service?.getRemotePreferences(REMOTE_PREFERENCE_GROUP)?.let { writeClearFrostSettings(it, updated) }
+        }
         write(local)
         service?.getRemotePreferences(REMOTE_PREFERENCE_GROUP)?.let(::write)
         onGlassChanged()
