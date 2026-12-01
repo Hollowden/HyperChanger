@@ -3,6 +3,8 @@
 package btm.m.os4.systemuihook
 
 import android.content.SharedPreferences
+import android.os.Handler
+import android.os.Looper
 
 /** Observe the storage boundary so settings saved by nested pages are covered too. */
 internal class RestartRecommendationTracker(
@@ -10,6 +12,7 @@ internal class RestartRecommendationTracker(
     private val snapshotValues: (String, SharedPreferences) -> Map<String, *> = { _, prefs -> prefs.all.toMap() },
     private val onChanged: (Set<ScopeApplication>) -> Unit,
 ) : AutoCloseable {
+    private val handler = Handler(Looper.getMainLooper())
     private var ignoringChanges = false
     private val sources = preferences.map { (group, prefs) -> Source(group, prefs) }
 
@@ -18,10 +21,8 @@ internal class RestartRecommendationTracker(
 
     private inner class Source(val group: String, val prefs: SharedPreferences) {
         var snapshot = snapshot(group, prefs)
-        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
-            // A remote load can write hundreds of keys. withoutTracking takes one
-            // final baseline, so rebuilding every settings snapshot per key is wasted work.
-            if (ignoringChanges) return@OnSharedPreferenceChangeListener
+        val refresh = Runnable {
+            if (ignoringChanges) return@Runnable
             val current = snapshot(group, prefs)
             val changedKeys = (snapshot.keys + current.keys).filter { snapshot[it] != current[it] }
             snapshot = current
@@ -35,6 +36,12 @@ internal class RestartRecommendationTracker(
                     if (readWidgetGlassSettings(prefs).let { it.glass.enabled && it.useGlobal }) scopes += ScopeApplication.PERSONAL_ASSISTANT
                 }
                 if (scopes.isNotEmpty()) onChanged(scopes)
+            }
+        }
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+            if (!ignoringChanges) {
+                handler.removeCallbacks(refresh)
+                handler.post(refresh)
             }
         }
     }
@@ -52,13 +59,19 @@ internal class RestartRecommendationTracker(
         try {
             block()
         } finally {
-            sources.forEach { it.snapshot = snapshot(it.group, it.prefs) }
+            sources.forEach {
+                handler.removeCallbacks(it.refresh)
+                it.snapshot = snapshot(it.group, it.prefs)
+            }
             ignoringChanges = false
         }
     }
 
     override fun close() {
-        sources.forEach { it.prefs.unregisterOnSharedPreferenceChangeListener(it.listener) }
+        sources.forEach {
+            handler.removeCallbacks(it.refresh)
+            it.prefs.unregisterOnSharedPreferenceChangeListener(it.listener)
+        }
     }
 }
 

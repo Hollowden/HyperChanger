@@ -320,13 +320,15 @@ private enum class PageId {
     SHADE_PRESETS,
     SOFT_GLASS_PARAMETERS,
     SOFT_GLASS_PRESETS,
+    CAMERA_WATERMARKS,
+    CAMERA_SHUTTER_SOUNDS,
     IOS_NOTIFICATION_CLOCK_GLASS, CONTROL_CENTER_TOP_BUTTONS, CONTROL_CENTER_TILE_LAYOUT, CONTROL_CENTER_TILE_LAYOUT_LANDSCAPE, CONTROL_CENTER_MULTI_PAGE, CONTROL_CENTER_FOCUS_MODE, CLASSIC_CONTROL_CENTER, CLASSIC_CONTROL_CENTER_PRESETS, CLEAR_FROST_PARAMETERS, CONTROL_CENTER_FOCUS_MODE_EDITOR,
     GESTURE_HANDLE_STYLE, DESKTOP, DESKTOP_MATERIAL,
     ISLAND, ISLAND_COLLAPSED, ISLAND_EXPANDED, ISLAND_EXPANDED_BACKGROUND, IOS_NOTIFICATION_CENTER, IOS_NOTIFICATION_HEADER_SETTINGS, UNLOCK_ISLAND, NOTIFICATION_RESTRICTIONS, NOTIFICATION_MEDIA_CARD, STATUS, STATUS_ADJUSTMENT, STATUS_SIGNAL_CUSTOMIZATION, STATUS_SIGNAL_TUNING, CONTROL, LOCK, LOCKSCREEN_MUSIC, LOCKSCREEN_CAPSULE, LOCKSCREEN_SHORTCUT_BACKGROUND, LIFT_TO_WAKE_SCHEDULE, LOCKSCREEN_WIDGET_EDITOR, LOCKSCREEN_WIDGET_BACKGROUND, LYRIC_LIBRARY, RASTER_WALLPAPER, SUPER_XIAOAI, CAMERA, CAMERA_PALETTE, SYSTEM_UPDATE, SYSTEM_SETTINGS, SYSTEM_FRAMEWORK, DEVICE_PROFILE,
     DEVICE_PROFILE_PRESETS, DEVICE_PROFILE_CLOUD_PRESETS, CUSTOM_DEPTH_WALLPAPER,
     SETTINGS_FLOATING_SEARCH_PARAMETERS, SETTINGS_APPEARANCE_HOME, SETTINGS_APPEARANCE_DEVICE, SETTINGS_ENTRY_LABELS, SETTINGS_ENTRY_ICONS, SETTINGS_ENTRY_APPEARANCE, THEME_AND_COLOR, TUTORIAL_DEVICE_CARD, ABOUT, LICENSE, LANGUAGE, DONATE, OPEN, CONTRIBUTORS,
     LEGAL_DISCLAIMER, LEGAL_PRIVACY, LEGAL_USER_AGREEMENT,
-    SOFTWARE_UPDATE, UPDATE_LOG, OTHER, SIDEBAR, SIDEBAR_GLASS, PERSONAL_ASSISTANT, ASSISTANT_WIDGET_GLASS, CONTACTS_DIALER, CONTACTS_DIALER_BACKGROUND, PORTAL, PORTAL_MATERIAL, APP_NAVIGATION, RESTART_SCOPES, DISCLAIMER, SIMULATE_MEDIA_NOTIFICATION, SIMULATE_ISLAND, MODULE_PRESET_IMPORT_PREVIEW,
+    SOFTWARE_UPDATE, UPDATE_LOG, OTHER, SIDEBAR, SIDEBAR_GLASS, PERSONAL_ASSISTANT, ASSISTANT_WIDGET_GLASS, WIDGETS, CONTACTS_DIALER, CONTACTS_DIALER_BACKGROUND, PORTAL, PORTAL_MATERIAL, APP_NAVIGATION, RESTART_SCOPES, DISCLAIMER, SIMULATE_MEDIA_NOTIFICATION, SIMULATE_ISLAND, MODULE_PRESET_IMPORT_PREVIEW,
     STATUS_MOBILE_NETWORK_TYPE_TUNING,
     CLOUD_CONTROL,
     QUICK_SEARCH_TRANSLATE,
@@ -601,7 +603,7 @@ private fun categoryDeepSearchItems(): List<CategorySearchItem> {
         entry("islandCollapsedPage", "超级岛收起态", PageId.ISLAND_COLLAPSED, ui),
         entry("islandExpandedPage", "超级岛展开态", PageId.ISLAND_EXPANDED, ui),
         entry("超级岛展开态背景参数", "超级岛展开态背景参数", PageId.ISLAND_EXPANDED_BACKGROUND, ui),
-        entry("unlockIslandPage", "解锁岛", PageId.UNLOCK_ISLAND, ui),
+        entry("lockscreenIslandPage", "锁屏超级岛", PageId.UNLOCK_ISLAND, ui),
         entry("通知限制去除", "通知限制去除", PageId.NOTIFICATION_RESTRICTIONS, ui),
         entry("notificationMediaCard", "媒体卡片", PageId.NOTIFICATION_MEDIA_CARD, ui),
         entry("状态栏调整", "状态栏调整", PageId.STATUS_ADJUSTMENT, ui),
@@ -718,6 +720,7 @@ private fun categorySearchKeywords(page: PageId?): String = when (page) {
     PageId.CAMERA, PageId.CAMERA_PALETTE -> "相机 相册 编辑 调色板 camera gallery editor palette"
     PageId.SYSTEM_UPDATE -> "系统更新 自动更新 伪装版本 版本伪装 伪装SOTA版本 禁用更新 移除OTA限制 ota system updater version spoof fake version"
     PageId.SIDEBAR -> "侧边栏 游戏 视频 工具箱 sidebar game video toolbox"
+    PageId.WIDGETS -> "小部件 白名单 安卓 堆叠 柔光玻璃 widgets whitelist android stack glass"
     PageId.PERSONAL_ASSISTANT, PageId.ASSISTANT_WIDGET_GLASS -> "负一屏 小部件 壁纸 模糊 app vault assistant widget wallpaper blur"
     PageId.CONTACTS_DIALER -> "拨号 通话 联系人 背景 contacts dialer call background"
     PageId.APP_NAVIGATION -> "应用 底部导航 底栏 标签栏 liquid glass bottom navigation tab bar"
@@ -1041,7 +1044,9 @@ private fun Root(
         val previousHomeFolderSettings = homeFolderStore.settings
         val previousHomeMaterialSettings = homeMaterialStore.settings
         runCatching {
-            ModulePresetCodec.importBytes(context, service, payload)
+            restartTracker.withoutTracking {
+                ModulePresetCodec.importBytes(context, service, payload)
+            }
             hooks.reload()
             navigation.reload()
             lockscreenCapsules.reload()
@@ -1184,6 +1189,10 @@ private fun Root(
                 SidebarIconCountSettingsStore(context).syncRemote(it)
                 SidebarFeatureSettingsStore(context).syncRemote(it)
                 PersonalAssistantSettingsStore(context).syncRemote(it)
+                GalleryWatermarkSettingsStore(context).syncRemote(it)
+                AppNavigationLayoutSettingsStore(context).syncRemote(it)
+                WidgetSettingsStore(context).syncRemote(it)
+                HomeFolderBackgroundSettingsStore(context).syncRemote(it)
                 WidgetGlassSettingsStore(context).syncRemote(it)
                 PowerBatterySettingsStore(context).syncRemote(it)
                 PortalSettings.syncRemote(context, it)
@@ -2308,6 +2317,7 @@ private fun CategoryHome(
                 CategoryGroup(
                     title = tr("其他", "其他"),
                     entries = listOf(
+                        CategoryPageEntry(tr("小部件", "小部件"), PageId.WIDGETS),
                         CategoryPageEntry(tr("应用底部导航", "应用底部导航"), PageId.APP_NAVIGATION),
                         CategoryPageEntry(tr("其他", "其他"), PageId.OTHER),
                     ),
@@ -2674,6 +2684,7 @@ private fun SettingsHome(
                         defaultValue = 90f,
                     )
                 }
+                AppNavigationLayoutPreference(service)
                 SwitchPreference(
                     title = tr("sharedViewAnimation", "一镜到底的无缝动画"),
                     checked = (context as MainActivity).sharedViewAnimations.enabled,
@@ -3371,7 +3382,7 @@ private fun Desktop(
                         selectedIndex = settings.material,
                         onSelectedIndexChange = { value -> update { it.copy(material = value) } },
                     )
-                    ParameterIntSlide(tr("Dock 水平边距", "Dock 水平边距"), settings.margin, 0..80, " dp", defaultValue = 25) { value ->
+                    ParameterIntSlide(tr("Dock 水平边距", "Dock 水平边距"), settings.margin, 0..150, " dp", defaultValue = 25) { value ->
                         update { it.copy(margin = value) }
                     }
                     ParameterIntSlide(tr("Dock 圆角", "Dock 圆角"), settings.radius, 0..60, " dp", defaultValue = 30) { value ->
@@ -3418,6 +3429,7 @@ private fun Desktop(
         }
         item {
             Group(tr("文件夹", "文件夹")) {
+                HomeFolderBackgroundPreference(LocalDesktopSettingsChanged.current)
                 val columns = listOf(0, 4, 5, 6, HOME_FOLDER_CUSTOM_COLUMNS)
                 OverlayDropdownPreference(
                     title = tr("自定义文件夹列数", "自定义文件夹列数"),
@@ -5120,6 +5132,8 @@ private fun Detail(
         PageId.RASTER_WALLPAPER -> RasterWallpaper(settings, update, onPickRasterImages, onApplyRasterWallpaper, back)
         PageId.SUPER_XIAOAI -> SuperXiaoAi(settings, superXiaoAi, updateSuperXiaoAi, openPage, back)
         PageId.CAMERA -> Camera(cameras, updateCamera, openPage, back)
+        PageId.CAMERA_WATERMARKS -> CameraWatermarkPage(cameras.watermark, cameras.customWatermarkModel, { transform -> updateCamera { it.copy(watermark = transform(it.watermark)) } }, back)
+        PageId.CAMERA_SHUTTER_SOUNDS -> CameraShutterPage(cameras.shutter, { transform -> updateCamera { it.copy(shutter = transform(it.shutter)) } }, back)
         PageId.CAMERA_PALETTE -> CameraPalette(cameras, updateCamera, back)
         PageId.SYSTEM_UPDATE -> SystemUpdate(systemUpdate, updateSystemUpdate, back)
         PageId.SYSTEM_FRAMEWORK -> FrameworkPage(back)
@@ -5156,6 +5170,7 @@ private fun Detail(
         PageId.SIDEBAR -> SidebarPage({ openPage(PageId.SIDEBAR_GLASS) }, back)
         PageId.SIDEBAR_GLASS -> SidebarGlassPage(back)
         PageId.PERSONAL_ASSISTANT -> PersonalAssistantPage({ openPage(PageId.ASSISTANT_WIDGET_GLASS) }, back)
+        PageId.WIDGETS -> WidgetsPage(back)
         PageId.ASSISTANT_WIDGET_GLASS -> AssistantWidgetGlassPage(back)
         PageId.PORTAL -> PortalPage({ openPage(PageId.PORTAL_MATERIAL) }, back)
         PageId.PORTAL_MATERIAL -> PortalMaterialPage(back)
@@ -6413,7 +6428,7 @@ private fun Shade(
         item {
             Group(tr("柔光玻璃参数调整", "柔光玻璃参数调整")) {
                 OverlayDropdownPreference(
-                    title = tr("柔光玻璃材质策略", "柔光玻璃材质策略"),
+                    title = tr("materialApplicationPolicy", "材质应用策略"),
                     summary = unifiedSnapshot.mode.summary,
                     items = SoftGlassUnifiedMode.entries.map { it.title },
                     selectedIndex = unifiedSnapshot.mode.ordinal,
@@ -6436,7 +6451,7 @@ private fun Shade(
                     onClick = { openPage(PageId.SOFT_GLASS_PARAMETERS) },
                 )
                 SharedViewArrowPreference(
-                    title = tr("softGlassPresets", "柔光玻璃预设"),
+                    title = tr("softGlassPresets", "材质预设"),
                     summary = unifiedSnapshot.presets.firstOrNull { it.id == unifiedSnapshot.appliedPresetId }?.let { "当前预设：${it.name}" }
                         ?: tr("softGlassPresetsEntrySummary", "选择、保存、导入或分享柔光玻璃预设方案"),
                     onClick = { openPage(PageId.SOFT_GLASS_PRESETS) },
@@ -6618,7 +6633,7 @@ private fun SoftGlassParametersPage(openPage: (PageId) -> Unit, back: () -> Unit
         item {
                 Group(tr("柔光玻璃统一策略", "柔光玻璃统一策略")) {
                     OverlayDropdownPreference(
-                        title = tr("柔光玻璃材质策略", "柔光玻璃材质策略"),
+                        title = tr("materialApplicationPolicy", "材质应用策略"),
                         summary = unified.mode.summary,
                         items = SoftGlassUnifiedMode.entries.map { it.title },
                         selectedIndex = unified.mode.ordinal,
@@ -6630,7 +6645,7 @@ private fun SoftGlassParametersPage(openPage: (PageId) -> Unit, back: () -> Unit
                         },
                     )
                     SharedViewArrowPreference(
-                        title = tr("softGlassPresets", "柔光玻璃预设"),
+                        title = tr("softGlassPresets", "材质预设"),
                         summary = unified.presets.firstOrNull { it.id == unified.appliedPresetId }?.let { "当前预设：${it.name}" }
                             ?: tr("softGlassPresetsPick", "选择内置预设、新建/保存或导入多套自定义方案"),
                         onClick = { openPage(PageId.SOFT_GLASS_PRESETS) },
@@ -6946,7 +6961,7 @@ private fun SoftGlassPresetsPage(back: () -> Unit) {
         SoftGlassPresetCodec.encode(preset), preset.builtIn,
     )
     AppPage(
-        tr("softGlassPresets", "柔光玻璃预设"),
+        tr("softGlassPresets", "材质预设"),
         back,
         header = {
             val previewPreset = selected ?: (builtInSoftGlassPresets() + presets).firstOrNull { it.id == appliedPresetId }
@@ -6958,7 +6973,7 @@ private fun SoftGlassPresetsPage(back: () -> Unit) {
     ) { padding, scroll ->
         AppList(padding, scroll, 28) {
             item {
-                Group(tr("softGlassPresets", "柔光玻璃预设")) {
+                Group(tr("softGlassPresets", "材质预设")) {
                     Text(tr("softGlassPresetHint", "所有预设同时应用玻璃与背景参数，不会更改总开关。旧版单独预设缺少的部分恢复系统默认值。点击或长按预设可保存、另存为、使用、导出或删除。"), modifier = Modifier.padding(16.dp), style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                     SharedViewArrowPreference(title = tr("新建预设", "新建预设"), onClick = ::beginNewPreset)
                     SharedViewArrowPreference(title = tr("导入预设", "导入预设"), onClick = { showImport = true })
@@ -7292,16 +7307,24 @@ private fun GestureHandleAdjustmentDialog(
     onDismiss: () -> Unit,
     onApply: (Int) -> Unit,
 ) {
-    var selected by remember(show, mask) { mutableIntStateOf(mask) }
     val items = listOf(
         GESTURE_HANDLE_HOOK_LENGTH to tr("手势提示线长度", "手势提示线长度"),
         GESTURE_HANDLE_HOOK_HEIGHT to tr("手势提示线高度", "手势提示线高度"),
         GESTURE_HANDLE_HOOK_BOTTOM to tr("手势提示线底边距", "手势提示线底边距"),
         GESTURE_HANDLE_HOOK_OPACITY to tr("手势提示线不透明度", "手势提示线不透明度"),
     )
+    SelectionCheckboxDialog(show, mask, tr("调整项目", "调整项目"), items, onDismiss, onApply)
+}
+
+@Composable
+private fun SelectionCheckboxDialog(
+    show: Boolean, mask: Int, title: String, items: List<Pair<Int, String>>,
+    onDismiss: () -> Unit, onApply: (Int) -> Unit,
+) {
+    var selected by remember(show, mask) { mutableIntStateOf(mask) }
     WindowDialog(show = show, onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(tr("调整项目", "调整项目"), style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
+            Text(title, style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
             items.forEach { (bit, title) ->
                 val toggle = { selected = if (selected and bit != 0) selected and bit.inv() else selected or bit }
                 Row(Modifier.fillMaxWidth().clickable(onClick = toggle).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -8081,6 +8104,10 @@ private fun Island(
                     title = tr("islandExpandedPage", "超级岛展开态"),
                     onClick = { openPage(PageId.ISLAND_EXPANDED) },
                 )
+                SharedViewArrowPreference(
+                    title = tr("lockscreenIslandPage", "锁屏超级岛"),
+                    onClick = { openPage(PageId.UNLOCK_ISLAND) },
+                )
             }
         }
         item {
@@ -8431,7 +8458,7 @@ private fun rememberNotificationIslandSettings(): Pair<NotificationIslandSetting
 
 @Composable
 private fun UnlockIslandPage(back: () -> Unit) = AppPage(
-    tr("unlockIslandPage", "解锁岛"),
+    tr("lockscreenIslandPage", "锁屏超级岛"),
     back,
     restartScopes = setOf(ScopeApplication.SYSTEM_UI),
 ) { padding, scroll ->
@@ -8439,6 +8466,8 @@ private fun UnlockIslandPage(back: () -> Unit) = AppPage(
     val faceUnlockStore = remember(context) { LockscreenFaceUnlockSettingsStore(context) }
     val faceUnlockService by HookApplication.service.collectAsStateWithLifecycle()
     var faceUnlockSettings by remember { mutableStateOf(faceUnlockStore.settings) }
+    val transitionStore = remember(context) { LockscreenIslandTransitionSettingsStore(context) }
+    var transitionEnabled by remember { mutableStateOf(transitionStore.enabled) }
     fun updateFaceUnlock(transform: (LockscreenFaceUnlockSettings) -> LockscreenFaceUnlockSettings) {
         faceUnlockStore.update(faceUnlockService, transform)
         faceUnlockSettings = faceUnlockStore.settings
@@ -8446,8 +8475,23 @@ private fun UnlockIslandPage(back: () -> Unit) = AppPage(
     LaunchedEffect(faceUnlockService) {
         faceUnlockService?.let(faceUnlockStore::syncRemote)
         faceUnlockSettings = faceUnlockStore.settings
+        faceUnlockService?.let(transitionStore::syncRemote)
+        transitionEnabled = transitionStore.enabled
     }
     AppList(padding, scroll, 12) {
+        item {
+            Group(tr("lockscreenIslandPage", "锁屏超级岛")) {
+                SwitchPreference(
+                    title = tr("lockscreenIslandTransition", "锁屏超级岛提前交接亮灭屏（实验）"),
+                    summary = tr("lockscreenIslandTransitionSummary", "默认关闭：在系统开始息屏/亮屏时提前通知超级岛切换屏幕状态。不会取消任何动画；如遇解锁岛中途消失或超级岛动画异常请保持关闭。"),
+                    checked = transitionEnabled,
+                    onCheckedChange = {
+                        transitionStore.update(faceUnlockService, it)
+                        transitionEnabled = transitionStore.enabled
+                    },
+                )
+            }
+        }
         item {
             Group(tr("unlockIslandPage", "解锁岛")) {
                 SwitchPreference(
@@ -9956,7 +10000,7 @@ OverlayDropdownPreference(
                         update { it.copy(fingerprintHideMode = value) }
                     },
                 )
-                SharedViewArrowPreference(title = tr("unlockIslandPage", "解锁岛"), onClick = { open(PageId.UNLOCK_ISLAND) })
+                SharedViewArrowPreference(title = tr("lockscreenIslandPage", "锁屏超级岛"), onClick = { open(PageId.UNLOCK_ISLAND) })
             }
         }
         item {
@@ -12513,19 +12557,136 @@ private fun LockscreenWidgetSignatureColorDialog(
 
 @Composable
 private fun Camera(c: CameraSettings, update: ((CameraSettings) -> CameraSettings) -> Unit, openPage: (PageId) -> Unit, back: () -> Unit) = AppPage(tr("\u76f8\u673a\u4e0e\u76f8\u518c\u7f16\u8f91", "\u76f8\u673a\u4e0e\u76f8\u518c\u7f16\u8f91"), back, restartScopes = setOf(ScopeApplication.CAMERA, ScopeApplication.GALLERY, ScopeApplication.MEDIA_EDITOR)) { p, scroll ->
-    AppList(p, scroll, 28) { item { Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+    var showWatermarkModelDialog by remember { mutableStateOf(false) }
+    var showCustomFocalLengthsDialog by remember { mutableStateOf(false) }
+    var showWatermarkSuffixDialog by remember { mutableStateOf(false) }
+    AppList(p, scroll, 28) {
+        item { Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
         SwitchPreference(title = tr("\u542f\u7528\u76f8\u673a\u6a21\u5757", "\u542f\u7528\u76f8\u673a\u6a21\u5757"), checked = c.masterEnabled, onCheckedChange = { v -> update { it.copy(masterEnabled = v) } })
+        AnimatedVisibility(
+            visible = c.masterEnabled,
+            enter = expandVertically(tween(220)) + fadeIn(tween(180)),
+            exit = shrinkVertically(tween(180)) + fadeOut(tween(120)),
+        ) {
+        Column {
         SwitchPreference(title = tr("leica_lcc_ui", "Leica LCC UI"), checked = c.leicaUi, enabled = c.masterEnabled, onCheckedChange = { v -> update { it.copy(leicaUi = v) } })
         SwitchPreference(title = tr("\u4fdd\u7559\u539f\u751f\u7126\u6bb5", "\u4fdd\u7559\u539f\u751f\u7126\u6bb5"), checked = c.preserveNativeFocalLengths, enabled = c.masterEnabled, onCheckedChange = { v -> update { it.copy(preserveNativeFocalLengths = v) } })
-OverlayDropdownPreference(
-            title = tr("\u4e00\u77ac\u529f\u80fd", "\u4e00\u77ac\u529f\u80fd"),
-            items = listOf(tr("\u5f95\u5361\u4e00\u77ac", "\u5f95\u5361\u4e00\u77ac"), tr("\u4f20\u5947\u4e00\u77ac", "\u4f20\u5947\u4e00\u77ac")),
-            selectedIndex = c.instantMode.coerceIn(0, 1),
-            onSelectedIndexChange = { i -> update { it.copy(instantMode = i.coerceIn(0, 1)) } },
+        SwitchPreference(title = tr("camera_remove_model_limitation", "去除机型限制"), checked = c.removeModelLimitation, enabled = c.masterEnabled, onCheckedChange = { v -> update { it.copy(removeModelLimitation = v) } })
+        SwitchPreference(
+            title = tr("camera_all_xiaomi18_features", "解锁 Xiaomi 18 系列相机所有功能"),
+            checked = c.allXiaomi18Features,
+            enabled = c.masterEnabled,
+            onCheckedChange = { value -> update { it.copy(allXiaomi18Features = value) } },
         )
-        SwitchPreference(title = tr("\u76f8\u518c\u7f16\u8f91\u5168\u6c34\u5370", "\u76f8\u518c\u7f16\u8f91\u5168\u6c34\u5370"), checked = c.galleryAllWatermarks, onCheckedChange = { v -> update { it.copy(galleryAllWatermarks = v) } })
-        SwitchPreference(title = tr("\u89e3\u9501\u76f8\u518c\u7f16\u8f91 Xiaomi 18 \u7cfb\u5217\u65b0\u529f\u80fd", "\u89e3\u9501\u76f8\u518c\u7f16\u8f91 Xiaomi 18 \u7cfb\u5217\u65b0\u529f\u80fd"), checked = c.galleryPaletteUnlocked, onCheckedChange = { v -> update { it.copy(galleryPaletteUnlocked = v) } })
-    } } }
+        SharedViewArrowPreference(
+            title = tr("camera_custom_watermark_model", "自定义相机水印机型"),
+            summary = listOf(c.watermark.brand, c.customWatermarkModel).filter(String::isNotBlank).joinToString(" ").ifBlank { tr("camera_use_system_model", "使用系统机型") },
+            onClick = { showWatermarkModelDialog = true },
+        )
+        SharedViewArrowPreference(title = tr("camera_watermark_library", "水印库"), onClick = { openPage(PageId.CAMERA_WATERMARKS) })
+        SharedViewArrowPreference(title = tr("camera_shutter_sounds", "自定义快门声"), onClick = { openPage(PageId.CAMERA_SHUTTER_SOUNDS) })
+        SharedViewArrowPreference(
+            title = tr("camera_watermark_suffixes", "水印特殊后缀"),
+            summary = cameraWatermarkSuffixItems().filter { c.watermark.suffixes and it.first != 0 }
+                .joinToString(" / ") { it.second }.ifBlank { tr("camera_watermark_suffix_none", "不启用特殊后缀") },
+            onClick = { showWatermarkSuffixDialog = true },
+        )
+        OverlayDropdownPreference(
+            title = tr("camera_focal_length_source", "焦段来源"),
+            items = listOf(
+                tr("camera_focal_source_auto", "自动识别"),
+                tr("camera_focal_source_preset", "从预设库选择"),
+                tr("camera_focal_source_custom", "自定义"),
+            ),
+            selectedIndex = c.focalLengthSource.coerceIn(0, 2),
+            onSelectedIndexChange = { i ->
+                update { it.copy(focalLengthSource = i.coerceIn(0, 2)) }
+                if (i == 2) showCustomFocalLengthsDialog = true
+            },
+        )
+        if (c.focalLengthSource == 1) {
+            val presets = listOf(
+                "dada" to tr("camera_focal_preset_xiaomi15", "Xiaomi 15"),
+                "haotian" to tr("camera_focal_preset_xiaomi15_pro", "Xiaomi 15 Pro"),
+                "xuanyuan" to tr("camera_focal_preset_xiaomi15_ultra", "Xiaomi 15 Ultra"),
+                "aurora" to tr("camera_focal_preset_xiaomi14_ultra", "Xiaomi 14 Ultra"),
+                "degas" to tr("camera_focal_preset_xiaomi14t", "Xiaomi 14T"),
+                "rothko" to tr("camera_focal_preset_xiaomi14t_pro", "Xiaomi 14T Pro"),
+                "dijun" to tr("camera_focal_preset_xiaomi15s_pro", "Xiaomi 15S Pro"),
+                "goya" to tr("camera_focal_preset_xiaomi15t", "Xiaomi 15T"),
+                "klimt" to tr("camera_focal_preset_xiaomi15t_pro", "Xiaomi 15T Pro"),
+                "houji" to tr("camera_focal_preset_xiaomi14", "Xiaomi 14"),
+                "shennong" to tr("camera_focal_preset_xiaomi14_pro", "Xiaomi 14 Pro"),
+                "pandora" to tr("camera_focal_preset_xiaomi17_pro", "Xiaomi 17 Pro"),
+                "popsicle" to tr("camera_focal_preset_xiaomi17_pro_max", "Xiaomi 17 Pro Max"),
+                "byron" to tr("camera_focal_preset_xiaomi17_max", "Xiaomi 17 Max"),
+                "chagall" to tr("camera_focal_preset_xiaomi17t", "Xiaomi 17T"),
+                "warhol" to tr("camera_focal_preset_xiaomi17t_pro", "Xiaomi 17T Pro"),
+                "nezha" to tr("camera_focal_preset_xiaomi17_ultra", "Xiaomi 17 Ultra"),
+            )
+            OverlayDropdownPreference(
+                title = tr("camera_focal_preset", "预设库"),
+                items = presets.map { it.second },
+                selectedIndex = presets.indexOfFirst { it.first == c.focalLengthPreset }.coerceAtLeast(0),
+                onSelectedIndexChange = { i -> update { it.copy(focalLengthPreset = presets[i.coerceIn(0, presets.lastIndex)].first) } },
+            )
+        }
+        if (c.focalLengthSource == 2) {
+            SharedViewArrowPreference(
+                title = tr("camera_custom_focal_lengths", "自定义焦段档位"),
+                summary = c.customFocalLengths.ifBlank { tr("camera_focal_lengths_empty", "尚未输入") },
+                onClick = { showCustomFocalLengthsDialog = true },
+            )
+        }
+        }
+        }
+    } }
+        item { Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+            GalleryWatermarkPreferences()
+            SwitchPreference(title = tr("相册编辑全部水印", "相册编辑全部水印"), checked = c.galleryAllWatermarks, onCheckedChange = { v -> update { it.copy(galleryAllWatermarks = v) } })
+            SwitchPreference(title = tr("解锁相册编辑 Xiaomi 18 系列新功能", "解锁相册编辑 Xiaomi 18 系列新功能"), checked = c.galleryPaletteUnlocked, onCheckedChange = { v -> update { it.copy(galleryPaletteUnlocked = v) } })
+        } }
+    }
+    WindowDialog(show = showWatermarkModelDialog, onDismissRequest = { showWatermarkModelDialog = false }) {
+        val previous = resolveCameraWatermarkIdentity(c.watermark.brand, c.customWatermarkModel, cameraSystemMarketName(), android.os.Build.BRAND)
+        var draftBrand by remember(showWatermarkModelDialog, c.watermark.brand) { mutableStateOf(if (c.customWatermarkModel.isBlank() && c.watermark.brand.isBlank()) "" else previous.brand) }
+        var draft by remember(showWatermarkModelDialog, c.customWatermarkModel) { mutableStateOf(if (c.customWatermarkModel.isBlank()) "" else previous.model) }
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(tr("camera_custom_watermark_model", "自定义相机水印机型"), style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
+            TextField(value = draftBrand, onValueChange = { draftBrand = it.take(32) },
+                label = tr("camera_watermark_brand", "品牌"), useLabelAsPlaceholder = true, singleLine = true, modifier = Modifier.fillMaxWidth())
+            TextField(value = draft, onValueChange = { draft = it.take(64) },
+                label = tr("camera_watermark_model", "机型"), useLabelAsPlaceholder = true, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Text(tr("camera_watermark_identity_hint", "留空使用系统品牌与机型。机型中重复的品牌会自动去除。"), style = MiuixTheme.textStyles.body2)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                GlassDialogButton(onClick = { showWatermarkModelDialog = false }, modifier = Modifier.weight(1f)) { Text(tr("取消", "取消")) }
+                GlassDialogButton(onClick = { update {
+                    val identity = resolveCameraWatermarkIdentity(draftBrand, draft, cameraSystemMarketName(), android.os.Build.BRAND)
+                    it.copy(customWatermarkModel = if (draft.isBlank()) "" else identity.model,
+                        watermark = it.watermark.copy(brand = draftBrand.trim().ifBlank {
+                            if (Regex("^(Xiaomi|REDMI|POCO)\\s+", RegexOption.IGNORE_CASE).containsMatchIn(draft.trim())) identity.brand else ""
+                        }))
+                }; showWatermarkModelDialog = false }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColorsPrimary()) { Text(tr("保存", "保存")) }
+            }
+        }
+    }
+    SelectionCheckboxDialog(show = showWatermarkSuffixDialog, mask = c.watermark.suffixes,
+        title = tr("camera_watermark_suffixes", "水印特殊后缀"), items = cameraWatermarkSuffixItems(),
+        onDismiss = { showWatermarkSuffixDialog = false }, onApply = { mask ->
+            update { it.copy(watermark = it.watermark.copy(suffixes = mask)) }; showWatermarkSuffixDialog = false
+        })
+    WindowDialog(show = showCustomFocalLengthsDialog, onDismissRequest = { showCustomFocalLengthsDialog = false }) {
+        var draft by remember(showCustomFocalLengthsDialog, c.customFocalLengths) { mutableStateOf(c.customFocalLengths) }
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(tr("camera_custom_focal_lengths", "自定义焦段档位"), style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
+            Text(tr("camera_focal_lengths_hint", "输入逗号分隔的倍率，例如 0.7,1,2,5,10。"), style = MiuixTheme.textStyles.body2)
+            TextField(value = draft, onValueChange = { draft = it.take(160) }, label = tr("camera_focal_lengths_example", "例如 0.7,1,2,5,10"), useLabelAsPlaceholder = true, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                GlassDialogButton(onClick = { showCustomFocalLengthsDialog = false }, modifier = Modifier.weight(1f)) { Text(tr("取消", "取消")) }
+                GlassDialogButton(onClick = { update { it.copy(customFocalLengths = draft.trim(), focalLengthSource = 2) }; showCustomFocalLengthsDialog = false }, modifier = Modifier.weight(1f), colors = ButtonDefaults.buttonColorsPrimary()) { Text(tr("保存", "保存")) }
+            }
+        }
+    }
 }
 
 @Composable
@@ -15075,3 +15236,10 @@ private fun RenderOverlapInfoTip(text: String) {
         )
     }
 }
+private fun cameraWatermarkSuffixItems(): List<Pair<Int, String>> = listOf(
+    WATERMARK_SUFFIX_PRO to tr("camera_suffix_pro", "Pro"),
+    WATERMARK_SUFFIX_PRO_MAX to tr("camera_suffix_pro_max", "Pro Max"),
+    WATERMARK_SUFFIX_MAX to tr("camera_suffix_max", "Max"),
+    WATERMARK_SUFFIX_ULTRA to tr("camera_suffix_ultra", "Ultra"),
+    WATERMARK_SUFFIX_LEICA to tr("camera_suffix_leica", "by Leica"),
+)

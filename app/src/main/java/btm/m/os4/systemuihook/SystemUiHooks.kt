@@ -29,6 +29,12 @@ internal class SystemUiHooks(
     private val logTag: String,
 ) {
     private val islandSimulationGlowBridgeClasses = mutableSetOf<Class<*>>()
+    private val lockscreenIslandTransitionHook by lazy { LockscreenIslandTransitionHook(module) }
+
+    fun installLockscreenIslandTransition(loader: ClassLoader, preferences: SharedPreferences) =
+        lockscreenIslandTransitionHook.install(loader, preferences)
+
+    fun onLockscreenIslandClassLoaded(clazz: Class<*>) = lockscreenIslandTransitionHook.onClassLoaded(clazz)
 
     /** The vendor's new island Bundle drops the big-island effect requested by our simulator. */
     fun installIslandSimulationGlowBridge(classLoader: ClassLoader) {

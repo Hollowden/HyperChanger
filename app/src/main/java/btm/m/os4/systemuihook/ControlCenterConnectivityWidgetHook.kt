@@ -60,6 +60,13 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
     private var activeOverlay: ActiveConnectivityOverlay? = null
     private var preferenceListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
     @Volatile private var widgetSettings = ControlCenterConnectivityWidgetSettings()
+    // 追踪由快捷连接组合卡片发起的原生二级详情会话，仅在返回动画查找来源视图期间生效。
+    private var activeDetailSpec: String? = null
+    private var activeDetailRecord: WeakReference<Any>? = null
+    private var activeDetailTile: WeakReference<Any>? = null
+    private var activeDetailFromView: Any? = null
+    private var activeDetailCircle: WeakReference<ViewGroup>? = null
+    private var inDetailFromViewLookup: Boolean = false
 
     private enum class SlotKind(
         val candidates: List<String>,
@@ -162,6 +169,7 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
         var listening: Boolean = false,
         var callbackProxy: Any? = null,
         var lastState: Any? = null,
+        var detailRecord: Any? = null,
     )
 
     private class ConnectivityCardState {
@@ -172,6 +180,7 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
         var originalClipToOutline: Boolean = false
         var customOutlineApplied: Boolean = false
         var currentCornerRadiusPx: Float = -1f
+        var nativeRecord: Any? = null
         var widgetRoot: FrameLayout? = null
         var miniCluster: FrameLayout? = null
         val collapsedSlots = HashMap<SlotKind, CircleSlotViews>()
@@ -192,7 +201,13 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
 
     fun install(classLoader: ClassLoader, preferences: SharedPreferences) {
         syncPreferenceState(preferences)
-        listOf(QS_CARD_ITEM_VIEW, QS_CONTROLLER, QS_CARDS_CONTROLLER).forEach { name ->
+        listOf(
+            QS_CARD_ITEM_VIEW,
+            QS_CONTROLLER,
+            QS_CARDS_CONTROLLER,
+            DETAIL_PANEL_ANIMATOR,
+            DETAIL_PANEL_TILES_DELEGATE,
+        ).forEach { name ->
             runCatching { classLoader.loadClass(name) }.getOrNull()?.let { onClassLoaded(it, preferences) }
         }
     }
@@ -207,6 +222,8 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
                 QS_CONTROLLER -> installQsControllerHooks(clazz)
                 QS_CARDS_CONTROLLER -> installQsCardsControllerHooks(clazz)
                 QS_CARD_ITEM_VIEW -> installCardHooks(clazz)
+                DETAIL_PANEL_ANIMATOR -> installDetailPanelAnimatorHooks(clazz)
+                DETAIL_PANEL_TILES_DELEGATE -> installDetailPanelTilesDelegateHooks(clazz)
             }
         }
     }
@@ -215,11 +232,19 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
         widgetSettings = readControlCenterConnectivityWidgetSettings(preferences)
         if (preferenceListener != null) return
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == null || key == KEY_CC_CONNECTIVITY_TILE_CORNER_RADIUS_OFFSET) {
+            if (key == null || key == KEY_CC_CONNECTIVITY_TILE_CORNER_RADIUS_OFFSET || key == KEY_CC_CONNECTIVITY_LARGE_SLOTS) {
                 widgetSettings = readControlCenterConnectivityWidgetSettings(preferences)
                 mainHandler.post {
                     cardStates.entries.toList().forEach { (card, state) ->
                         if (state.isConnectivityCard) {
+                            if (key == null || key == KEY_CC_CONNECTIVITY_LARGE_SLOTS) {
+                                state.widgetRoot?.let { (it.parent as? ViewGroup)?.removeView(it) }
+                                state.widgetRoot = null
+                                state.miniCluster = null
+                                state.collapsedSlots.clear()
+                                state.widgetApplied = false
+                                syncCardAppearance(card, state)
+                            }
                             applyConnectivityCornerRadius(card)
                             card.invalidate()
                         }
@@ -235,14 +260,45 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
         if (!installed.add(clazz)) return
         runCatching {
             clazz.declaredMethods
-                .filter { it.name in setOf("getCardStyleTileSpecs", "updateExcludeTileSpecs", "getTile") }
+                .filter {
+                    it.name in setOf("getCardStyleTileSpecs", "updateExcludeTileSpecs", "getTile") ||
+                        (it.name == "handleShowDetail" && it.parameterCount == 2)
+                }
                 .forEach { target ->
                     module.hook(target)
                         .setExceptionMode(ExceptionMode.PROTECTIVE)
                         .setId("cc-connectivity:qs-ctrl:${target.name}")
                         .intercept { chain ->
+                            if (target.name == "handleShowDetail") {
+                                val show = chain.args.getOrNull(0) as? Boolean
+                                val rec = chain.args.getOrNull(1)
+                                if (show == false && rec != null && rec === activeDetailRecord?.get()) {
+                                    // 关闭详情时先把磁贴 mShowingDetail 复位，保留 activeDetailRecord 供紧随其后的返回动画查回来源。
+                                    activeDetailTile?.get()?.let { tile ->
+                                        runCatching { findField(tile.javaClass, "mShowingDetail")?.setBoolean(tile, false) }
+                                    }
+                                }
+                                return@intercept chain.proceed()
+                            }
                             val result = chain.proceed()
                             captureQsController(chain.thisObject)
+                            if (target.name == "getTile" && inDetailFromViewLookup) {
+                                val spec = chain.args.firstOrNull() as? String
+                                val activeRec = activeDetailRecord?.get()
+                                if (spec != null && spec == activeDetailSpec && activeRec != null &&
+                                    call(activeRec, "getHolder") != null
+                                ) {
+                                    return@intercept activeRec
+                                }
+                            }
+                            if (target.name == "getCardStyleTileSpecs" && creatingDetailFakeTiles && result is List<*>) {
+                                val specs = result.filterIsInstance<String>()
+                                val merged = ArrayList<String>(specs.size + 2)
+                                merged.addAll(specs)
+                                if ("wifi" !in merged) merged.add("wifi")
+                                if ("cell" !in merged) merged.add("cell")
+                                return@intercept merged
+                            }
                             result
                         }
                 }
@@ -250,6 +306,105 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
             installed.remove(clazz)
             HookModuleLogger.log(module, Log.WARN, "HyperChanger", "Could not hook QSController for connectivity widget", error)
         }
+    }
+
+    private fun installDetailPanelAnimatorHooks(clazz: Class<*>) {
+        if (!installed.add(clazz)) return
+        runCatching {
+            clazz.declaredMethods.firstOrNull {
+                it.name == "prepareExpand" && it.parameterCount == 1 &&
+                    it.parameterTypes[0].name == "miui.systemui.controlcenter.panel.secondary.DetailPanelParams"
+            }?.let { target ->
+                module.hook(target)
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .setId("cc-connectivity:detail-anim:slotOrigin")
+                    .intercept { chain ->
+                        val params = chain.args.firstOrNull()
+                        val holder = call(activeDetailRecord?.get(), "getHolder")
+                        val origin = activeDetailFromView
+                        if (params != null && holder != null && origin != null &&
+                            call(params, "getFromView") === holder &&
+                            activeDetailCircle?.get()?.isAttachedToWindow == true
+                        ) {
+                            findField(params.javaClass, "fromView")?.set(params, origin)
+                        }
+                        chain.proceed()
+                    }
+            }
+            method(clazz, "checkAndUpdateFromView", 0)?.let { target ->
+                module.hook(target)
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .setId("cc-connectivity:detail-anim:checkFromView")
+                    .intercept { chain ->
+                        inDetailFromViewLookup = true
+                        try {
+                            val result = chain.proceed()
+                            // Keep the native holder lookup (and its validity checks), then
+                            // restore this session's circular origin before collapse reads bounds.
+                            val holder = call(activeDetailRecord?.get(), "getHolder")
+                            val animator = chain.thisObject
+                            val origin = activeDetailFromView
+                            if (result == true && animator != null && holder != null && origin != null &&
+                                field(animator, "fromView") === holder &&
+                                activeDetailCircle?.get()?.isAttachedToWindow == true
+                            ) {
+                                findField(animator.javaClass, "fromView")?.set(animator, origin)
+                            }
+                            result
+                        } finally {
+                            inDetailFromViewLookup = false
+                        }
+                    }
+            }
+            method(clazz, "onAnimComplete", 0)?.let { target ->
+                module.hook(target)
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .setId("cc-connectivity:detail-anim:onComplete")
+                    .intercept { chain ->
+                        val result = chain.proceed()
+                        if (call(chain.thisObject, "isCollapsed") == true) {
+                            clearActiveDetailState()
+                        }
+                        result
+                    }
+            }
+        }.onFailure { error ->
+            installed.remove(clazz)
+            HookModuleLogger.log(module, Log.WARN, "HyperChanger", "Could not hook DetailPanelAnimator for connectivity widget", error)
+        }
+    }
+
+    private fun installDetailPanelTilesDelegateHooks(clazz: Class<*>) {
+        if (!installed.add(clazz)) return
+        runCatching {
+            method(clazz, "createTiles", 0)?.let { target ->
+                module.hook(target)
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .setId("cc-connectivity:detail-tiles:createTiles")
+                    .intercept { chain ->
+                        creatingDetailFakeTiles = true
+                        try {
+                            chain.proceed()
+                        } finally {
+                            creatingDetailFakeTiles = false
+                        }
+                    }
+            }
+        }.onFailure { error ->
+            installed.remove(clazz)
+            HookModuleLogger.log(module, Log.WARN, "HyperChanger", "Could not hook DetailPanelTilesDelegate for connectivity widget", error)
+        }
+    }
+
+    private fun clearActiveDetailState() {
+        activeDetailTile?.get()?.let { tile ->
+            runCatching { findField(tile.javaClass, "mShowingDetail")?.setBoolean(tile, false) }
+        }
+        activeDetailSpec = null
+        activeDetailRecord = null
+        activeDetailTile = null
+        activeDetailFromView = null
+        activeDetailCircle = null
     }
 
     private fun installQsCardsControllerHooks(clazz: Class<*>) {
@@ -321,6 +476,7 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
                         field(record, "qsController")?.let(::captureQsController)
                         if (spec != null) {
                             val cardState = cardStates.getOrPut(card) { ConnectivityCardState() }
+                            cardState.nativeRecord = record
                             cardState.isConnectivityCard = spec == CC_CONNECTIVITY_TILE_SPEC
                             syncCardAppearance(card, cardState)
                         }
@@ -627,7 +783,7 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
                     }
                     setOnLongClickListener {
                         it.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                        showExpandedOverlay(card, state)
+                        if (!showNativeDetail(card, state, kind)) showExpandedOverlay(card, state)
                         true
                     }
                 } else {
@@ -643,9 +799,8 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
             return CircleSlotViews(circle, icon).also { state.collapsedSlots[kind] = it }
         }
 
-        val airplaneViews = makeCircle(SlotKind.AIRPLANE, interactiveDirectToggle = true)
-        val mishareViews = makeCircle(SlotKind.MISHARE, interactiveDirectToggle = true)
-        val wifiViews = makeCircle(SlotKind.WIFI, interactiveDirectToggle = true)
+        val largeKinds = widgetSettings.largeSlots.map(SlotKind::valueOf)
+        val largeViews = largeKinds.map { makeCircle(it, interactiveDirectToggle = true) }
 
         val miniCluster = FrameLayout(context).apply {
             clipChildren = false
@@ -670,19 +825,10 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
                 true
             }
         }
-        val cellViews = makeCircle(SlotKind.CELL, interactiveDirectToggle = false)
-        val btViews = makeCircle(SlotKind.BLUETOOTH, interactiveDirectToggle = false)
-        val hotspotViews = makeCircle(SlotKind.HOTSPOT, interactiveDirectToggle = false)
-        val extraViews = makeCircle(SlotKind.EXTRA, interactiveDirectToggle = false)
-
-        miniCluster.addView(cellViews.circle)
-        miniCluster.addView(btViews.circle)
-        miniCluster.addView(hotspotViews.circle)
-        miniCluster.addView(extraViews.circle)
-
-        root.addView(airplaneViews.circle)
-        root.addView(mishareViews.circle)
-        root.addView(wifiViews.circle)
+        SlotKind.entries.filter { it !in largeKinds }.forEach { kind ->
+            miniCluster.addView(makeCircle(kind, interactiveDirectToggle = false).circle)
+        }
+        largeViews.forEach { root.addView(it.circle) }
         root.addView(miniCluster)
 
         host.addView(root, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -739,9 +885,11 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
             views.icon.layout(inset, inset, inset + iconSize, inset + iconSize)
         }
 
-        layoutCircle(state.collapsedSlots[SlotKind.AIRPLANE], colX(0), originY, quad, 0.50f)
-        layoutCircle(state.collapsedSlots[SlotKind.MISHARE], colX(1), originY, quad, 0.52f)
-        layoutCircle(state.collapsedSlots[SlotKind.WIFI], colX(0), originY + quad + gap, quad, 0.50f)
+        val largeKinds = widgetSettings.largeSlots.map(SlotKind::valueOf)
+        largeKinds.forEachIndexed { index, kind ->
+            layoutCircle(state.collapsedSlots[kind], colX(index % 2),
+                originY + index / 2 * (quad + gap), quad, 0.52f)
+        }
 
         val clusterX = colX(1)
         val clusterY = originY + quad + gap
@@ -755,10 +903,10 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
         val miniSize = ((quad - miniGap) / 2f).roundToInt().coerceAtLeast(1)
         fun miniColX(col: Int): Int = if (rtl) (1 - col) * (miniSize + miniGap) else col * (miniSize + miniGap)
 
-        layoutCircle(state.collapsedSlots[SlotKind.CELL], miniColX(0), 0, miniSize, 0.58f)
-        layoutCircle(state.collapsedSlots[SlotKind.BLUETOOTH], miniColX(1), 0, miniSize, 0.58f)
-        layoutCircle(state.collapsedSlots[SlotKind.HOTSPOT], miniColX(0), miniSize + miniGap, miniSize, 0.58f)
-        layoutCircle(state.collapsedSlots[SlotKind.EXTRA], miniColX(1), miniSize + miniGap, miniSize, 0.58f)
+        SlotKind.entries.filter { it !in largeKinds }.forEachIndexed { index, kind ->
+            layoutCircle(state.collapsedSlots[kind], miniColX(index % 2),
+                index / 2 * (miniSize + miniGap), miniSize, 0.58f)
+        }
     }
 
     // --- Live SystemUI QSTile Resolution & Real-Time State Sync ---
@@ -852,6 +1000,26 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
                     mainHandler.post {
                         val view = cardRef.get() ?: return@post
                         renderSlot(view, cardState, entry.kind, tileState)
+                        // 单独把状态同步给 DetailPanelTilesDelegate，避免走原生 QSRecord UI 回调覆盖组合卡片。
+                        entry.detailRecord?.let { rec ->
+                            runCatching {
+                                call(call(rec, "getTilesDelegate"), "updateTile", entry.tile)
+                            }
+                        }
+                    }
+                    null
+                }
+                "onScanStateChanged", "onToggleStateChanged", "onShowDetail", "onShowingDetail" -> {
+                    val record = entry.detailRecord
+                    val controller = qsControllerRef?.get()
+                    if (record != null && controller != null && field(controller, "detailRecord") === record) {
+                        when (method.name) {
+                            "onScanStateChanged" -> call(controller, "fireScanStateChanged", record, args?.firstOrNull())
+                            "onToggleStateChanged" -> call(controller, "fireToggleStateChanged", record, args?.firstOrNull())
+                            "onShowDetail", "onShowingDetail" -> if (args?.firstOrNull() == false) {
+                                call(controller, "showDetail", false, record)
+                            }
+                        }
                     }
                     null
                 }
@@ -898,6 +1066,16 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
     private fun detachTileBindings(state: ConnectivityCardState) {
         state.bindings.values.forEach { entry ->
             setEntryListening(entry, false)
+            entry.detailRecord?.let { record ->
+                runCatching {
+                    if (field(qsControllerRef?.get(), "detailRecord") === record) {
+                        call(entry.tile, "setDetailListening", false)
+                    }
+                    call(record, "setHolder", null)
+                    findField(record.javaClass, "tile")?.set(record, null)
+                }
+            }
+            entry.detailRecord = null
             entry.callbackProxy?.let { cb ->
                 runCatching {
                     entry.tile.javaClass.methods.firstOrNull { it.name == "removeCallback" && it.parameterCount == 1 }
@@ -927,6 +1105,99 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
             }
         }
     }
+
+    private fun showNativeDetail(card: ViewGroup, state: ConnectivityCardState, kind: SlotKind): Boolean {
+        if (kind !in setOf(SlotKind.WIFI, SlotKind.BLUETOOTH, SlotKind.CELL)) return false
+        val entry = state.bindings[kind] ?: return false
+        val controller = qsControllerRef?.get() ?: return false
+        return runCatching {
+            val detailAdapter = call(entry.tile, "getDetailAdapter") ?: return false
+            val holder = call(state.nativeRecord, "getHolder") ?: return false
+            // 兜底确保返回动画和假视图委托的 Hook 已挂入（幂等）。
+            val detailController = call(field(controller, "detailController"), "get")
+            detailController?.let { dc ->
+                field(dc, "animator")?.javaClass?.let(::installDetailPanelAnimatorHooks)
+            }
+            val record = entry.detailRecord ?: run {
+                val listController = call(field(controller, "qsListController"), "get") ?: return false
+                val factory = field(listController, "recordFactory") ?: return false
+                val create = factory.javaClass.methods.firstOrNull {
+                    it.name == "create" && it.parameterCount == 2 &&
+                        it.parameterTypes[0] == String::class.java &&
+                        it.parameterTypes[1] == Boolean::class.javaPrimitiveType
+                } ?: return false
+                create.invoke(factory, entry.spec, true).also { created ->
+                    // This record owns the detail lifecycle, not the combination card's
+                    // main view. Reuse our existing tile callback instead of attachQSTile:
+                    // its stock callback would asynchronously overwrite the whole card
+                    // with Wi-Fi/Bluetooth state, even after removeCallback was requested.
+                    val tileField = findField(created.javaClass, "tile") ?: return false
+                    tileField.set(created, entry.tile)
+                    entry.detailRecord = created
+                }
+            }
+            val tilesDelegate = call(record, "getTilesDelegate")
+            if (tilesDelegate != null) {
+                installDetailPanelTilesDelegateHooks(tilesDelegate.javaClass)
+                val existingTiles = call(tilesDelegate, "getTiles") as? Map<*, *>
+                if (existingTiles == null || !existingTiles.containsKey(entry.spec)) {
+                    creatingDetailFakeTiles = true
+                    try {
+                        call(tilesDelegate, "createTiles")
+                    } finally {
+                        creatingDetailFakeTiles = false
+                    }
+                }
+                runCatching { call(tilesDelegate, "updateTile", entry.tile) }
+            }
+            call(record, "setHolder", holder)
+            val showDetail = method(controller.javaClass, "showDetail", 2) ?: return false
+            dismissExpandedOverlay(immediate = true)
+            // 蓝牙 updateItemsRunnable 与移动数据 createDetailView 均要求 QSTileImpl.mShowingDetail == true，
+            // 否则会直接跳过设备/SIM 卡列表加载导致详情页空白。
+            runCatching { findField(entry.tile.javaClass, "mShowingDetail")?.setBoolean(entry.tile, true) }
+            activeDetailSpec = entry.spec
+            activeDetailRecord = WeakReference(record)
+            activeDetailTile = WeakReference(entry.tile)
+            activeDetailFromView = null
+            activeDetailCircle = null
+            state.collapsedSlots[kind]?.circle?.let { circle ->
+                if (circle.isAttachedToWindow && circle.width > 0 && circle.height > 0) {
+                    activeDetailFromView = createSlotDetailFromView(holder, circle)
+                    activeDetailCircle = WeakReference(circle)
+                }
+            }
+            // QSController owns detailRecord, setDetailListening and the toggle/scan
+            // callbacks. Routing only the adapter creates an empty WLAN/BT page.
+            showDetail.invoke(controller, true, record)
+            runCatching { call(detailAdapter, "updateItems") }
+            true
+        }.onFailure { error ->
+            HookModuleLogger.log(module, Log.WARN, "HyperChanger", "Native connectivity detail unavailable for $kind", error)
+        }.getOrDefault(false)
+    }
+
+    private fun createSlotDetailFromView(holder: Any, circle: ViewGroup): Any? = runCatching {
+        val fromViewClass = holder.javaClass.classLoader!!.loadClass(
+            "miui.systemui.controlcenter.panel.secondary.DetailFromView",
+        )
+        Proxy.newProxyInstance(fromViewClass.classLoader, arrayOf(fromViewClass)) { proxy, target, args ->
+            when (target.name) {
+                "equals" -> proxy === args?.firstOrNull()
+                "hashCode" -> System.identityHashCode(proxy)
+                "toString" -> "ConnectivitySlotDetailFromView"
+                "getItemFrame", "getChangeFrame" -> circle
+                // Treat the whole circle as the source surface, including its icon.
+                // Returning the card's native icon frame would restore card-sized bounds.
+                "getIconFrame" -> null
+                "getCornerRadius" -> minOf(circle.width, circle.height) / 2f
+                "setCornerRadius" -> null
+                else -> target.invoke(holder, *(args ?: emptyArray()))
+            }
+        }
+    }.onFailure { error ->
+        HookModuleLogger.log(module, Log.WARN, "HyperChanger", "Could not bind connectivity detail to its circle", error)
+    }.getOrNull()
 
     private fun invokeSlotLongClick(card: ViewGroup, state: ConnectivityCardState, kind: SlotKind): Boolean {
         val entry = state.bindings[kind] ?: return false
@@ -1861,13 +2132,22 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
         return m.invoke(target, *args)
     }
 
-    private companion object {
+    internal companion object {
+        @Volatile internal var creatingDetailFakeTiles: Boolean = false
         const val SYSTEM_UI_PACKAGE = "com.android.systemui"
         const val PLUGIN_PACKAGE = "miui.systemui.plugin"
         const val QS_CARD_ITEM_VIEW = "miui.systemui.controlcenter.qs.tileview.QSCardItemView"
         const val QS_CONTROLLER = "miui.systemui.controlcenter.qs.QSController"
         const val QS_CARDS_CONTROLLER = "miui.systemui.controlcenter.panel.main.qs.QSCardsController"
-        val TARGET_CLASSES = setOf(QS_CARD_ITEM_VIEW, QS_CONTROLLER, QS_CARDS_CONTROLLER)
+        const val DETAIL_PANEL_ANIMATOR = "miui.systemui.controlcenter.panel.secondary.detail.DetailPanelAnimator"
+        const val DETAIL_PANEL_TILES_DELEGATE = "miui.systemui.controlcenter.panel.secondary.detail.DetailPanelTilesDelegate"
+        val TARGET_CLASSES = setOf(
+            QS_CARD_ITEM_VIEW,
+            QS_CONTROLLER,
+            QS_CARDS_CONTROLLER,
+            DETAIL_PANEL_ANIMATOR,
+            DETAIL_PANEL_TILES_DELEGATE,
+        )
         val OVAL_OUTLINE_PROVIDER = object : ViewOutlineProvider() {
             override fun getOutline(view: View, outline: Outline) {
                 outline.setOval(0, 0, view.width, view.height)

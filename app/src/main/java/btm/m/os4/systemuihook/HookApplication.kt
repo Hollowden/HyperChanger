@@ -21,6 +21,13 @@ class HookApplication : Application(), XposedServiceHelper.OnServiceListener {
 
     override fun onServiceBind(service: XposedService) {
         serviceState.value = service
+        CameraVersionCompatibility.enforce(this, service)
+        Thread({
+            runCatching { CameraWatermarkRemote.publish(this, service) }
+                .onFailure { ModuleLog.w("CameraWatermark", "Could not publish watermark library", it) }
+            runCatching { CameraShutterRemote.publish(this, service) }
+                .onFailure { ModuleLog.w("CameraShutter", "Could not publish shutter sound library", it) }
+        }, "hc-watermark-publish").start()
         Thread({
             runCatching { nativeBoseSupport.syncRemote(service) }
                 .onFailure { ModuleLog.w("NativeBose", "Could not sync native BOSE device list", it) }
@@ -30,6 +37,14 @@ class HookApplication : Application(), XposedServiceHelper.OnServiceListener {
                 .onFailure { ModuleLog.w("PowerBattery", "Could not sync battery settings", it) }
             runCatching { SidebarFeatureSettingsStore(this).syncRemote(service) }
                 .onFailure { ModuleLog.w("SidebarFeatures", "Could not sync temperature settings", it) }
+            runCatching { GalleryWatermarkSettingsStore(this).syncRemote(service) }
+                .onFailure { ModuleLog.w("GalleryWatermark", "Could not sync watermark settings", it) }
+            runCatching { AppNavigationLayoutSettingsStore(this).syncRemote(service) }
+                .onFailure { ModuleLog.w("AppNavigation", "Could not sync navigation layout", it) }
+            runCatching { WidgetSettingsStore(this).syncRemote(service) }
+                .onFailure { ModuleLog.w("Widgets", "Could not sync widget capabilities", it) }
+            runCatching { HomeFolderBackgroundSettingsStore(this).syncRemote(service) }
+                .onFailure { ModuleLog.w("HomeFolder", "Could not sync folder background", it) }
             runCatching { WidgetGlassSettingsStore(this).syncRemote(service) }
                 .onFailure { ModuleLog.w("WidgetGlass", "Could not sync widget settings", it) }
             runCatching { SidebarSettingsStore(this).syncRemote(service) }

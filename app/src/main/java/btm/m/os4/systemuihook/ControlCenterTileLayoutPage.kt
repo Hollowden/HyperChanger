@@ -125,6 +125,28 @@ internal fun ControlCenterTileLayoutPage(openLandscape: () -> Unit, back: () -> 
                         settings = settings.copy(smallTileAutoFill = it)
                         store.update(service, settings)
                     })
+                val connectivityLabels = listOf(
+                    tr("cc_connection_airplane", "飞行模式"), tr("cc_connection_mishare", "小米互传"),
+                    tr("cc_connection_wifi", "WLAN"), tr("cc_connection_cell", "移动数据"),
+                    tr("cc_connection_bluetooth", "蓝牙"), tr("cc_connection_hotspot", "个人热点"),
+                    tr("cc_connection_extra", "NFC／位置"),
+                )
+                repeat(3) { position ->
+                    OverlayDropdownPreference(
+                        title = tr("cc_connection_large_slot", "快捷连接大图标 %d").format(position + 1),
+                        items = connectivityLabels,
+                        selectedIndex = connectivitySlotNames.indexOf(connectivitySettings.largeSlots[position]),
+                        onSelectedIndexChange = { selected ->
+                            val next = connectivitySettings.largeSlots.toMutableList()
+                            val previous = next[position]
+                            val duplicate = next.indexOf(connectivitySlotNames[selected])
+                            if (duplicate >= 0) next[duplicate] = previous
+                            next[position] = connectivitySlotNames[selected]
+                            connectivityStore.update(service) { it.copy(largeSlots = next) }
+                            connectivitySettings = connectivityStore.settings
+                        },
+                    )
+                }
                 ParameterIntSlide(
                     title = tr("cc_connectivity_tile_corner_radius", "快捷连接磁贴圆角"),
                     value = connectivitySettings.tileCornerRadiusOffsetDp,

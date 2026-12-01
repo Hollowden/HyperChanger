@@ -646,10 +646,11 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
             "getVolumeBarContainerView",
         ).forEach { getter ->
             (call(delegate, getter) as? View)?.let { v ->
-                v.alpha = 1f
+                val hideOnCollapse = !expanded && (getter == "getVolumeBarContainerView" || getter == "getProgressContainerView")
+                v.alpha = if (hideOnCollapse) 0f else 1f
                 v.scaleX = 1f
                 v.scaleY = 1f
-                if (!expanded && getter == "getProgressContainerView") {
+                if (!expanded && (getter == "getProgressContainerView" || getter == "getVolumeBarContainerView")) {
                     v.requestLayout()
                 }
             }
@@ -663,7 +664,7 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
         (call(delegate, "getAppIconContainerView") as? View)?.let { appIcon ->
             appIcon.scaleX = 1f
             appIcon.scaleY = 1f
-            appIcon.alpha = 1f
+            appIcon.alpha = if (expanded) 1f else 0f
         }
         if (state.immersiveApplied) {
             val coverParent = call(delegate, "getCoverParentView") as? View
@@ -687,7 +688,10 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
         state.outputPill?.let { pill ->
             pill.scaleX = 1f
             pill.scaleY = 1f
-            pill.alpha = 1f
+            pill.alpha = if (expanded) 1f else 0f
+            if (!expanded) {
+                pill.requestLayout()
+            }
         }
     }
 
@@ -850,9 +854,14 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
             }
         }
 
+        val bottomFadeAlpha = if (isCollapsing) {
+            ((clampedSize - 0.55f) / 0.45f).coerceIn(0f, 1f) * clampedAlpha
+        } else {
+            secondaryAlpha
+        }
         if (!state.bigCoverApplied) {
             // In device-picker mode, only ensure volume bar height and output pill animate cleanly.
-            animateVolumeAndPill(delegate, state, toVolume, currentCardW, currentCardH, toContentH, cardScale, secondaryAlpha)
+            animateVolumeAndPill(delegate, state, toVolume, currentCardW, currentCardH, toContentH, cardScale, bottomFadeAlpha)
             return
         }
 
@@ -1049,7 +1058,10 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
         val progressView = call(delegate, "getProgressContainerView") as? View
         val toProgress = call(animValue, "getToProgressContainer")
         val hasCustomProgress = transition?.fromHasCustomProgress ?: tileLayoutHasProgress
-        val customProgressActive = hasCustomProgress && progressView != null && progressView.alpha >= 0.99f
+        // Ownership is a layout property, not an animation value. The native animator
+        // fades this view before our hooks run; testing alpha makes hook order decide
+        // whether the custom progress morph is overwritten halfway through a collapse.
+        val customProgressActive = hasCustomProgress
         if (progressView != null && toProgress != null && !customProgressActive) {
             val toProgT = num(toProgress, "getTop")
             val toProgW = num(toProgress, "getWidth").coerceAtLeast(1f)
@@ -1104,7 +1116,7 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
         }
 
         // 6. Volume bar + Output Switcher Pill: stay proportionally inside the bottom of the card.
-        animateVolumeAndPill(delegate, state, toVolume, currentCardW, currentCardH, toContentH, cardScale, secondaryAlpha)
+        animateVolumeAndPill(delegate, state, toVolume, currentCardW, currentCardH, toContentH, cardScale, bottomFadeAlpha)
     }
 
     private fun morphTextView(
@@ -1215,18 +1227,26 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
         cardScale: Float,
         clampedAlpha: Float,
     ) {
+        // 统一受宽与高双重比例约束，避免 4x2 等横通宽媒体卡片收起时 cardScale > 1 导致音量条溢出到下方卡片区域
+        val heightScale = (currentCardH / toContentH.coerceAtLeast(1f)).coerceIn(0.01f, 1f)
+        val elemScale = minOf(cardScale.coerceIn(0.01f, 1f), heightScale).coerceIn(0.01f, 1f)
+
         val volumeView = call(delegate, "getVolumeBarContainerView") as? View
         if (volumeView != null && toVolume != null) {
+            (volumeView.parent as? ViewGroup)?.let { parent ->
+                if (!parent.clipChildren) parent.clipChildren = true
+            }
             val volW = num(toVolume, "getWidth").coerceAtLeast(1f)
             val volH = num(toVolume, "getHeight").coerceAtLeast(1f)
             val volToTop = num(toVolume, "getTop")
             val distFromBottom = (toContentH - volToTop).coerceAtLeast(0f)
-            val curTop = currentCardH - distFromBottom * cardScale
-            val curLeft = (currentCardW - volW * cardScale) / 2f
+            val maxTop = (currentCardH - volH * elemScale).coerceAtLeast(0f)
+            val curTop = (currentCardH - distFromBottom * elemScale).coerceIn(0f, maxTop)
+            val curLeft = (currentCardW - volW * elemScale) / 2f
             volumeView.pivotX = 0f
             volumeView.pivotY = 0f
-            volumeView.scaleX = cardScale
-            volumeView.scaleY = cardScale
+            volumeView.scaleX = elemScale
+            volumeView.scaleY = elemScale
             volumeView.alpha = clampedAlpha
             volumeView.setLeftTopRightBottom(
                 curLeft.roundToInt(),
@@ -1242,12 +1262,13 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
             val pillW = pillTarget.width().toFloat().coerceAtLeast(1f)
             val pillH = pillTarget.height().toFloat().coerceAtLeast(1f)
             val distFromBottom = (toContentH - pillTarget.top).coerceAtLeast(0f)
-            val curTop = currentCardH - distFromBottom * cardScale
-            val curLeft = (currentCardW - pillW * cardScale) / 2f
+            val maxTop = (currentCardH - pillH * elemScale).coerceAtLeast(0f)
+            val curTop = (currentCardH - distFromBottom * elemScale).coerceIn(0f, maxTop)
+            val curLeft = (currentCardW - pillW * elemScale) / 2f
             pill.pivotX = 0f
             pill.pivotY = 0f
-            pill.scaleX = cardScale
-            pill.scaleY = cardScale
+            pill.scaleX = elemScale
+            pill.scaleY = elemScale
             pill.alpha = clampedAlpha
             pill.setLeftTopRightBottom(
                 curLeft.roundToInt(),

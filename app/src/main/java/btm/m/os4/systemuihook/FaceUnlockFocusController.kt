@@ -78,6 +78,7 @@ internal object FaceUnlockFocusController {
     @Volatile private var screenInteractive = false
     @Volatile private var screenReconcileGeneration = 0
     @Volatile private var screenOnSettling = false
+    private var notificationPending = false
     private val lockFrameCache = HashMap<Int, Bitmap>(LOCK_FRAME_COUNT)
     @Volatile private var faceSuccessExpandBitmap: Bitmap? = null
     @Volatile private var faceSuccessSmallBitmap: Bitmap? = null
@@ -249,7 +250,7 @@ internal object FaceUnlockFocusController {
                     normalizeHidden(appContext)
                     return@synchronized
                 }
-                if (screenOnSettling && terminalStartedAt == 0L) {
+                if (screenOnSettling && terminalStartedAt == 0L && currentState == FaceState.STOPPED) {
                     normalizeHidden(appContext)
                     return@synchronized
                 }
@@ -316,7 +317,30 @@ internal object FaceUnlockFocusController {
                 screenInteractive = true
                 screenOnSettling = true
                 screenReconcileGeneration++
-                cancelNotification(appContext)
+                // Face authentication may arrive before ACTION_SCREEN_ON. Keep its state
+                // and notification instead of cancelling the entrance that just started.
+                if (isKeyguardLocked(appContext)) {
+                    screenOnSettling = false
+                    val hasActiveFaceState = currentState == FaceState.AUTHENTICATING ||
+                        currentState == FaceState.SUCCESS ||
+                        currentState == FaceState.FAILED
+                    if (currentState == FaceState.STOPPED || (unlockCommitted && !hasActiveFaceState)) {
+                        onFaceState(appContext, FaceState.LOCKED)
+                    } else {
+                        keyguardShowing = true
+                        if (notificationPending) {
+                            when (currentState) {
+                                FaceState.AUTHENTICATING, FaceState.SUCCESS, FaceState.FAILED ->
+                                    postFaceNotification(appContext, currentState)
+                                FaceState.LOCKED -> if (usesLockAnimation()) {
+                                    postLockNotification(appContext, 0f, terminal = false)
+                                }
+                                FaceState.STOPPED -> Unit
+                            }
+                        }
+                    }
+                    return@runOnMain
+                }
                 screenReconcileGeneration
             }
             mainHandler.postDelayed({
@@ -389,7 +413,11 @@ internal object FaceUnlockFocusController {
     }
 
     private fun postFaceNotification(context: Context, state: FaceState) {
-        if (!isScreenInteractive(context)) return
+        if (!isScreenInteractive(context)) {
+            notificationPending = true
+            return
+        }
+        notificationPending = false
         val moduleContext = getModuleContext(context)
         val remoteViews = RemoteViews(moduleContext.packageName, R.layout.focus_notification_face_unlock)
         val faceType = when (state) {
@@ -597,7 +625,11 @@ internal object FaceUnlockFocusController {
     }
 
     private fun postLockNotification(context: Context, progress: Float, terminal: Boolean) {
-        if (!isScreenInteractive(context)) return
+        if (!isScreenInteractive(context)) {
+            notificationPending = true
+            return
+        }
+        notificationPending = false
         val moduleContext = getModuleContext(context)
         val firstFloat = settingBoolean(PREF_FIRST_FLOAT, true)
         val keepUntilKeyguardHidden = terminal && shouldKeepFaceSuccessUntilKeyguardHidden()
@@ -873,6 +905,7 @@ internal object FaceUnlockFocusController {
     }
 
     private fun cancelNotification(context: Context) {
+        notificationPending = false
         cancelIsland(context, NOTIFICATION_ID)
     }
 
@@ -912,12 +945,16 @@ private data class IslandRequest(
 
 private object IslandDispatcher {
     private const val CHANNEL = "hyperchanger_face_unlock"
+    private var channelCreated = false
     fun post(context: android.content.Context, request: IslandRequest): Boolean = runCatching {
         val nm = context.getSystemService(android.app.NotificationManager::class.java) ?: return false
-        if (android.os.Build.VERSION.SDK_INT >= 26) {
+        // All posts run on the main thread. Register once, rather than making an extra
+        // notification-service round trip for every frame of the lock animation.
+        if (!channelCreated) {
             nm.createNotificationChannel(android.app.NotificationChannel(CHANNEL, UnlockIslandRuntime.tr(context, "unlockIslandChannel", "HyperChanger 解锁岛"), android.app.NotificationManager.IMPORTANCE_HIGH).apply {
                 setSound(null, null); enableVibration(false); setShowBadge(false)
             })
+            channelCreated = true
         }
         val n = android.app.Notification.Builder(context, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_lock_idle_lock)

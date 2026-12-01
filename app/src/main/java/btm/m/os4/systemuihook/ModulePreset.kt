@@ -86,12 +86,14 @@ object ModulePresetCodec {
                 completeAppNavigationPreset(values, context.getSharedPreferences(groupName, Context.MODE_PRIVATE))
                 completeModuleNavigationPreset(values)
                 completeSharedViewAnimationPreset(values)
+                completeAppNavigationLayoutPreset(values)
                 completeModuleSearchPreset(values)
                 completeStackedMobileCornerPreset(values)
                 completeCcTileLayoutPreset(values)
                 completeCcTileLayoutLandscapePreset(values)
                 completeControlCenterTileSmoothingPreset(values)
                 completeControlCenterConnectivityWidgetPreset(values)
+                completeLockscreenIslandTransitionPreset(values)
                 completeClassicControlCenterPreset(values)
                 completeClearFrostPreset(values)
                 completeControlCenterMultiPagePreset(values)
@@ -114,9 +116,17 @@ object ModulePresetCodec {
                 completeSidebarFeaturePreset(values)
                 completePersonalAssistantPreset(values)
                 completeWidgetGlassPreset(values)
+                completeWidgetPreset(values)
+                completeHomeFolderBackgroundPreset(values)
                 completePowerBatteryPreset(values)
                 completeGmsUnlockPreset(values)
                 completeGmsQuickShareIslandPreset(values)
+            }
+            if (groupName == "settings") {
+                completeGalleryWatermarkPreset(values)
+                completeCameraFeaturePreset(values)
+                completeCameraWatermarkPreset(values)
+                completeCameraShutterPreset(values)
             }
             if (groupName == SETTINGS_APPEARANCE_PREFERENCES) {
                 completeSettingsCardOpacityPreset(values)
@@ -167,12 +177,14 @@ object ModulePresetCodec {
             if (groupName == REMOTE_PREFERENCE_GROUP) {
                 completeModuleNavigationPreset(values)
                 completeSharedViewAnimationPreset(values)
+                completeAppNavigationLayoutPreset(values)
                 completeModuleSearchPreset(values)
                 completeStackedMobileCornerPreset(values)
                 completeCcTileLayoutPreset(values)
                 completeCcTileLayoutLandscapePreset(values)
                 completeControlCenterTileSmoothingPreset(values)
                 completeControlCenterConnectivityWidgetPreset(values)
+                completeLockscreenIslandTransitionPreset(values)
                 completeClassicControlCenterPreset(values)
                 completeClearFrostPreset(values)
                 completeControlCenterMultiPagePreset(values)
@@ -195,9 +207,17 @@ object ModulePresetCodec {
                 completeSidebarFeaturePreset(values)
                 completePersonalAssistantPreset(values)
                 completeWidgetGlassPreset(values)
+                completeWidgetPreset(values)
+                completeHomeFolderBackgroundPreset(values)
                 completePowerBatteryPreset(values)
                 completeGmsUnlockPreset(values)
                 completeGmsQuickShareIslandPreset(values)
+            }
+            if (groupName == "settings") {
+                completeGalleryWatermarkPreset(values)
+                completeCameraFeaturePreset(values)
+                completeCameraWatermarkPreset(values)
+                completeCameraShutterPreset(values)
             }
             if (groupName == SETTINGS_APPEARANCE_PREFERENCES) {
                 completeSettingsCardOpacityPreset(values)
@@ -230,6 +250,7 @@ object ModulePresetCodec {
         import(context, service, preset.toString(Charsets.UTF_8))
         entries.filterKeys { it.startsWith(MODULE_PRESET_RESOURCE_ROOT) }
             .forEach { (path, value) -> restoreResource(context, path.removePrefix(MODULE_PRESET_RESOURCE_ROOT), value) }
+        service?.let { CameraWatermarkRemote.publish(context, it); CameraShutterRemote.publish(context, it) }
     }
 
     fun reset(context: Context, service: XposedService?) {
@@ -238,6 +259,7 @@ object ModulePresetCodec {
             service?.getRemotePreferences(group)?.edit()?.clear()?.apply()
         }
         resourceRoots(context).forEach { it.deleteRecursively() }
+        service?.let { CameraWatermarkRemote.publish(context, it); CameraShutterRemote.publish(context, it) }
     }
 
     fun import(
@@ -254,6 +276,7 @@ object ModulePresetCodec {
             if (groupName == REMOTE_PREFERENCE_GROUP) {
                 completeModuleNavigationPreset(values)
                 completeSharedViewAnimationPreset(values)
+                completeAppNavigationLayoutPreset(values)
                 completeModuleSearchPreset(values)
                 completeStackedMobileCornerPreset(values)
                 completeCcTileLayoutPreset(values)
@@ -282,9 +305,17 @@ object ModulePresetCodec {
                 completeSidebarFeaturePreset(values)
                 completePersonalAssistantPreset(values)
                 completeWidgetGlassPreset(values)
+                completeWidgetPreset(values)
+                completeHomeFolderBackgroundPreset(values)
                 completePowerBatteryPreset(values)
                 completeGmsUnlockPreset(values)
                 completeGmsQuickShareIslandPreset(values)
+            }
+            if (groupName == "settings") {
+                completeGalleryWatermarkPreset(values)
+                completeCameraFeaturePreset(values)
+                completeCameraWatermarkPreset(values)
+                completeCameraShutterPreset(values)
             }
             if (groupName == SETTINGS_APPEARANCE_PREFERENCES) {
                 completeSettingsCardOpacityPreset(values)
@@ -376,6 +407,8 @@ object ModulePresetCodec {
             File(root, "settings_appearance"),
             File(root, "lyric_library"),
             File(root, ASSISTANT_BACKGROUND_DIRECTORY),
+            File(root, CAMERA_WATERMARK_DIRECTORY),
+            File(root, CAMERA_SHUTTER_DIRECTORY),
         )
         return candidates.flatMap { file ->
             if (!file.exists()) emptyList() else if (file.isDirectory) {
@@ -427,5 +460,7 @@ object ModulePresetCodec {
         File(context.filesDir, "settings_appearance"),
         File(context.filesDir, "lyric_library"),
         File(context.filesDir, ASSISTANT_BACKGROUND_DIRECTORY),
+        File(context.filesDir, CAMERA_WATERMARK_DIRECTORY),
+        File(context.filesDir, CAMERA_SHUTTER_DIRECTORY),
     )
 }

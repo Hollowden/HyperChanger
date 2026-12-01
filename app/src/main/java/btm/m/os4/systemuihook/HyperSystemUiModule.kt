@@ -1143,6 +1143,7 @@ class HyperSystemUiModule : XposedModule() {
                 val preferences = getRemotePreferences(REMOTE_PREFERENCE_GROUP)
                 syncHomeRecentsNativeConfig(
                     param, readHomeRecentsSettings(preferences), readHomeFolderSettings(preferences), readHomeMaterialSettings(preferences), readHomeNativeDockSettings(preferences), readHomeMultiSplitSettings(preferences), resolveHomeGlassNativeSettings(preferences),
+                    readWidgetSettings(preferences), readHomeFolderBackground(preferences),
                 )
             }.onFailure { error ->
                 btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not sync native desktop recents config", error)
@@ -1264,6 +1265,7 @@ class HyperSystemUiModule : XposedModule() {
                     islandSmoothingHook.install(param.defaultClassLoader, preferences)
                     if (param.packageName == SYSTEM_UI) {
                         lockscreenFaceUnlockHook.install(param.defaultClassLoader, preferences)
+                        systemUiHooks.installLockscreenIslandTransition(param.defaultClassLoader, preferences)
                     }
                     controlCenterHooks.installCustomTileHooks(param.defaultClassLoader, preferences)
                     if (param.packageName == SYSTEM_UI) {
@@ -1488,6 +1490,7 @@ class HyperSystemUiModule : XposedModule() {
                 PERSONAL_ASSISTANT -> {
                     if (runCatching { android.app.Application.getProcessName() == PERSONAL_ASSISTANT }.getOrDefault(false)) {
                         othersHooks.installPersonalAssistantWallpaperHooks(param.defaultClassLoader, preferences)
+                        othersHooks.installWidgetCapabilityHooks(param.defaultClassLoader, preferences)
                         othersHooks.installWidgetGlassHooks(param.defaultClassLoader, preferences)
                     }
                 }
@@ -3842,6 +3845,7 @@ class HyperSystemUiModule : XposedModule() {
                 notificationHooks.onClassLoaded(loadedClass, preferences)
                 islandSmoothingHook.onClassLoaded(loadedClass, preferences)
                 lockscreenFaceUnlockHook.onClassLoaded(loadedClass)
+                systemUiHooks.onLockscreenIslandClassLoaded(loadedClass)
                 if ((loadedClass.name == CONTROL_CENTER_EDIT_BUTTON_CONTROLLER_CLASS ||
                     loadedClass.name == CONTROL_CENTER_CONTENT_DISTRIBUTOR_CLASS ||
                     loadedClass.name == CONTROL_CENTER_MAIN_PANEL_CONTROLLER_CLASS ||
@@ -4248,33 +4252,30 @@ class HyperSystemUiModule : XposedModule() {
         if (isClassicCcManagedSurface(view)) return false
         if (lockscreenBackdropContainers.contains(view)) return false
         if (isControlCenterTopButtonBackground(view) || expandedIslandMaterialApplying.get() == true || expandedIslandGlassSurfaces.contains(view)) return false
-        if (isOwnedLockscreenMaterial(view)) return false
-        if (isVolumePanelSurface(view)) {
+        if (view.tag == SHORTCUT_GLASS_TAG || view.tag == LOCKSCREEN_CAPSULE_MATERIAL_TAG) return false
+        if (isControlCenterVolumeSurface(view)) return true
+        if (isVolumePanelSurfaceFast(view)) {
             volumePanelSurfaceRoots.add(view)
             return volumeGlobalGlassSelected()
         }
-        if (softGlassRefreshing.get() == true || isNotificationRowBackground(view) ||
-            isShadeBackgroundView(view) || isMediaNotificationView(view)
+        // O(1) 快速识别控制中心卡片（媒体卡片、融合设备中心入口条、顶部大按钮及所有控制中心插件视图），
+        // 既彻底避免因 MaterialBackgroundExt/BionicsStyle 深调用栈漏掉全局柔光玻璃调参导致背景偏深，又免去抓栈开销。
+        val viewClassName = view.javaClass.name
+        if (viewClassName == MEDIA_PANEL_CLASS ||
+            viewClassName == DEVICE_CENTER_ENTRY ||
+            viewClassName == TOP_BUTTONS_CLASS ||
+            viewClassName.startsWith("miui.systemui.controlcenter.")
         ) {
             return true
         }
-        // Inspect the stack trace at most ONCE instead of up to 3 separate times.
-        val stack = Thread.currentThread().stackTrace
-        for (frame in stack) {
-            val name = frame.className
-            if (name.contains("com.android.systemui.miui.volume.", ignoreCase = true)) {
-                volumePanelSurfaceRoots.add(view)
-                return volumeGlobalGlassSelected()
-            }
-            if (name.startsWith("miui.systemui.controlcenter.") ||
-                name.startsWith("com.android.systemui.statusbar.notification.") ||
-                name.startsWith("com.android.systemui.shade.") ||
-                name.startsWith("com.miui.systemui.shade.")
-            ) {
-                return true
-            }
+        val caller = ShadeMaterialHotPath.glassCaller()
+        if (caller == ShadeMaterialHotPath.VOLUME) {
+            // Some anonymous volume views receive their first recipe before attachment.
+            volumePanelSurfaceRoots.add(view)
+            return volumeGlobalGlassSelected()
         }
-        return false
+        return softGlassRefreshing.get() == true || isNotificationRowBackground(view) || isShadeBackgroundView(view) ||
+            caller == ShadeMaterialHotPath.SHADE || isMediaNotificationView(view)
     }
 
     private fun isSoftGlassPanelLayer(view: View): Boolean {
@@ -4282,6 +4283,7 @@ class HyperSystemUiModule : XposedModule() {
             expandedIslandMaterialApplying.get() == true || expandedIslandGlassSurfaces.contains(view) ||
             isOwnedLockscreenMaterial(view)
         ) return false
+        if (isControlCenterVolumeSurface(view)) return true
         val volumeGlobal = volumeGlobalGlassSelected()
         if ((volumeGlobal && isVolumePanelSurface(view)) || isShadeBackgroundView(view)) return true
         // Inspect the stack trace at most ONCE instead of up to 4 separate times.
@@ -7393,37 +7395,55 @@ class HyperSystemUiModule : XposedModule() {
             glassBackground.invalidateOutline()
             // Match the platform's layout-bound material initialization: SDF dimensions
             // are zero before layout and cannot describe a usable glass surface.
-            val applyMaterial = {
+            val applyMaterial: (ImageView) -> Unit = { surface ->
                 runCatching {
+                    surface.tag = SHORTCUT_GLASS_TAG
+                    HyperOsBackdropMaterial.clear(surface)
+                    (surface.parent as? View)?.let { backdrop ->
+                        if (lockscreenBackdropContainers.remove(backdrop)) {
+                            HyperOsBackdropMaterial.clear(backdrop)
+                            View::class.java.getMethod("setMiGlassBlurRadius", Int::class.javaPrimitiveType,
+                                Int::class.javaPrimitiveType).invoke(backdrop, 0, 0)
+                            View::class.java.getMethod("setMiBackgroundBlurScaleRatio", Float::class.javaPrimitiveType)
+                                .invoke(backdrop, 0f)
+                        }
+                    }
+                    surface.background = null
+                    surface.setImageDrawable(GradientDrawable().apply {
+                        setColor(when (backgroundMode) {
+                            SHORTCUT_BACKGROUND_NONE -> Color.TRANSPARENT
+                            SHORTCUT_BACKGROUND_PURE_COLOR -> shortcutSettings.pureColor
+                            else -> Color.argb(1, 255, 255, 255)
+                        })
+                    })
                     when (backgroundMode) {
                         SHORTCUT_BACKGROUND_ADVANCED_MATERIAL -> applyLegacyBackdropMaterial(
-                            view = glassBackground,
+                            view = surface,
                             opacity = shortcutSettings.advancedOpacity,
                             blurRadius = shortcutSettings.advancedBlur,
                             color = shortcutSettings.advancedColor,
                             showHighlight = shortcutSettings.advancedHighlight,
                             classLoader = classLoader,
                         )
-                        SHORTCUT_BACKGROUND_SOFT_GLASS -> {
-                            val activeGlass = if (shortcutSettings.useGlobalGlass) readSoftGlassSettings(preferences)
-                                else shortcutSettings.glass
-                            applyLockscreenSoftGlassMaterial(glassBackground, classLoader, activeGlass)
-                        }
+                        SHORTCUT_BACKGROUND_SOFT_GLASS -> applyLockscreenSoftGlassMaterial(
+                            surface, classLoader, shortcutSettings.activeGlass(preferences),
+                        )
                     }
                 }.onFailure { btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not initialize shortcut material", it) }
                 Unit
             }
+            LockscreenShortcutGlassOwnership.setMaterial(shortcutContainer) { surface -> applyMaterial(surface) }
             glassBackground.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
                 if (right > left && bottom > top &&
-                    (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop)) applyMaterial()
+                    (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop)) applyMaterial(glassBackground)
             }
             glassBackground.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
                 override fun onViewAttachedToWindow(view: View) {
-                    view.post { if (view.isAttachedToWindow && view.width > 0 && view.height > 0) applyMaterial() }
+                    view.post { if (view.isAttachedToWindow && view.width > 0 && view.height > 0) applyMaterial(glassBackground) }
                 }
                 override fun onViewDetachedFromWindow(view: View) = Unit
             })
-            if (glassBackground.isAttachedToWindow && glassBackground.width > 0 && glassBackground.height > 0) applyMaterial()
+            if (glassBackground.isAttachedToWindow && glassBackground.width > 0 && glassBackground.height > 0) applyMaterial(glassBackground)
             applyShortcutIconColorMode(shortcutContainer, shortcutIconColorMode(preferences))
         }
         btm.m.os4.systemuihook.HookModuleLogger.log(this,
@@ -11016,6 +11036,7 @@ class HyperSystemUiModule : XposedModule() {
             "miui.systemui.controlcenter.qs.tileview.QSTileItemIconView",
             "miui.systemui.controlcenter.panel.main.media.MediaPlayerController\$MediaPlayerViewHolder",
             SECONDARY_PANEL_CONTROLLER_BASE_CLASS,
+            SECONDARY_PANEL_ANIMATOR_BASE_CLASS,
             SECONDARY_VOLUME_PANEL_CLASS,
         ).forEach { className ->
             runCatching {
@@ -11564,7 +11585,9 @@ class HyperSystemUiModule : XposedModule() {
                 .setId("background-blur-radius-dispatch")
                 .intercept { chain ->
                     val view = chain.getArg(0) as? View
-                    if (volumeGlobalGlassSelected()) return@intercept chain.proceed()
+                    if (volumeGlobalGlassSelected() || view != null && isControlCenterVolumeSurface(view)) {
+                        return@intercept chain.proceed()
+                    }
                     val materialEnabled = preferences.getBoolean(KEY_VOLUME_PANEL_MATERIAL_ENABLED, true)
                     val volumeCall = view != null && (
                         isVolumePanelSurface(view) ||
@@ -11741,8 +11764,9 @@ class HyperSystemUiModule : XposedModule() {
                         hookDeoptimized(method).setExceptionMode(ExceptionMode.PROTECTIVE)
                             .setId("volume-panel-global-material:style:${method.parameterCount}").intercept { chain ->
                                 val view = chain.getArg(0) as? View
-                                val forceGlass = volumeGlobalGlassSelected() && softGlassRuntime?.settings?.enabled == true &&
-                                    view != null && isVolumePanelSurfaceFast(view)
+                                val forceGlass = softGlassRuntime?.settings?.enabled == true && view != null &&
+                                    (isControlCenterVolumeSurface(view) ||
+                                        volumeGlobalGlassSelected() && isVolumePanelSurfaceFast(view))
                                 if (!forceGlass) return@intercept chain.proceed()
                                 volumePanelSurfaceRoots.add(view!!)
                                 val previous = volumeMaterialDispatching.get()
@@ -11866,7 +11890,15 @@ class HyperSystemUiModule : XposedModule() {
      * native inputs instead of attaching a second backdrop or an overlay TextView.
      */
     private fun applyVolumePanelNativeTuning(controller: Any?, preferences: SharedPreferences) {
+        // The Control Center borrows the physical-key volume controller. Its native
+        // transition blends back into a Control Center slider, so keep that material
+        // owner throughout instead of applying the independent volume-dialog recipe.
         val root = findVolumeControllerRoot(controller) ?: return
+        if (readField(controller, "isControlCenterPanel") == true) {
+            controlCenterVolumeRoots.add(root)
+            return
+        }
+        controlCenterVolumeRoots.remove(root)
         applyVolumePanelRootTuning(root, preferences)
     }
 
@@ -12059,10 +12091,12 @@ class HyperSystemUiModule : XposedModule() {
             BRIGHTNESS_PANEL_SLIDER_DELEGATE_CLASS -> hookUnifiedRadiusSetter(targetClass, "setOutlineRadius", 2, preferences)
             SECONDARY_VOLUME_PANEL_CLASS -> hookUnifiedRadiusSetter(targetClass, "getCornerRadius", 2, preferences)
             "miui.systemui.controlcenter.qs.tileview.QSTileItemIconView" -> hookUnifiedRadiusSetter(targetClass, "setCornerRadius", 3, preferences)
-            "miui.systemui.controlcenter.panel.main.media.MediaPlayerController\$MediaPlayerViewHolder" -> hookUnifiedRadiusSetter(targetClass, "setCornerRadius", 1, preferences)
+            "miui.systemui.controlcenter.panel.main.media.MediaPlayerController\$MediaPlayerViewHolder" -> {
+                hookUnifiedRadiusSetter(targetClass, "setCornerRadius", 1, preferences)
+                hookUnifiedRadiusSetter(targetClass, "getCornerRadius", 1, preferences)
+            }
             SECONDARY_PANEL_CONTROLLER_BASE_CLASS -> {
-                hookUnifiedRadiusSetter(targetClass, "setContentBgRadius", 5, preferences)
-                hookSecondaryPanelItemRadii(targetClass, preferences)
+                hookSecondaryPanelRadiusAndItems(targetClass, preferences)
                 runCatching {
                     hookDeoptimized(targetClass.getDeclaredMethod("updateContentBg", Boolean::class.javaPrimitiveType))
                         .setExceptionMode(ExceptionMode.PROTECTIVE).setId("control-center-expanded-background-radius")
@@ -12079,16 +12113,33 @@ class HyperSystemUiModule : XposedModule() {
                         }
                 }
             }
+            SECONDARY_PANEL_ANIMATOR_BASE_CLASS -> {
+                // onAnimComplete marks the animator idle before drawing its final frame.
+                // That last frame is still interpolation, not a new expanded radius.
+                hookDeoptimized(targetClass.getDeclaredMethod("doFrame", Long::class.javaPrimitiveType))
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .setId("secondary-panel-radius:final-frame")
+                    .intercept { chain ->
+                        val previous = secondaryRadiusFrame.get()
+                        secondaryRadiusFrame.set(true)
+                        try { chain.proceed() } finally {
+                            if (previous == null) secondaryRadiusFrame.remove() else secondaryRadiusFrame.set(previous)
+                        }
+                    }
+            }
             MI_BACKGROUND_STYLE_CLASS -> hookMaterialStyle(targetClass, preferences)
             else -> cornerTargetClasses.remove(targetClass)
         }
     }
 
     private val controlRadiusDispatch = ThreadLocal<Int?>()
+    private val secondaryRadiusFrame = ThreadLocal<Boolean>()
     private val controlRadiusBaselines = WeakHashMap<Any, MutableMap<String, ControlCenterRadiusBaseline>>()
     private val controlDrawableBaselines = WeakHashMap<Drawable, ControlCenterRadiusBaseline>()
     private val controlOriginalOutlines = WeakHashMap<View, Pair<ViewOutlineProvider?, Boolean>>()
     private val volumeSurfaceFastCache = WeakHashMap<View, Boolean>()
+    private val controlCenterVolumeRoots = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
+    private val volumeControlCenterFields = java.util.concurrent.ConcurrentHashMap<Class<*>, java.util.Optional<java.lang.reflect.Field>>()
     private val secondaryAnimatingMethods = java.util.concurrent.ConcurrentHashMap<Class<*>, java.util.Optional<java.lang.reflect.Method>>()
     private val secondaryContentBgMethods = java.util.concurrent.ConcurrentHashMap<Class<*>, java.util.Optional<java.lang.reflect.Method>>()
     private val secondaryPanelContainerMethods = java.util.concurrent.ConcurrentHashMap<Class<*>, java.util.Optional<java.lang.reflect.Method>>()
@@ -12119,6 +12170,7 @@ class HyperSystemUiModule : XposedModule() {
 
     /** 快速判断视图是否属于音量面板，避免在每次 setMiBackgroundStyle 时反复抓 JVM 全栈造成长按展开音量详细面板卡顿。 */
     private fun isVolumePanelSurfaceFast(view: View): Boolean {
+        if (isControlCenterVolumeSurface(view)) return false
         if (volumePanelSurfaceRoots.contains(view)) return true
         synchronized(volumeSurfaceFastCache) {
             volumeSurfaceFastCache[view]?.let { return it }
@@ -12168,7 +12220,72 @@ class HyperSystemUiModule : XposedModule() {
         return (bg?.parent as? View) ?: bg
     }
 
-    private fun hookSecondaryPanelItemRadii(targetClass: Class<*>, preferences: SharedPreferences) {
+    private fun hookSecondaryPanelRadiusAndItems(targetClass: Class<*>, preferences: SharedPreferences) {
+        runCatching {
+            val setter = targetClass.getMethod("setContentBgRadius", Float::class.javaPrimitiveType)
+            hookDeoptimized(setter).setExceptionMode(ExceptionMode.PROTECTIVE)
+                .setId("secondary-panel-bg-radius:set")
+                .intercept { chain ->
+                    val target = chain.thisObject ?: return@intercept chain.proceed()
+                    if (controlRadiusDispatch.get() == 5) return@intercept chain.proceed()
+                    if (secondaryRadiusFrame.get() == true || isSecondaryPanelAnimating(target)) {
+                        val result = chain.proceed()
+                        // The native setter updates the drawable, but not the glass clip
+                        // installed by the radius override. Follow its interpolated radius
+                        // without adding the expanded-panel offset again.
+                        resolveSecondaryContentBg(target)?.let { view ->
+                            if (controlOriginalOutlines.containsKey(view)) {
+                                applyRoundedOutline(view, chain.getArg(0) as Float)
+                            }
+                        }
+                        return@intercept result
+                    }
+                    val input = chain.getArg(0) as Float
+                    val settings = controlRadiusSettings(preferences)
+                    val view = resolveSecondaryContentBg(target)
+                    val active = settings.enabled && settings.expandedPanel != 0
+                    val hadBaseline = if (view != null) {
+                        synchronized(controlRadiusBaselines) { controlRadiusBaselines[target]?.containsKey("setContentBgRadius") == true }
+                    } else false
+                    if (view == null || (!active && !hadBaseline)) return@intercept chain.proceed()
+                    val radius = resolveControlRadius(target, "setContentBgRadius", input, view.resources.displayMetrics.density, settings, 5)
+
+                    val previous = controlRadiusDispatch.get()
+                    controlRadiusDispatch.set(5)
+                    try {
+                        val res = chain.proceedWith(target, arrayOf(radius))
+                        if (active) {
+                            (view.background as? GradientDrawable)?.let { gd ->
+                                if (kotlin.math.abs(gd.cornerRadius - radius) > 0.1f) {
+                                    (gd.mutate() as GradientDrawable).cornerRadius = radius
+                                }
+                            }
+                            updateControlOutline(view, radius, true)
+                        } else {
+                            updateControlOutline(view, radius, false)
+                        }
+                        res
+                    } finally {
+                        if (previous == null) controlRadiusDispatch.remove() else controlRadiusDispatch.set(previous)
+                    }
+                }
+        }.onFailure { HookModuleLogger.log(this, Log.DEBUG, TAG, "Secondary setContentBgRadius hook unavailable", it) }
+
+        runCatching {
+            val getter = targetClass.getMethod("getContentBgRadius")
+            hookDeoptimized(getter).setExceptionMode(ExceptionMode.PROTECTIVE)
+                .setId("secondary-panel-bg-radius:get")
+                .intercept { chain ->
+                    val original = chain.proceed() as? Float ?: return@intercept null
+                    val target = chain.thisObject ?: return@intercept original
+                    if (isSecondaryPanelAnimating(target)) return@intercept original
+                    val settings = controlRadiusSettings(preferences)
+                    if (!settings.enabled || settings.expandedPanel == 0) return@intercept original
+                    val view = resolveSecondaryContentBg(target) ?: return@intercept original
+                    resolveControlRadius(target, "setContentBgRadius", original, view.resources.displayMetrics.density, settings, 5)
+                }
+        }.onFailure { HookModuleLogger.log(this, Log.DEBUG, TAG, "Secondary getContentBgRadius hook unavailable", it) }
+
         listOf("updateContentBg", "onAnimComplete", "forceToShow", "onShown").forEach { name ->
             targetClass.declaredMethods.filter { it.name == name }.forEach { m ->
                 runCatching {
@@ -12187,6 +12304,17 @@ class HyperSystemUiModule : XposedModule() {
                             val bgView = resolveSecondaryContentBg(target)
                             val containerView = resolveSecondaryPanelContainer(target) ?: bgView ?: return@intercept result
                             val settings = controlRadiusSettings(preferences)
+                            if (bgView != null && settings.enabled && settings.expandedPanel != 0) {
+                                val radius = readInstanceField(target, "contentBgRadius") as? Float
+                                if (radius != null) {
+                                    (bgView.background as? GradientDrawable)?.let { gd ->
+                                        if (kotlin.math.abs(gd.cornerRadius - radius) > 0.1f) {
+                                            (gd.mutate() as GradientDrawable).cornerRadius = radius
+                                        }
+                                    }
+                                    updateControlOutline(bgView, radius, true)
+                                }
+                            }
                             val itemActive = settings.enabled && settings.expandedPanelItem != 0
                             val wasTouched = synchronized(secondaryPanelItemTouchedRoots) {
                                 secondaryPanelItemTouchedRoots.contains(containerView)
@@ -12480,7 +12608,11 @@ class HyperSystemUiModule : XposedModule() {
                     if (method.parameterCount == 0) {
                         // VolumePanelController's setter is empty; its getter supplies transition geometry.
                         val original = chain.proceed() as? Float ?: return@intercept null
-                        adjustedControlCenterRadius(original, controlRadiusOffset(settings, category), density, settings.enabled)
+                        if (category == 1) {
+                            resolveControlRadius(target, "setCornerRadius", original, density, settings, category)
+                        } else {
+                            adjustedControlCenterRadius(original, controlRadiusOffset(settings, category), density, settings.enabled)
+                        }
                     } else {
                         val active = settings.enabled && controlRadiusOffset(settings, category) != 0
                         val hadBaseline = synchronized(controlRadiusBaselines) { controlRadiusBaselines[target]?.containsKey(methodName) == true }
@@ -12710,6 +12842,7 @@ class HyperSystemUiModule : XposedModule() {
         cachedResourceEntryName(view) ?: ""
 
     private fun isVolumePanelSurface(view: View): Boolean {
+        if (isControlCenterVolumeSurface(view)) return false
         if (volumePanelSurfaceRoots.contains(view)) return true
         var current: View? = view
         while (current != null) {
@@ -12733,6 +12866,24 @@ class HyperSystemUiModule : XposedModule() {
             ) {
                 volumePanelSurfaceRoots.add(view)
                 return true
+            }
+            current = current.parent as? View
+        }
+        return false
+    }
+
+    private fun isControlCenterVolumeSurface(view: View): Boolean {
+        var current: View? = view
+        while (current != null) {
+            if (controlCenterVolumeRoots.contains(current)) return true
+            if (current.javaClass.name == VOLUME_PANEL_VIEW_CLASS ||
+                current.javaClass.name == "com.android.systemui.miui.volume.MiuiVolumeDialogView") {
+                val flag = volumeControlCenterFields.computeIfAbsent(current.javaClass) { type ->
+                    java.util.Optional.ofNullable(generateSequence(type) { it.superclass }.mapNotNull { owner ->
+                        runCatching { owner.getDeclaredField("isControlCenterPanel").apply { isAccessible = true } }.getOrNull()
+                    }.firstOrNull())
+                }.orElse(null)
+                if (flag != null) return runCatching { flag.getBoolean(current) }.getOrDefault(false)
             }
             current = current.parent as? View
         }
@@ -12976,6 +13127,7 @@ class HyperSystemUiModule : XposedModule() {
         private const val VOLUME_ROUND_RECT_CLASS =
             "com.android.systemui.miui.volume.RoundRectFrameLayout"
         private val VOLUME_PANEL_REFRESH_METHODS = setOf(
+            "setControlCenterPanel",
             "initPanelView",
             "showVolumePanelH",
             "showH",
@@ -12984,12 +13136,13 @@ class HyperSystemUiModule : XposedModule() {
             "updateTempColumnH",
             "updateExpandedH",
         )
-        private val VOLUME_PANEL_LAYOUT_METHODS = setOf("initPanelView", "showVolumePanelH", "showH", "updateExpandedH")
+        private val VOLUME_PANEL_LAYOUT_METHODS = setOf("setControlCenterPanel", "initPanelView", "showVolumePanelH", "showH", "updateExpandedH")
         private const val SLIDER_VIEW_HOLDER_CLASS =
             "miui.systemui.controlcenter.panel.main.recyclerview.ToggleSliderViewHolder"
         private const val BRIGHTNESS_PANEL_SLIDER_DELEGATE_CLASS =
             "miui.systemui.controlcenter.panel.secondary.brightness.BrightnessPanelSliderDelegate"
         private const val SECONDARY_PANEL_CONTROLLER_BASE_CLASS = "miui.systemui.controlcenter.panel.secondary.SecondaryPanelControllerBase"
+        private const val SECONDARY_PANEL_ANIMATOR_BASE_CLASS = "miui.systemui.controlcenter.panel.secondary.SecondaryPanelAnimatorBase"
         private const val SECONDARY_VOLUME_PANEL_CLASS =
             "miui.systemui.controlcenter.panel.secondary.volume.VolumePanelController"
         private const val QS_ITEM_VIEW_HOLDER_CLASS =

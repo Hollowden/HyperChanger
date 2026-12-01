@@ -3,6 +3,8 @@
 #include "home_effects.h"
 #include "home_full_glass.h"
 #include "home_native_dock.h"
+#include "widgets/dart_profiles.h"
+#include "widgets/widget_capabilities.h"
 #include "nativehook/memory_io.h"
 #include "nativehook/native_image.h"
 
@@ -30,6 +32,13 @@ bool dock_reveal_allows_dock();
 extern "C" {
 alignas(4) std::atomic<int32_t> folder_spacing_value{folder_spacing::kDisabledValue};
 void folder_spacing_return();
+void folder_background_children();
+void folder_background_progress();
+void folder_background_transform();
+void folder_background_size();
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<int32_t> folder_background_enabled{0};
+[[gnu::visibility("hidden")]] alignas(4) std::atomic<int32_t> folder_background_radius{0};
+void widget_support_return();
 void multi_split_support_return();
 }
 static_assert(sizeof(folder_spacing_value) == sizeof(int32_t));
@@ -66,8 +75,12 @@ struct NativeGate {
     uint32_t reported_failures = 0;
     const char *label = "Native Dock";
     bool multi_split = false;
+    uint32_t widget_mask = 0;
 };
 std::vector<NativeGate> native_gates;
+std::vector<NativeGate> widget_gates;
+std::vector<NativeGate> folder_background_gates;
+std::vector<std::vector<nhk::ExecutableMapping>> widget_rejected_generations;
 std::mutex observer_mutex;
 std::map<std::string, std::optional<std::pair<uint64_t, uint64_t>>> zip_cache;
 // 按运行期不可变代码镜像指纹缓存已扫描结果，避免未适配桌面版本上无限重复全量扫内存导致高功耗
@@ -112,6 +125,9 @@ struct ConfigSnapshot {
     folder_spacing::Settings spacing;
     folder_spacing::MaterialSettings material;
     folder_spacing::MultiSplitSettings multi_split;
+    uint32_t widgets = 0;
+    bool folder_background = false;
+    int32_t folder_background_radius = 0;
 };
 
 ConfigSnapshot read_config() {
@@ -119,8 +135,11 @@ ConfigSnapshot read_config() {
     std::streamsize size = 0;
     const auto blob = read_blob(buffer, size);
     if (!blob) return {};
-    return {folder_spacing::read_settings(*blob), folder_spacing::read_material_settings(*blob),
-        folder_spacing::read_multi_split_settings(*blob)};
+    const auto tail = folder_spacing::read_launcher_config_tail(*blob);
+    const auto core = blob->first(tail.core_size);
+    return {folder_spacing::read_settings(core), folder_spacing::read_material_settings(core),
+        folder_spacing::read_multi_split_settings(core), tail.widgets, tail.folder_background,
+        tail.folder_background_radius};
 }
 
 std::vector<nhk::ExecutableMapping> inventory() {
@@ -160,7 +179,7 @@ std::optional<nhk::CodeSource> source_at(const std::vector<nhk::ExecutableMappin
 // One atomic B instruction replaces MOV X0,X22. A permanent, nearby island uses
 // an absolute jump to our complete epilogue. No four-word torn patch, relocated
 // Dart instructions, saved original trampoline, or retained heap pointers.
-std::optional<uint32_t> allocate_branch(uintptr_t target, uintptr_t destination) {
+std::optional<uint32_t> allocate_branch(uintptr_t target, uintptr_t destination, uintptr_t continuation = 0) {
     const size_t page_size = nhk::host_page_size();
     constexpr intptr_t kReach = 128 * 1024 * 1024;
     for (intptr_t distance = 1024 * 1024; distance < kReach; distance += 1024 * 1024) {
@@ -176,8 +195,12 @@ std::optional<uint32_t> allocate_branch(uintptr_t target, uintptr_t destination)
                 munmap(page, page_size);
                 continue;
             }
-            const std::array<uint32_t, 4> island{
-                0x58000050, 0xd61f0200, // ldr x16, [pc,#8]; br x16
+            const std::array<uint32_t, 8> island{
+                continuation ? 0x58000091U : 0x58000090U, // ldr x17 or x16, [pc,#16]
+                continuation ? 0x580000b0U : 0xd61f0200U,
+                0xd61f0200, 0xd503201f, // br x16; nop
+                static_cast<uint32_t>(continuation ? continuation : destination),
+                static_cast<uint32_t>((continuation ? continuation : destination) >> 32),
                 static_cast<uint32_t>(destination), static_cast<uint32_t>(destination >> 32)};
             std::memcpy(page, island.data(), sizeof(island));
             __builtin___clear_cache(static_cast<char *>(page), static_cast<char *>(page) + sizeof(island));
@@ -380,6 +403,168 @@ bool multi_split_entry_matches(std::span<const uint32_t> code) {
         || (code[9] & 0xffc00000) != 0xb8400000) return false;
     return true;
 }
+
+void update_folder_background(const std::vector<nhk::ExecutableMapping> &mappings, bool enabled,
+                              int32_t radius) {
+    folder_background_radius.store(radius, std::memory_order_release);
+    folder_background_enabled.store(enabled, std::memory_order_release);
+    if (!enabled) return;
+
+    // 8.01.03.308 only. Verify the ELF build ID and each call-site neighborhood
+    // before making the children hook reachable. The three callback hooks stay
+    // installed so an already-mounted backdrop can finish a transition.
+    constexpr uintptr_t kBuildId = 0x1d8;
+    constexpr std::array<uint8_t, 16> build_id{0x4f, 0x1b, 0xda, 0xed, 0x4b, 0x58, 0x78, 0x38, 0xfb, 0x2d, 0xd5, 0xed, 0x66, 0xcb, 0x8d, 0x6a};
+    struct FolderSite {
+        uintptr_t rva;
+        void (*entry)();
+        std::array<uint32_t, 5> shape;
+        const char *label;
+    };
+    const std::array sites{
+        FolderSite{0x156e264, folder_background_progress, {0x6b10003f, 0x54000520, 0xb848b020, 0x8b1c8000, 0xf9402370}, "iOS folder progress"},
+        FolderSite{0x156e2b4, folder_background_transform, {0x6b16001f, 0x54000360, 0xfc407020, 0xfc1f83a0, 0x941867dd}, "iOS folder transform"},
+        FolderSite{0x156e2d0, folder_background_size, {0xf94f1361, 0xb8017001, 0x1e6e1000, 0xfc01b000, 0xf802b01f}, "iOS folder scale fallback"},
+        FolderSite{0x1573e90, folder_background_children, {0xb800f020, 0xd2800080, 0xb800b020, 0x9414351c, 0xaa0003e1}, "iOS folder background"},
+    };
+    for (const auto &map : mappings) {
+        if (map.file_offset > sites.front().rva - 8) continue;
+        const auto generation = nhk::generation_key(map);
+        if (!generation || generation->load_bias > UINTPTR_MAX - sites.back().rva - 8) continue;
+        const auto base = static_cast<uintptr_t>(generation->load_bias);
+        const auto anchor = map.source_at(base + sites.front().rva, sizeof(uint32_t));
+        if (!anchor) continue;
+        std::array<uint8_t, build_id.size()> live_id{};
+        if (!nhk::safe_read(base + kBuildId, std::as_writable_bytes(std::span(live_id))) || live_id != build_id) continue;
+
+        std::array<size_t, sites.size()> gate_indices{};
+        bool ready = true;
+        for (size_t i = 0; i < sites.size(); ++i) {
+            const auto &site = sites[i];
+            const auto address = base + site.rva;
+            const auto source = source_at(mappings, address);
+            if (!source || source->inode != anchor->inode || source->device_major != anchor->device_major
+                || source->device_minor != anchor->device_minor || source->file_offset != site.rva) {
+                ready = false;
+                break;
+            }
+            const auto existing = std::ranges::find_if(folder_background_gates, [&](const NativeGate &gate) {
+                return gate.address == address && gate.source == *source;
+            });
+            if (existing != folder_background_gates.end()) {
+                gate_indices[i] = static_cast<size_t>(existing - folder_background_gates.begin());
+                continue;
+            }
+            std::array<uint32_t, 5> live{};
+            if (folder_background_gates.size() >= kMaxSlots
+                || !nhk::safe_read(address - 8, std::as_writable_bytes(std::span(live))) || live != site.shape) {
+                ready = false;
+                break;
+            }
+            const auto branch = allocate_branch(address, reinterpret_cast<uintptr_t>(site.entry), address + 4);
+            if (!branch || source_at(inventory(), address) != source) {
+                ready = false;
+                break;
+            }
+            gate_indices[i] = folder_background_gates.size();
+            folder_background_gates.push_back({address, *source, site.shape[2], *branch, 0, site.label});
+        }
+        if (!ready) continue;
+        for (const auto index : gate_indices) {
+            if (!write_native_gate(folder_background_gates[index], true)) break;
+        }
+    }
+}
+
+
+// Resolve reviewed Dart functions as complete preimages. Normalize only patches
+// owned by this implementation with the same backing file identity.
+void update_widgets(const std::vector<nhk::ExecutableMapping> &mappings, uint32_t flags, unsigned tick) {
+    bool picker_ready = false;
+    // Do not transiently disable metadata on every observer pass. The previous
+    // picker patch remains valid only while its mapping and live word still match.
+    for (const auto &gate : widget_gates) {
+        uint32_t live = 0;
+        if (gate.widget_mask == 6 && (flags & 6) && source_at(mappings, gate.address) == gate.source
+            && nhk::safe_read(gate.address, std::as_writable_bytes(std::span(&live, 1)))
+            && live == gate.replacement) picker_ready = true;
+    }
+    const bool bridge_ready = update_widget_capabilities(flags, picker_ready);
+    picker_ready = false;
+    for (auto &gate : widget_gates) {
+        if (source_at(mappings, gate.address) != gate.source) continue;
+        const bool requested = (flags & gate.widget_mask) && (gate.widget_mask == 1 || bridge_ready);
+        const bool applied = write_native_gate(gate, requested);
+        if (gate.widget_mask == 6 && requested && applied) picker_ready = true;
+    }
+    update_widget_capabilities(flags, picker_ready);
+    if (!flags || (tick >= 40 && tick % 10 != 0)) return;
+    for (const auto &generation : nhk::runtime_generations(mappings)) {
+        if (std::ranges::find(widget_rejected_generations, generation) != widget_rejected_generations.end()) continue;
+        if (std::ranges::count_if(widget_gates, [&](const NativeGate &g) {
+            return source_at(generation, g.address) == g.source;
+        }) == 3) continue;
+        size_t total = 0;
+        for (const auto &m : generation) total += m.end - m.begin;
+        if (total > nhk::kMaxExecutableCodeBytes) continue;
+        struct Match { uintptr_t base; const home_widgets::Profile *profile; };
+        std::vector<Match> matches;
+        const auto preimage = [&](uintptr_t address, size_t size, uint64_t hash) {
+            std::vector<uint32_t> words(size / 4);
+            if (!source_at(generation, address) || !source_at(generation, address + size - 4)
+                || !nhk::safe_read(address, std::as_writable_bytes(std::span(words)))) return false;
+            for (const auto &gate : widget_gates)
+                if (gate.address >= address && gate.address < address + size
+                    && source_at(generation, gate.address) == gate.source
+                    && words[(gate.address - address) / 4] == gate.replacement)
+                    words[(gate.address - address) / 4] = gate.original;
+            uint64_t h = 14695981039346656037ULL;
+            for (const auto byte : std::as_bytes(std::span(words))) h = (h ^ std::to_integer<uint8_t>(byte)) * 1099511628211ULL;
+            return h == hash;
+        };
+        for (const auto &m : generation) {
+            std::vector<uint32_t> code((m.end - m.begin) / 4);
+            if (!nhk::safe_read(m.begin, std::as_writable_bytes(std::span(code)))) continue;
+            for (size_t i = 0; i + 8 <= code.size(); ++i) {
+                if (code[i] != 0xa9bf79fd) continue;
+                for (const auto &p : home_widgets::profiles) {
+                    if (!std::equal(p.anchor.begin(), p.anchor.end(), code.begin() + i)) continue;
+                    const uintptr_t address = m.begin + i * 4;
+                    if (address < p.support) continue;
+                    const uintptr_t base = address - p.support;
+                    if (preimage(address, p.support_size, p.support_hash)
+                        && preimage(base + p.picker, p.picker_size, p.picker_hash)) matches.push_back({base, &p});
+                }
+            }
+        }
+        if (matches.size() != 1) {
+            // Unknown images are scanned once per mapping generation, rather
+            // than allocating/scanning their complete code every five seconds.
+            if (widget_rejected_generations.size() < nhk::kMaxExecutableMappings)
+                widget_rejected_generations.push_back(generation);
+            __android_log_print(ANDROID_LOG_WARN, kTag, "Widget Dart profile rejected: matches=%zu", matches.size());
+            continue;
+        }
+        const auto &[base, profile] = matches[0];
+        const auto add = [&](uintptr_t address, uint32_t original, uint32_t replacement, uint32_t mask) {
+            const auto source = source_at(generation, address);
+            if (!source || source_at(inventory(), address) != source
+                || std::ranges::any_of(widget_gates, [&](const NativeGate &g) { return g.address == address && g.source == *source; })) return;
+            widget_gates.push_back({address, *source, original, replacement, 0, "Widgets", false, mask});
+        };
+        for (const auto offset : profile->returns) {
+            const uintptr_t address = base + profile->support + offset;
+            if (std::ranges::any_of(widget_gates, [&](const NativeGate &g) { return g.address == address && source_at(generation,address) == g.source; })) continue;
+            if (auto branch = allocate_branch(address, reinterpret_cast<uintptr_t>(widget_support_return)))
+                add(address, 0xaa1d03ef, *branch, 1);
+        }
+        // TBNZ false -> Android inclusion. NOP falls through into the MIUI
+        // exclusion path and hides providers. Preserve the false successor.
+        add(base + profile->picker + profile->picker_gate, 0x37200a00, 0x14000050, 6);
+    }
+}
+
+
 
 void resolve_multi_split(const std::vector<nhk::ExecutableMapping> &mappings) {
     for (const auto &generation : nhk::runtime_generations(mappings)) {
@@ -1128,6 +1313,7 @@ void *worker(void *) {
             && (material.desktop_glass.enabled || material.dock_glass.enabled);
         const bool any_active = settings.enabled || !slots.empty() || material.enabled || material.dock_enabled
             || material.native_dock_enabled || full_enabled || snapshot.multi_split.enabled
+            || snapshot.widgets || !widget_gates.empty() || snapshot.folder_background || !folder_background_gates.empty()
             || !effect_slots.empty() || !native_gates.empty();
         // 稳态下避免每 500ms 反复打开并解析数千行 /proc/self/maps：
         // - 配置变化或冷启动前 20 次（约 2 秒内）立即同步；
@@ -1149,6 +1335,8 @@ void *worker(void *) {
             if (settings.enabled && slots.empty() && tick == 40)
                 __android_log_print(ANDROID_LOG_WARN, kTag,
                     "Folder resolver pending: mappings=%zu value=%d", mappings.size(), settings.value);
+            update_widgets(mappings, snapshot.widgets, cfg_changed ? 0u : tick);
+            update_folder_background(mappings, snapshot.folder_background, snapshot.folder_background_radius);
             update_effects(mappings, material, snapshot.multi_split, cfg_changed ? 0u : tick);
         }
         ++tick;
@@ -1163,8 +1351,12 @@ void refresh_home_effects_on_load() {
     const std::lock_guard lock(observer_mutex);
     const auto snapshot = read_config();
     if (snapshot.material.enabled || snapshot.material.dock_enabled || snapshot.material.native_dock_enabled
-        || snapshot.multi_split.enabled)
-        update_effects(inventory(), snapshot.material, snapshot.multi_split, 0);
+        || snapshot.multi_split.enabled || snapshot.widgets || snapshot.folder_background) {
+        const auto mappings = inventory();
+        update_widgets(mappings, snapshot.widgets, 0);
+        update_folder_background(mappings, snapshot.folder_background, snapshot.folder_background_radius);
+        update_effects(mappings, snapshot.material, snapshot.multi_split, 0);
+    }
 }
 
 void start_folder_spacing() {

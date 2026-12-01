@@ -2,6 +2,8 @@ package btm.m.os4.systemuihook;
 
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ImageView;
+import java.util.function.Consumer;
 import java.util.WeakHashMap;
 
 /** The capsule's animated disc supplies the background while it is attached to a shortcut. */
@@ -10,8 +12,37 @@ public final class LockscreenShortcutGlassOwnership {
     private static final WeakHashMap<ViewGroup, Boolean> CAPSULE_CONTAINERS = new WeakHashMap<>();
     private static final WeakHashMap<View, Boolean> HIDDEN_BACKGROUNDS = new WeakHashMap<>();
     private static final WeakHashMap<ViewGroup, Boolean> BACKGROUND_ENABLED = new WeakHashMap<>();
+    private static final WeakHashMap<ViewGroup, Consumer<ImageView>> MATERIALS = new WeakHashMap<>();
+    private static final WeakHashMap<ViewGroup, Integer> MATERIAL_GENERATIONS = new WeakHashMap<>();
+    private static int nextMaterialGeneration;
 
     private LockscreenShortcutGlassOwnership() {}
+
+    public static void setMaterial(ViewGroup container, Consumer<ImageView> renderer) {
+        MATERIALS.put(container, renderer);
+        MATERIAL_GENERATIONS.put(container, ++nextMaterialGeneration);
+    }
+
+    public static int materialGeneration(View button) {
+        for (View view = button; view != null; ) {
+            Integer generation = MATERIAL_GENERATIONS.get(view);
+            if (generation != null) return generation;
+            view = view.getParent() instanceof View parent ? parent : null;
+        }
+        return 0;
+    }
+
+    public static boolean applyMaterial(View button, ImageView surface) {
+        for (View view = button; view != null; ) {
+            Consumer<ImageView> renderer = MATERIALS.get(view);
+            if (renderer != null) {
+                renderer.accept(surface);
+                return true;
+            }
+            view = view.getParent() instanceof View parent ? parent : null;
+        }
+        return false;
+    }
 
     public static void setCapsuleDiscVisible(View button, boolean visible) {
         for (View view = button; view != null; ) {

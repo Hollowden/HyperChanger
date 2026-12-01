@@ -6976,8 +6976,11 @@ internal class MiniPlayerController(
             }
             if (disc.layoutParams.width != frame || disc.layoutParams.height != frame)
                 resizeSmallIsland(disc, frame, frame)
-            disc.dress(discMaterialGeneration()) {
-                MiniPlayerRuntime.material(it, loader, notificationMaterial())
+            val shortcutGeneration = LockscreenShortcutGlassOwnership.materialGeneration(button)
+            disc.dress(31 * discMaterialGeneration() + shortcutGeneration) { surface ->
+                if (!LockscreenShortcutGlassOwnership.applyMaterial(button, surface)) {
+                    MiniPlayerRuntime.material(surface, loader, notificationMaterial())
+                }
             }
             if (disc.visibility != View.VISIBLE) disc.visibility = View.VISIBLE
             LockscreenShortcutGlassOwnership.setCapsuleDiscVisible(button, true)
