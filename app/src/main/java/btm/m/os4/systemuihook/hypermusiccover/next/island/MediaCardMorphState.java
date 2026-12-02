@@ -1,5 +1,6 @@
 package btm.m.os4.systemuihook.hypermusiccover.next.island;
 
+import android.graphics.Matrix;
 import android.view.View;
 import android.view.ViewOutlineProvider;
 import java.util.WeakHashMap;
@@ -24,7 +25,9 @@ public final class MediaCardMorphState {
     private final float transitionAlpha;
     private final int visibility;
     private ViewOutlineProvider nativeOutline;
+    private float screenLeft;
     private float screenTop = Float.NaN;
+    private float screenScale;
 
     private MediaCardMorphState(View header, ViewOutlineProvider morphOutline) {
         this.morphOutline = morphOutline;
@@ -46,16 +49,43 @@ public final class MediaCardMorphState {
         return true;
     }
 
-    public static void applyOutline(View header, ViewOutlineProvider outline, float screenTop) {
+    public static void applyOutline(View header, ViewOutlineProvider outline) {
         ViewOutlineProvider current = header.getOutlineProvider();
         MediaCardMorphState state = ACTIVE.get(header);
         if (state != null && state.morphOutline == outline) {
-            state.screenTop = screenTop;
             if (current != outline) state.nativeOutline = current;
         }
         if (current != outline) header.setOutlineProvider(outline);
         if (!header.getClipToOutline()) header.setClipToOutline(true);
         header.invalidateOutline();
+    }
+
+    static void setPlacement(View header, ViewOutlineProvider outline,
+                             float left, float top, float scale) {
+        MediaCardMorphState state = ACTIVE.get(header);
+        if (state == null || state.morphOutline != outline) return;
+        state.screenLeft = left;
+        state.screenTop = top;
+        state.screenScale = scale;
+    }
+
+    public static boolean mapGlassToScreen(View header, View glass, Matrix output) {
+        MediaCardMorphState state = ACTIVE.get(header);
+        if (state == null || !Float.isFinite(state.screenTop) || state.screenScale <= 0f) return false;
+        // The animation matrix is applied by RenderNode. View's layout-coordinate APIs
+        // can still return the resting header position while the card follows the finger.
+        output.setScale(state.screenScale, state.screenScale);
+        output.postTranslate(state.screenLeft, state.screenTop);
+        return appendDescendantTransform(header, glass, output);
+    }
+
+    private static boolean appendDescendantTransform(View header, View view, Matrix output) {
+        if (view == header) return true;
+        if (!(view.getParent() instanceof View parent)
+                || !appendDescendantTransform(header, parent, output)) return false;
+        output.preTranslate(view.getLeft() - parent.getScrollX(), view.getTop() - parent.getScrollY());
+        output.preConcat(view.getMatrix());
+        return true;
     }
 
     public static boolean restore(View header, ViewOutlineProvider outline) {

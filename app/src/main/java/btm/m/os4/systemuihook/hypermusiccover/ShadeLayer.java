@@ -54,7 +54,6 @@ public final class ShadeLayer {
     /** The shade window root, a NotificationShadeWindowView. */
     private static volatile ViewGroup sRoot;
     private static volatile FrameLayout sFrame;
-    private static View sBackdrop;
     private static volatile ImageView sWp;
     private static volatile Class<?> sPanelCls;
 
@@ -81,7 +80,6 @@ public final class ShadeLayer {
     private static volatile boolean sIosEnabled;
     private static volatile int sIosWallpaper;
     private static boolean sIosStagedExpansion;
-    private static boolean sIosBottomRefraction = true;
     private static IosShadeWallpaperReveal sWallpaperReveal;
     private static final IosShadeState IOS = new IosShadeState();
     private static boolean sIosRawDriver;
@@ -112,6 +110,24 @@ public final class ShadeLayer {
 
     public static boolean keyguardLocked() {
         return Main.keyguardLocked();
+    }
+
+    public static boolean isShadeSwitching() {
+        return IOS.switching;
+    }
+
+    public static float iosHorizontalWallpaperCover() {
+        return sIosEnabled && IOS.switching && iosWallpaperEnabled() ? IOS.switchFraction : 0f;
+    }
+
+    /** The adjacent control center can prepare this same wallpaper before the first swipe frame. */
+    public static ImageView glassArtwork(View root, boolean prepareAdjacentPage) {
+        ImageView image = sWp;
+        return image != null && iosWallpaperEnabled() && image.getRootView() == root &&
+                image.isAttachedToWindow() && image.getWidth() > 0 && image.getHeight() > 0 &&
+                sFrame != null && (prepareAdjacentPage || (sFrame.isShown() && image.isShown())) &&
+                image.getDrawable() instanceof android.graphics.drawable.BitmapDrawable
+                ? image : null;
     }
 
     public static boolean iosWallpaperEnabled() {
@@ -267,6 +283,19 @@ public final class ShadeLayer {
         }
     }
 
+    private static final android.graphics.Rect IOS_SWITCH_CLIP = new android.graphics.Rect();
+    private static int iosSwitchEdge = -1;
+    private static int iosSwitchHeight = -1;
+    private static void updateIosSwitchClip(FrameLayout frame, float cover) {
+        int height = frame.getHeight();
+        int edge = cover > 0f && cover < 1f ? Math.round(frame.getWidth() * cover) : -1;
+        if (edge == iosSwitchEdge && height == iosSwitchHeight) return;
+        iosSwitchEdge = edge;
+        iosSwitchHeight = height;
+        IOS_SWITCH_CLIP.set(0, 0, edge, height);
+        frame.setClipBounds(edge < 0 ? null : IOS_SWITCH_CLIP);
+    }
+
     private static void hideIosLayer() {
         IosShadeBackdropBlur.release();
         sEffectOn = false;
@@ -277,7 +306,7 @@ public final class ShadeLayer {
             // Keep the measured sheet in the tree so the next drag requires no layout pass.
             sFrame.setVisibility(View.INVISIBLE);
             sFrame.setTranslationY(0f);
-            sFrame.setClipBounds(null);
+            updateIosSwitchClip(sFrame, 0f);
             sFrame.invalidateOutline();
         }
         if (sWallpaperReveal != null) sWallpaperReveal.reset();
@@ -316,8 +345,10 @@ public final class ShadeLayer {
         } else {
             opacity = IosNotificationCenterPresentation.visualAlpha();
         }
-        sFrame.setAlpha(opacity);
-        sFrame.setVisibility(View.VISIBLE);
+        float cover = iosHorizontalWallpaperCover();
+        updateIosSwitchClip(sFrame, cover);
+        if (sFrame.getAlpha() != (cover > 0f ? 1f : opacity)) sFrame.setAlpha(cover > 0f ? 1f : opacity);
+        if (sFrame.getVisibility() != View.VISIBLE) sFrame.setVisibility(View.VISIBLE);
         sEffectOn = showWallpaper;
         boolean landscape = isLandscapeFrame();
         // Landscape uses a deliberately quiet background: zoom the wallpaper slightly so the
@@ -331,7 +362,6 @@ public final class ShadeLayer {
         applyCurtain(IOS.progress);
         IosShadeMaterial.setActive(showWallpaper || staged, sRoot);
         if (sWallpaperReveal != null) {
-            sWallpaperReveal.setRefractionEnabled(sIosBottomRefraction);
             sWallpaperReveal.update(staged, showWallpaper, IOS.progress, IOS.switching, IOS.switchFraction,
                     landscape, sRoot, sFrame.getTranslationY(), cornerRadius());
         }
@@ -449,16 +479,11 @@ public final class ShadeLayer {
                 .readIosNotificationStagedExpansion(prefs);
         boolean expansionChanged = sIosStagedExpansion != staged;
         sIosStagedExpansion = staged;
-        boolean refraction = btm.m.os4.systemuihook.newnotificationcenter.IosNotificationRefractionSettingsKt
-                .readIosNotificationBottomRefraction(prefs);
-        boolean refractionChanged = sIosBottomRefraction != refraction;
-        sIosBottomRefraction = refraction;
         if (enabled == sIosEnabled && source == sIosWallpaper) {
             if (expansionChanged) {
                 if (sWallpaperReveal != null) sWallpaperReveal.reset();
                 if (sRoot != null && sIosEnabled) applyIosProgress();
-            } else if (refractionChanged && sRoot != null && sIosEnabled) {
-                applyIosProgress();
+
             }
             return;
         }
@@ -558,11 +583,7 @@ public final class ShadeLayer {
             if (sFrame != null && sFrame.getParent() instanceof ViewGroup) {
                 ((ViewGroup) sFrame.getParent()).removeView(sFrame);
             }
-            if (sBackdrop != null && sBackdrop.getParent() instanceof ViewGroup) {
-                ((ViewGroup) sBackdrop.getParent()).removeView(sBackdrop);
-            }
             sFrame = null;
-            sBackdrop = null;
             sWp = null;
             sWallpaperReveal = null;
             sShown = null;
@@ -599,7 +620,6 @@ public final class ShadeLayer {
             frame.setVisibility(View.GONE);
 
             final IosShadeGlassView glass = new IosShadeGlassView(ctx);
-            sBackdrop = glass.backdropView();
             frame.addView(glass, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             final ImageView wp = new ImageView(ctx);
@@ -663,7 +683,7 @@ public final class ShadeLayer {
             // that made it look like first-time placement.
             if (fi >= 0 && fi + 1 < root.getChildCount()
                     && pc.isInstance(root.getChildAt(fi + 1))) {
-                ensureBackdropPlacement(root, frame);
+
                 sPlacedAt = root.indexOfChild(frame);
                 return;
             }
@@ -688,25 +708,13 @@ public final class ShadeLayer {
             final int slot = idx < 0 ? 0 : Math.min(idx, root.getChildCount());
             root.addView(frame, slot, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-            ensureBackdropPlacement(root, frame);
+
             sPlacedAt = root.indexOfChild(frame);
             Xp.log(TAG + "cover layer at index " + slot + " of " + root.getChildCount()
                     + " children, " + (idx < 0 ? "NOT anchored to the panel" : "below the panel"));
         } catch (Throwable t) {
             Xp.log(TAG + "cover layer could not be placed: " + t);
         }
-    }
-
-    private static void ensureBackdropPlacement(ViewGroup root, View frame) {
-        View backdrop = sBackdrop;
-        if (backdrop == null) return;
-        int frameIndex = root.indexOfChild(frame);
-        if (backdrop.getParent() == root && root.indexOfChild(backdrop) + 1 == frameIndex) return;
-        if (backdrop.getParent() instanceof ViewGroup) {
-            ((ViewGroup) backdrop.getParent()).removeView(backdrop);
-        }
-        root.addView(backdrop, root.indexOfChild(frame), new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
     }
 
     private static Class<?> panelClass(ViewGroup root) {
@@ -1403,7 +1411,8 @@ public final class ShadeLayer {
             // 实现壁纸 A 固定在屏幕原位从上至下被水平分界线一点点裁切揭示（“吃掉”底层桌面 B）的 iOS 18 视觉效果。
             float offset = -maxH * (1f - cf);
             if (frame.getTranslationY() != offset) frame.setTranslationY(offset);
-            if (sCurtainLine != maxH || !sIosStagedExpansion) {
+            if (sCurtainLine != maxH || sLastIosCurtainOffset != offset) {
+                sLastIosCurtainOffset = offset;
                 sCurtainLine = maxH;
                 frame.invalidateOutline();
             }
@@ -1435,6 +1444,7 @@ public final class ShadeLayer {
     }
 
     /** Last values written by applyCurtain, so an unchanged frame writes nothing at all. */
+    private static float sLastIosCurtainOffset = Float.NaN;
     private static int sLastClipBottom = -1;
     private static float sLastRise = Float.NaN;
     private static volatile float sLastAlpha = Float.NaN;

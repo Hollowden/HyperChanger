@@ -11,35 +11,18 @@ internal const val KEY_SOFT_GLASS_ENABLED = "${PREFIX}enabled"
 private const val KEY_SOFT_GLASS_PRESETS = "soft_glass_custom_presets_v1"
 private const val KEY_SOFT_GLASS_APPLIED_PRESET = "soft_glass_applied_preset_v1"
 
-internal fun readSoftGlassSettings(p: SharedPreferences) = readSoftGlassSettings(p, "")
-
-internal fun readSoftGlassSettings(p: SharedPreferences, prefix: String): SoftGlassSettings {
-    // The runtime policy is initialized only inside hooked processes. App persistence
-    // continues to read the original settings, so safe mode never overwrites a preset.
-    if (!ModuleSafetyRuntime.allows(SafetySection.GLASS)) return SoftGlassSettings()
-    val key = { suffix: String -> if (prefix.isEmpty()) "${PREFIX}${suffix}" else "${prefix}${suffix}" }
-    return SoftGlassSettings(
-    enabled = p.getBoolean(key("enabled"), false),
-    refractionBlur = if (prefix.isEmpty()) readSoftGlassRefractionBlur(p) else p.getInt(key("refraction_blur"), 100),
-    // The previous 'element' values were the actual sampled backdrop controls.
-    backgroundBlur = p.getInt(key("blur_percent"), if (prefix.isEmpty()) p.getInt("${PREFIX}element_blur", 100) else 100),
-    backgroundScale = p.getInt(key("scale_percent"), if (prefix.isEmpty()) p.getInt("${PREFIX}element_scale", 100) else 100),
-    backgroundOpacity = p.getInt(key("opacity_percent"), 100),
-    adjustments = softGlassParameters.associate { definition ->
-        definition.key to if (prefix.isEmpty() && definition.key == "edge_feather") {
-            if (p.contains(key("edge_feather_inverse"))) p.getInt(key("edge_feather_inverse"), 0)
-            else migrateSoftGlassFeather(p.getInt(key("reflection"), 0), p.getInt(key("edge_softness"), 0))
-        } else p.getInt(key(if (definition.key == "edge_feather") "edge_feather_inverse" else definition.key), if (definition.key == "darker") -100 else 0)
-    },
-).normalized()
-}
+internal fun readSoftGlassSettings(p: SharedPreferences) =
+    if (ModuleSafetyRuntime.allows(SafetySection.GLASS)) SoftGlassSlot.NOTIFICATION_CENTER.read(p).nativeSettings
+    else SoftGlassSettings()
 
 /** Keep View setter hooks free of preference deserialization on every animation frame. */
 internal class SoftGlassRuntimeSettings(private val preferences: SharedPreferences, onChanged: () -> Unit = {}) {
     @Volatile var settings = readSoftGlassSettings(preferences); private set
+    @Volatile var slots = SoftGlassSlot.entries.associateWith { it.read(preferences).nativeSettings }; private set
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == null || key.startsWith(PREFIX) || key == KEY_VOLUME_PANEL_GLOBAL_GLASS || key == "volume_panel_material_enabled") {
+        if (key == null || key.startsWith(FIXED_GLASS_PREFIX) || key == KEY_VOLUME_PANEL_GLOBAL_GLASS || key == "volume_panel_material_enabled") {
             settings = readSoftGlassSettings(preferences)
+            slots = SoftGlassSlot.entries.associateWith { it.read(preferences).nativeSettings }
             onChanged()
         }
     }

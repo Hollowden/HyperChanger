@@ -8,6 +8,8 @@ import android.content.SharedPreferences
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.RenderNode
 import android.graphics.Outline
 import android.graphics.Rect
 import android.graphics.RenderEffect
@@ -499,6 +501,7 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
     }
 
     private fun hookMediaPanelAnimator(clazz: Class<*>) {
+        replaceMediaCollapseMorph(clazz)
         val calc = method(clazz, "calculateViewValues", 0)
         if (calc != null) {
             module.hook(calc)
@@ -532,12 +535,12 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
                 .intercept { chain ->
                     val result = chain.proceed()
                     val animator = chain.thisObject ?: return@intercept result
+                    val size = (field(animator, "size") as? Float) ?: return@intercept result
                     val delegate = field(animator, "contentController") ?: return@intercept result
                     val content = field(delegate, "contentView") as? View ?: return@intercept result
                     val state = panelStates[content] ?: return@intercept result
                     if (!enabled || !shouldUseBigCover(content)) return@intercept result
                     val animValue = field(animator, "animValue") ?: return@intercept result
-                    val size = (field(animator, "size") as? Float) ?: return@intercept result
                     val alphaProgress = (field(animator, "alphaProgress") as? Float) ?: 1f
                     val alphaDeviceIcon = (field(animator, "alphaDeviceIcon") as? Float) ?: (1f - size.coerceIn(0f, 1f))
                     val isCollapsing = (call(animator, "isCollapsing") as? Boolean) == true ||
@@ -571,6 +574,86 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
                     result
                 }
         }
+    }
+
+    private fun replaceMediaCollapseMorph(clazz: Class<*>) {
+        val collapse = clazz.getDeclaredMethod("collapse", Boolean::class.javaPrimitiveType)
+        val controller = clazz.classLoader?.loadClass(SECONDARY_PANEL_CONTROLLER)
+        controller?.let { method(it, "startHide", 1) }?.let { runCatching { module.deoptimize(it) } }
+        runCatching { module.deoptimize(collapse) }
+        module.hook(collapse).setExceptionMode(ExceptionMode.PROTECTIVE)
+            .setId("cc-media:replace-collapse-morph").intercept { chain ->
+                if (chain.getArg(0) != true) return@intercept chain.proceed()
+                val animator = chain.thisObject ?: return@intercept chain.proceed()
+                val router = call(field(animator, "secondaryPanelRouter"), "get")
+                val main = field(router, "mainPanelAnimController")
+                val grid = field(main, "mainPanelContainer") as? View
+                val media = call(field(animator, "panelController"), "get")
+                val player = call(media, "getSecondaryPanelContainer") as? View
+                val showMain = main?.let { method(it.javaClass, "forceToShow", 1) }
+                val host = grid?.rootView as? ViewGroup
+                if (player?.isShown != true || grid == null || host == null || showMain == null ||
+                    field(router, "target") !== main || call(router, "getMainPanelAppearance") != true) {
+                    return@intercept chain.proceedWith(animator, arrayOf(false))
+                }
+
+                val source = call(field(animator, "fromView"), "getContentView") as? View
+                val outgoing = runCatching { recordMediaOverlay(player, host) }.getOrNull()
+                if (outgoing == null) return@intercept chain.proceedWith(animator, arrayOf(false))
+                val origin = windowCenter(player)
+                val destination = source?.let(::windowCenter) ?: origin
+                val density = player.resources.displayMetrics.density
+                val dx = ((destination.first - origin.first) * .20f).coerceIn(-84f * density, 84f * density)
+                val dy = ((destination.second - origin.second) * .22f).coerceIn(-96f * density, 96f * density)
+
+                // Settle the router while still on the main thread, before either page
+                // can be drawn. Only the independent overlay represents the outgoing player.
+                runCatching { showMain.invoke(main, null) }
+                val result = chain.proceedWith(animator, arrayOf(false))
+                if (field(router, "target") === main && field(router, "current") === media) {
+                    call(router, "performComplete")
+                }
+                if (field(router, "current") === main && grid.isShown) {
+                    host.overlay.add(outgoing)
+                    grid.alpha = 0f
+                    // The full-height grid scales around its center. At .95 this moves
+                    // its top edge down by 2.5% before the reverse movement on reveal.
+                    animateControlCenterOverlayReturn(grid, outgoing, outgoing, dx, dy, scaleMainPanel = false) {
+                        host.overlay.remove(outgoing)
+                    }
+                }
+                result
+            }
+    }
+
+    private fun recordMediaOverlay(player: View, host: ViewGroup): View? {
+        if (player.width <= 0 || player.height <= 0 || !player.isHardwareAccelerated) return null
+        val frame = RenderNode("ControlCenterMediaReturn").apply {
+            setPosition(0, 0, player.width, player.height)
+            val canvas = beginRecording(player.width, player.height)
+            try {
+                player.draw(canvas)
+            } finally {
+                endRecording()
+            }
+        }
+        val playerPoint = IntArray(2).also(player::getLocationInWindow)
+        val rootPoint = IntArray(2).also(host::getLocationInWindow)
+        val left = playerPoint[0] - rootPoint[0]
+        val top = playerPoint[1] - rootPoint[1]
+        return object : View(player.context) {
+            override fun onDraw(canvas: Canvas) {
+                if (canvas.isHardwareAccelerated) canvas.drawRenderNode(frame)
+            }
+        }.apply {
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            layout(left, top, left + player.width, top + player.height)
+        }
+    }
+
+    private fun windowCenter(view: View): Pair<Float, Float> {
+        val position = IntArray(2).also(view::getLocationInWindow)
+        return (position[0] + view.width * .5f) to (position[1] + view.height * .5f)
     }
 
     private fun captureTransitionSnapshot(fromView: Any?, state: PanelState): TransitionSnapshot {
@@ -2327,6 +2410,8 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
             }
         """
 
+        private const val SECONDARY_PANEL_CONTROLLER =
+            "miui.systemui.controlcenter.panel.secondary.SecondaryPanelControllerBase"
         private const val MEDIA_PANEL_CONTROLLER =
             "miui.systemui.controlcenter.panel.secondary.media.MediaPanelController"
         private const val MEDIA_PANEL_DELEGATE =

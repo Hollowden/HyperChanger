@@ -14,8 +14,8 @@ internal data class ExpandedIslandGlassSettings(
 )
 
 internal fun readExpandedIslandGlassSettings(p: SharedPreferences) = ExpandedIslandGlassSettings(
-    useGlobal = p.getBoolean(USE_GLOBAL, false),
-    glass = readSoftGlassSettings(p, EXPANDED_ISLAND_GLASS_PREFIX).glassOnly(),
+    useGlobal = false,
+    glass = SoftGlassSlot.EXPANDED_ISLAND.read(p).nativeSettings.glassOnly(),
 )
 
 internal fun resolveExpandedIslandGlass(p: SharedPreferences): SoftGlassSettings =
@@ -25,6 +25,7 @@ internal fun resolveExpandedIslandGlass(p: SharedPreferences): SoftGlassSettings
 
 /** Start from the immutable vendor token on every update, never the last tuned array. */
 internal fun tuneExpandedIslandGlass(original: FloatArray, opacity: Int, glass: SoftGlassSettings): FloatArray {
+    if (glass.fixedStyle != null) return tuneSoftGlass(original, glass)
     val baseline = original.copyOf()
     if (baseline.size <= 14) return baseline
     return tuneSoftGlass(baseline, glass).also {

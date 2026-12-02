@@ -5721,6 +5721,10 @@ public class Main extends XposedModule {
         }, 32L);
     }
 
+    public static int wallpaperGeneration() {
+        return sShadeWpGeneration;
+    }
+
     /** The wallpaper is not the one we cached any more. */
     static void invalidateShadeWallpaper() {
         sShadeWpGeneration++;

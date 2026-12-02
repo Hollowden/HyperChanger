@@ -354,26 +354,10 @@ private enum class PageId {
     SHADE_PRESETS,
     SOFT_GLASS_PARAMETERS,
     SOFT_GLASS_PRESETS,
-    HOME_LAUNCH_ANIMATION_PARAMETERS,
-    HOME_LAUNCH_ANIMATION_PRESETS,
-    CLEAR_FROST_PARAMETERS,
-    CLEAR_FROST_PRESETS,
-    CAMERA_MAIN,
-    CAMERA_GALLERY_EDITOR,
-    CAMERA_WATERMARKS,
-    CAMERA_SHUTTER_SOUNDS,
-    IOS_NOTIFICATION_CLOCK_GLASS, CONTROL_CENTER_TOP_BUTTONS, CONTROL_CENTER_TILE_LAYOUT, CONTROL_CENTER_TILE_LAYOUT_LANDSCAPE, CONTROL_CENTER_TILE_GROUP, CONTROL_CENTER_MULTI_PAGE, CONTROL_CENTER_FOCUS_MODE, CONTROL_CENTER_FOCUS_MODE_EDITOR, CLASSIC_CONTROL_CENTER, CLASSIC_CONTROL_CENTER_PRESETS,
-    GESTURE_HANDLE_STYLE, DESKTOP, DESKTOP_FOLDER, DESKTOP_DOCK, DESKTOP_ICONS_AND_MATERIAL, DESKTOP_LAUNCH_ANIMATION, DESKTOP_RECENTS, DESKTOP_MATERIAL, DESKTOP_CUSTOM_ICONS, DESKTOP_CUSTOM_ICON_PACKS,
-    ISLAND, ISLAND_COLLAPSED, ISLAND_EXPANDED, ISLAND_EXPANDED_BACKGROUND, ISLAND_NOTIFICATION, ISLAND_SIMULATION, IOS_NOTIFICATION_CENTER, IOS_NOTIFICATION_HEADER_SETTINGS, UNLOCK_ISLAND, NOTIFICATION_RESTRICTIONS, NOTIFICATION_MEDIA_CARD,
-    STATUS, STATUS_BAR_SECTION, CONTROL_CENTER_SECTION, STATUS_ADJUSTMENT, STATUS_BAR_LEFT_ICONS, STATUS_SIGNAL_CUSTOMIZATION, STATUS_SIGNAL_TUNING, CONTROL,
-    LOCK, LOCK_APPEARANCE, LOCK_CLOCK_STATUS, LOCK_NOTIFICATION_ISLAND, LOCK_MEDIA, LOCK_WIDGETS, LOCK_BOTTOM_SHORTCUTS, LOCKSCREEN_MUSIC, LOCKSCREEN_CAPSULE, LOCKSCREEN_SHORTCUT_BACKGROUND, LIFT_TO_WAKE_SCHEDULE, LOCKSCREEN_WIDGET_EDITOR, LOCKSCREEN_WIDGET_BACKGROUND, LYRIC_LIBRARY, RASTER_WALLPAPER,
-    SUPER_XIAOAI, SUPER_XIAOAI_ASSISTANT, SUPER_XIAOAI_IME,
-    CAMERA, CAMERA_PALETTE,
-    SYSTEM_UPDATE, SYSTEM_UPDATE_APPEARANCE, SYSTEM_UPDATE_CONTROL, SYSTEM_UPDATE_SPOOF, SYSTEM_UPDATE_UI,
-    SYSTEM_SETTINGS, SETTINGS_SOUND, SETTINGS_APP, SETTINGS_GOOGLE, SETTINGS_ENTRIES, SETTINGS_DEVICE_INFO,
-    SYSTEM_FRAMEWORK, FRAMEWORK_FREEFORM, FRAMEWORK_VOLUME, FRAMEWORK_FEATURES, FRAMEWORK_SCREENSHOT,
-    DEVICE_PROFILE,
-    DEVICE_PROFILE_PRESETS, DEVICE_PROFILE_CLOUD_PRESETS, CUSTOM_DEPTH_WALLPAPER, LOCKSCREEN_CLOCK_FONT_LIBRARY,
+    IOS_NOTIFICATION_CLOCK_GLASS, CONTROL_CENTER_TOP_BUTTONS, CONTROL_CENTER_TILE_LAYOUT, CONTROL_CENTER_TILE_LAYOUT_LANDSCAPE, CONTROL_CENTER_MULTI_PAGE, CONTROL_CENTER_FOCUS_MODE,
+    GESTURE_HANDLE_STYLE, DESKTOP, DESKTOP_MATERIAL,
+    ISLAND, ISLAND_COLLAPSED, ISLAND_EXPANDED, ISLAND_EXPANDED_BACKGROUND, IOS_NOTIFICATION_CENTER, IOS_NOTIFICATION_HEADER_SETTINGS, UNLOCK_ISLAND, NOTIFICATION_RESTRICTIONS, NOTIFICATION_MEDIA_CARD, STATUS, STATUS_ADJUSTMENT, STATUS_SIGNAL_CUSTOMIZATION, STATUS_SIGNAL_TUNING, CONTROL, LOCK, LOCKSCREEN_MUSIC, LOCKSCREEN_CAPSULE, LOCKSCREEN_SHORTCUT_BACKGROUND, LIFT_TO_WAKE_SCHEDULE, LOCKSCREEN_WIDGET_EDITOR, LOCKSCREEN_WIDGET_BACKGROUND, LYRIC_LIBRARY, RASTER_WALLPAPER, SUPER_XIAOAI, CAMERA, CAMERA_PALETTE, SYSTEM_UPDATE, SYSTEM_SETTINGS, SYSTEM_FRAMEWORK, DEVICE_PROFILE,
+    DEVICE_PROFILE_PRESETS, DEVICE_PROFILE_CLOUD_PRESETS, CUSTOM_DEPTH_WALLPAPER,
     SETTINGS_FLOATING_SEARCH_PARAMETERS, SETTINGS_APPEARANCE_HOME, SETTINGS_APPEARANCE_DEVICE, SETTINGS_ENTRY_LABELS, SETTINGS_ENTRY_ICONS, SETTINGS_ENTRY_APPEARANCE, THEME_AND_COLOR, TUTORIAL_DEVICE_CARD, ABOUT, LICENSE, LANGUAGE, DONATE, OPEN, CONTRIBUTORS,
     LEGAL_DISCLAIMER, LEGAL_PRIVACY, LEGAL_USER_AGREEMENT,
     SOFTWARE_UPDATE, UPDATE_LOG,
@@ -706,8 +690,8 @@ private fun categorySearchItems(): List<CategorySearchItem> = listOf(
         PageId.STATUS,
     ),
     CategorySearchItem(
-        tr("cc_focus_mode_title", "专注模式"),
-        tr("category_search_cc_focus_mode_description", "当勿扰模式磁贴调整为 2×1 或更宽时启用类似 iOS 专注模式胶囊样式与模式选择面板，支持自定义图标与文本。"),
+        tr("cc_focus_default_dnd_name", "勿扰模式"),
+        tr("cc_dnd_capsule_hint", "点按整张卡片即可打开或关闭系统勿扰模式。"),
         setOf(ScopeApplication.SYSTEM_UI),
         PageId.CONTROL_CENTER_FOCUS_MODE,
     ),
@@ -812,17 +796,7 @@ private fun categoryDeepSearchItems(): List<CategorySearchItem> {
         entry("移动网络类型参数微调", "移动网络类型参数微调", PageId.STATUS_MOBILE_NETWORK_TYPE_TUNING, ui),
         entry("锁屏小组件背景设置", "锁屏小组件背景设置", PageId.LOCKSCREEN_WIDGET_BACKGROUND, ui, ScopeApplication.AOD),
         entry("歌词库", "歌词库", PageId.LYRIC_LIBRARY, ui),
-        entry("softGlassParameters", "柔光玻璃参数", PageId.SOFT_GLASS_PARAMETERS, ui),
-        entry("softGlassPresets", "柔光玻璃预设", PageId.SOFT_GLASS_PRESETS, ui),
-        entry("文件夹", "文件夹", PageId.DESKTOP_FOLDER, ScopeApplication.DESKTOP),
-        entry("Dock 栏", "Dock 栏", PageId.DESKTOP_DOCK, ScopeApplication.DESKTOP),
-        entry("desktopIconsAndMaterialTitle", "图标与材质", PageId.DESKTOP_ICONS_AND_MATERIAL, ScopeApplication.DESKTOP),
-        entry("desktopLaunchAnimationTitle", "应用启动动画", PageId.DESKTOP_LAUNCH_ANIMATION, ScopeApplication.DESKTOP),
-        entry("多任务", "多任务", PageId.DESKTOP_RECENTS, ScopeApplication.DESKTOP),
-        entry("homeLaunchCurveAdvancedTitle", "动画曲线高级设置", PageId.HOME_LAUNCH_ANIMATION_PARAMETERS, ScopeApplication.DESKTOP),
-        entry("homeLaunchCurvePresetLibraryTitle", "动画曲线预设库", PageId.HOME_LAUNCH_ANIMATION_PRESETS, ScopeApplication.DESKTOP),
-        entry("clearFrostTitle", "清透磨砂材质参数调整", PageId.CLEAR_FROST_PARAMETERS, ui),
-        entry("clearFrostPresets", "清透磨砂材质预设", PageId.CLEAR_FROST_PRESETS, ui),
+        entry("fixedGlassStyles", "玻璃样式", PageId.SOFT_GLASS_PARAMETERS, ui),
         entry("导航与通知预设", "导航与通知预设", PageId.SHADE_PRESETS, ui),
         entry("联系人与拨号背景", "联系人与拨号背景", PageId.CONTACTS_DIALER_BACKGROUND, ScopeApplication.CONTACTS_DIALER),
         entry("侧边栏玻璃参数", "侧边栏玻璃参数", PageId.SIDEBAR_GLASS, ScopeApplication.SECURITY_CENTER),
@@ -958,10 +932,7 @@ private fun categorySearchKeywords(page: PageId?): String = when (page) {
     PageId.CONTROL_CENTER_MULTI_PAGE -> if (CONTROL_CENTER_MULTI_PAGE_FEATURE_ENABLED) {
         "控制中心 多页 媒体 连接 快捷控制 指示条 control center multi page media connectivity controls indicator"
     } else ""
-    PageId.CONTROL_CENTER_FOCUS_MODE,
-    PageId.CONTROL_CENTER_FOCUS_MODE_EDITOR -> "控制中心 专注模式 勿扰 睡眠 驾驶 工作 图标 文本 control center focus mode dnd sleep driving work"
-    PageId.CLASSIC_CONTROL_CENTER,
-    PageId.CLASSIC_CONTROL_CENTER_PRESETS -> "经典控制中心 旧版控制中心 快捷设置 磁贴 模糊 柔光玻璃 清透磨砂 预设 亮度条 音量条 自动亮度 顶栏 classic control center presets qs tiles blur glass frost brightness volume"
+    PageId.CONTROL_CENTER_FOCUS_MODE -> "控制中心 勿扰模式 control center do not disturb dnd"
     PageId.LOCK -> "锁屏 时钟 壁纸 小组件 keyguard lockscreen clock wallpaper widgets"
     PageId.LOCKSCREEN_MUSIC -> "锁屏 音乐 专辑 封面 歌词 lockscreen music album cover lyrics"
     PageId.LOCKSCREEN_CAPSULE -> "锁屏 胶囊 通知 媒体 lockscreen capsule notification media"
@@ -1534,6 +1505,8 @@ private fun Root(
                 ControlCenterTileGroupStore(context).syncRemote(it)
                 ControlCenterTileLayoutLandscapeSettingsStore(context).syncRemote(it)
                 ControlCenterMultiPageSettingsStore(context).syncRemote(it)
+                syncFixedGlassStyles(context, it)
+                ControlCenterConnectivityWidgetSettingsStore(context).syncRemote(it)
                 ControlCenterMediaBigCoverSettingsStore(context).syncRemote(it)
                 ClassicControlCenterSettingsStore(context).syncRemote(it)
                 ControlCenterFocusModeSettingsStore(context).syncRemote(it)
@@ -5106,51 +5079,8 @@ private fun DesktopRecentsPage(
 }
 
 @Composable
-private fun HomeGlassMaterialControls(dock: Boolean) {
-    val context = LocalContext.current
-    val service by HookApplication.service.collectAsStateWithLifecycle()
-    val store = remember(context) { HomeGlassSettingsStore(context) }
-    var selected by remember(dock) { mutableStateOf(store.read(dock)) }
-    val changed = LocalDesktopSettingsChanged.current
-    LaunchedEffect(service) {
-        service?.let(store::syncRemote)
-        selected = store.read(dock)
-    }
-    fun apply(transform: (HomeGlassSurfaceSettings) -> HomeGlassSurfaceSettings) {
-        store.update(service, dock, transform)
-        selected = store.read(dock)
-        val p = context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE)
-        if (stageHomeRecentsNativeConfig(context, readHomeRecentsSettings(p))) changed()
-        else Toast.makeText(context, tr("写入桌面配置失败，请检查 Root 权限", "写入桌面配置失败，请检查 Root 权限"), Toast.LENGTH_LONG).show()
-    }
-    Column {
-        if (dock) {
-            OverlayDropdownPreference(
-                title = tr("柔光玻璃参数来源", "柔光玻璃参数来源"),
-                items = listOf(tr("系统默认", "系统默认"), tr("全局柔光玻璃参数", "全局柔光玻璃参数"), tr("自定义", "自定义")),
-                selectedIndex = selected.dockSource.ordinal,
-                onSelectedIndexChange = { index -> apply { it.copy(dockSource = DockGlassParameterSource.entries[index]) } },
-            )
-        } else {
-            SwitchPreference(
-                title = tr("使用全局柔光玻璃参数", "使用全局柔光玻璃参数"),
-                checked = selected.useGlobal,
-                onCheckedChange = { value -> apply { it.copy(useGlobal = value) } },
-            )
-        }
-        AnimatedVisibility(
-            visible = if (dock) selected.dockSource == DockGlassParameterSource.CUSTOM else !selected.useGlobal,
-            enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = .96f),
-            exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = .96f),
-        ) {
-            SoftGlassMaterialSliders(
-                glass = selected.glass,
-                onChange = { transform -> apply { it.copy(glass = transform(it.glass)) } },
-                includeBackdrop = false,
-            )
-        }
-    }
-}
+private fun HomeGlassMaterialControls(dock: Boolean) =
+    UnifiedSoftGlassLinkRow(if (dock) SoftGlassSlot.HOME_DOCK else SoftGlassSlot.HOME_DESKTOP)
 
 @Composable
 private fun HomeMaterialPage(back: () -> Unit) = AppPage(tr("桌面材质调整", "桌面材质调整"), back, restartScopes = setOf(ScopeApplication.DESKTOP)) { padding, scroll ->
@@ -6839,15 +6769,7 @@ private fun Detail(
         )
         PageId.DESKTOP_CUSTOM_ICON_PACKS -> HomeIconPackManagerPage(back)
         PageId.SHADE_PRESETS -> ShadePresets(settings, update, presetActions, back)
-        PageId.SOFT_GLASS_PARAMETERS -> SoftGlassParametersPage(openPage, back)
-        PageId.SOFT_GLASS_PRESETS -> SoftGlassPresetsPage(back)
-        PageId.HOME_LAUNCH_ANIMATION_PARAMETERS -> HomeLaunchAnimationParametersPage(
-            openPresets = { openPage(PageId.HOME_LAUNCH_ANIMATION_PRESETS) },
-            back = back,
-        )
-        PageId.HOME_LAUNCH_ANIMATION_PRESETS -> HomeLaunchAnimationPresetsPage(back)
-        PageId.CLEAR_FROST_PARAMETERS -> ClearFrostParametersPage({ openPage(PageId.CLEAR_FROST_PRESETS) }, back)
-        PageId.CLEAR_FROST_PRESETS -> ClearFrostPresetsPage(back)
+        PageId.SOFT_GLASS_PARAMETERS, PageId.SOFT_GLASS_PRESETS -> SoftGlassParametersPage(back)
         PageId.GESTURE_HANDLE_STYLE -> GestureHandleStylePage(back)
         PageId.ISLAND -> Island(openPage, back)
         PageId.ISLAND_NOTIFICATION,
@@ -6870,24 +6792,9 @@ private fun Detail(
         PageId.CONTROL_CENTER_TILE_GROUP -> ControlCenterTileGroupPage(back)
         PageId.CONTROL_CENTER_TILE_LAYOUT_LANDSCAPE -> ControlCenterTileLayoutLandscapePage(back)
         PageId.CONTROL_CENTER_MULTI_PAGE -> ControlCenterMultiPagePage(back)
-        PageId.CONTROL_CENTER_FOCUS_MODE -> ControlCenterFocusModePage(
-            back = back,
-            openEditor = { modeId ->
-                pendingFocusModeEditId = modeId
-                openPage(PageId.CONTROL_CENTER_FOCUS_MODE_EDITOR)
-            },
-        )
-        PageId.CONTROL_CENTER_FOCUS_MODE_EDITOR -> ControlCenterFocusModeEditorPage(
-            modeId = pendingFocusModeEditId,
-            back = back,
-        )
-        PageId.CLASSIC_CONTROL_CENTER -> ClassicControlCenterPage({ openPage(PageId.CLASSIC_CONTROL_CENTER_PRESETS) }, back)
-        PageId.CLASSIC_CONTROL_CENTER_PRESETS -> ClassicControlCenterPresetsPage(back)
-        PageId.STATUS -> Status(openPage, back)
-        PageId.STATUS_BAR_SECTION,
-        PageId.CONTROL_CENTER_SECTION -> StatusSectionPage(page, settings, update, openPage, back)
-        PageId.STATUS_ADJUSTMENT -> StatusAdjustment(settings, update, openPage, back)
-        PageId.STATUS_BAR_LEFT_ICONS -> StatusBarLeftIconsPage(back)
+        PageId.CONTROL_CENTER_FOCUS_MODE -> ControlCenterFocusModePage(back)
+        PageId.STATUS -> Status(settings, update, openPage, back)
+        PageId.STATUS_ADJUSTMENT -> StatusAdjustment(settings, update, back)
         PageId.STATUS_SIGNAL_CUSTOMIZATION -> StatusSignalCustomization(settings, update, openPage, back)
         PageId.STATUS_SIGNAL_TUNING -> StatusStackedSignalTuning(settings, update, back)
         PageId.STATUS_MOBILE_NETWORK_TYPE_TUNING -> StatusMobileNetworkTypeTuning(settings, update, back)
@@ -7520,17 +7427,6 @@ private fun mediaTimeText(milliseconds: Long): String {
 }
 
 @Composable
-private fun XiaoAiGlassSliders(value: XiaoAiGlassParameters, update: (XiaoAiGlassParameters) -> Unit) {
-    ParameterIntSlide(tr("xiaoaiGlassBlur", "模糊强度"), value.blur, 0..200, "%", defaultValue = 100) { update(value.copy(blur = it)) }
-    ParameterIntSlide(tr("xiaoaiGlassRefraction", "折射强度"), value.refraction, 0..200, "%", defaultValue = 100) { update(value.copy(refraction = it)) }
-    ParameterIntSlide(tr("xiaoaiGlassSoftLight", "柔光强度"), value.softLight, 0..200, "%", defaultValue = 100) { update(value.copy(softLight = it)) }
-    ParameterIntSlide(tr("xiaoaiGlassSaturation", "饱和度"), value.saturation, 0..200, "%", defaultValue = 100) { update(value.copy(saturation = it)) }
-    ParameterIntSlide(tr("xiaoaiGlassBrightness", "亮度"), value.brightness, 0..200, "%", defaultValue = 100) { update(value.copy(brightness = it)) }
-    // No opacity slider: the shader's layer alpha must stay at its native value or the glass layer
-    // is dropped entirely. See SuperXiaoAiInputGlassSettings.
-}
-
-@Composable
 private fun SuperXiaoAi(
     openPage: (PageId) -> Unit,
     back: () -> Unit,
@@ -7595,7 +7491,7 @@ private fun SuperXiaoAiSectionPage(
         if (section == PageId.SUPER_XIAOAI_ASSISTANT && floating.enabled) {
             item {
                 Group(tr("xiaoaiInputParameters", "超级小爱悬浮输入框柔光玻璃参数")) {
-                    XiaoAiGlassSliders(floating.parameters) { value -> updateFloating { it.copy(parameters = value) } }
+                    UnifiedSoftGlassLinkRow(SoftGlassSlot.XIAOAI)
                 }
             }
         }
@@ -7856,8 +7752,6 @@ private fun IosNotificationCenterPage(
     var iosSettings by remember { mutableStateOf(iosStore.settings) }
     val expansionStore = remember(context) { IosNotificationExpansionSettingsStore(context) }
     var stagedExpansion by remember { mutableStateOf(expansionStore.enabled) }
-    val refractionStore = remember(context) { IosNotificationRefractionSettingsStore(context) }
-    var bottomRefraction by remember { mutableStateOf(refractionStore.enabled) }
     val headerStore = remember(context) { IosNotificationHeaderSettingsStore(context) }
     var headerSettings by remember { mutableStateOf(headerStore.settings) }
     val offsetStore = remember(context) { IosNotificationBottomOffsetSettingsStore(context) }
@@ -7872,7 +7766,6 @@ private fun IosNotificationCenterPage(
     LaunchedEffect(service) {
         service?.let(iosStore::syncRemote)
         service?.let(expansionStore::syncRemote)
-        service?.let(refractionStore::syncRemote)
         service?.let(headerStore::syncRemote)
         service?.let(offsetStore::syncRemote)
         service?.let(shortcutStore::syncRemote)
@@ -7880,7 +7773,6 @@ private fun IosNotificationCenterPage(
         service?.let(layoutStore::syncRemote)
         iosSettings = iosStore.settings
         stagedExpansion = expansionStore.enabled
-        bottomRefraction = refractionStore.enabled
         headerSettings = headerStore.settings
         offsetDp = offsetStore.offsetDp
         showLockscreenShortcuts = shortcutStore.enabled
@@ -8015,65 +7907,13 @@ private fun IosNotificationCenterPage(
 
 @Composable
 private fun IosNotificationClockGlassPage(back: () -> Unit) {
-    val context = LocalContext.current
-    val service by HookApplication.service.collectAsStateWithLifecycle()
-    val changed = LocalNotificationSettingsChanged.current
-    val store = remember(context) { IosNotificationLayoutSettingsStore(context) }
-    var value by remember { mutableStateOf(store.clock) }
-    LaunchedEffect(service) {
-        service?.let(store::syncRemote)
-        value = store.clock
-    }
-    val update: ((btm.m.os4.systemuihook.newnotificationcenter.IosNotificationClockSettings) -> btm.m.os4.systemuihook.newnotificationcenter.IosNotificationClockSettings) -> Unit = { transform ->
-        store.updateClock(service, transform)
-        value = store.clock
-        changed()
-    }
     AppPage(tr("iosNotificationClockGlass", "通知中心大时钟柔光玻璃"), back,
         restartScopes = setOf(ScopeApplication.SYSTEM_UI, ScopeApplication.AOD, ScopeApplication.THEME_MANAGER)) { padding, scroll ->
         AppList(padding, scroll, 28) {
             item {
                 Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
-                    SwitchPreference(
-                        title = tr("iosNotificationClockGlassEnabled", "启用大时钟柔光玻璃调整"),
-                        checked = value.enabled,
-                        onCheckedChange = { enabled -> update { it.copy(enabled = enabled) } },
-                    )
-                    AnimatedVisibility(visible = value.enabled) {
-                        SwitchPreference(
-                            title = tr("iosNotificationClockGlassUseGlobal", "使用全局柔光玻璃材质参数"),
-                            checked = value.useGlobal,
-                            onCheckedChange = { useGlobal -> update { it.copy(useGlobal = useGlobal) } },
-                        )
-                    }
-                }
-            }
-            if (value.enabled && !value.useGlobal) item {
-                Group(tr("iosNotificationClockGlassParameters", "大时钟柔光玻璃参数")) {
-                    val glass = value.glass
-                    ParameterIntSlide(tr("玻璃模糊", "玻璃模糊"), glass.refractionBlur, 0..200, "%", 100) { number ->
-                        update { it.copy(glass = it.glass.copy(refractionBlur = number)) }
-                    }
-                    softGlassParameters.forEach { definition ->
-                        ParameterIntSlide(
-                            tr(definition.title, definition.title),
-                            glass.adjustments[definition.key] ?: 0,
-                            definition.adjustmentRange,
-                            "%",
-                            if (definition.key == "darker") -100 else 0,
-                        ) { number ->
-                            update { it.copy(glass = it.glass.copy(adjustments = it.glass.adjustments + (definition.key to number))) }
-                        }
-                    }
-                    ParameterIntSlide(tr("softGlassBackgroundBlur", "背景模糊度"), glass.backgroundBlur, 0..200, "%", 100) { number ->
-                        update { it.copy(glass = it.glass.copy(backgroundBlur = number)) }
-                    }
-                    ParameterIntSlide(tr("softGlassBackgroundScale", "背景缩放程度"), glass.backgroundScale, 0..200, "%", 100) { number ->
-                        update { it.copy(glass = it.glass.copy(backgroundScale = number)) }
-                    }
-                    ParameterIntSlide(tr("背景不透明度", "背景不透明度"), glass.backgroundOpacity, 0..200, "%", 100) { number ->
-                        update { it.copy(glass = it.glass.copy(backgroundOpacity = number)) }
-                    }
+                    UnifiedSoftGlassLinkRow(SoftGlassSlot.IOS_NOTIFICATION_CLOCK)
+
                 }
             }
         }
@@ -8191,14 +8031,7 @@ private fun IosNotificationHeaderSettingsPage(back: () -> Unit) {
                                     ParameterIntSlide(tr("iosNotificationClearAdvancedBlur", "高级材质模糊半径"), settings.clearButtonAdvancedBlurRadius, 0..120, " px", 36) { value -> update { it.copy(clearButtonAdvancedBlurRadius = value) } }
                                     SwitchPreference(title = tr("iosNotificationClearAdvancedHighlight", "高级材质高光"), checked = settings.clearButtonAdvancedHighlight, onCheckedChange = { value -> update { it.copy(clearButtonAdvancedHighlight = value) } })
                                 }
-                                else -> Column {
-                                    ShortcutBackgroundColorPreference(tr("iosNotificationClearSoftColor", "柔光玻璃颜色"), settings.clearButtonSoftGlassColor) { value -> update { it.copy(clearButtonSoftGlassColor = value) } }
-                                    ParameterIntSlide(tr("iosNotificationClearSoftOpacity", "柔光玻璃不透明度"), settings.clearButtonSoftGlassOpacity, 0..100, "%", 10) { value -> update { it.copy(clearButtonSoftGlassOpacity = value) } }
-                                    ParameterIntSlide(tr("iosNotificationClearSoftBackdropBlur", "柔光玻璃背景模糊"), settings.clearButtonSoftGlassBackdropBlurRadius, 0..120, " px", 80) { value -> update { it.copy(clearButtonSoftGlassBackdropBlurRadius = value) } }
-                                    ParameterIntSlide(tr("iosNotificationClearSoftBlur", "柔光玻璃前景模糊"), settings.clearButtonSoftGlassBlurRadius, 0..120, " px", 36) { value -> update { it.copy(clearButtonSoftGlassBlurRadius = value) } }
-                                    ParameterFloatSlide(tr("iosNotificationClearSoftLuminance", "柔光玻璃亮度"), settings.clearButtonSoftGlassLuminance, 0f..0.4f, .14f) { value -> update { it.copy(clearButtonSoftGlassLuminance = value) } }
-                                    ParameterIntSlide(tr("iosNotificationClearSoftRefraction", "柔光玻璃折射度"), settings.clearButtonSoftGlassRefraction, -100..100, " x0.01", 0) { value -> update { it.copy(clearButtonSoftGlassRefraction = value) } }
-                                }
+                                else -> UnifiedSoftGlassLinkRow(SoftGlassSlot.CLEAR_BUTTON)
                             }
                         }
                     }
@@ -8399,66 +8232,11 @@ private fun ShadeSectionPage(
             ?.putBoolean(KEY_HIDE_GLOBAL_GESTURE_HANDLE, gesturePrefs.getBoolean(KEY_HIDE_GLOBAL_GESTURE_HANDLE, false))
             ?.apply()
     }
-    val softGlassStore = remember(context) { SoftGlassSettingsStore(context) }
-    var softGlass by remember { mutableStateOf(softGlassStore.settings) }
-    val clearFrostStore = remember(context) { ClearFrostSettingsStore(context) }
-    var clearFrost by remember { mutableStateOf(clearFrostStore.settings) }
-    val glassChanged = LocalNotificationSettingsChanged.current
-    LaunchedEffect(service) {
-        softGlassStore.reload()
-        service?.let(softGlassStore::syncRemote)
-        softGlass = softGlassStore.settings
-        clearFrostStore.reload()
-        service?.let(clearFrostStore::syncRemote)
-        clearFrost = clearFrostStore.settings
-    }
     AppList(p, scroll, 28) {
-        if (section == PageId.SHADE_SOFT_GLASS) item {
-            Group(tr("柔光玻璃参数调整", "柔光玻璃参数调整")) {
-                SwitchPreference(
-                    title = tr("柔光玻璃参数调整", "柔光玻璃参数调整"),
-                    summary = tr("softGlassScope", "统一调整通知、控制中心与悬浮通知的柔光玻璃，保留系统浅色与深色材质差异。"),
-                    checked = softGlass.enabled,
-                    onCheckedChange = { enabled ->
-                        softGlassStore.update(service) { it.copy(enabled = enabled) }
-                        softGlass = softGlassStore.settings
-                        glassChanged()
-                    },
-                )
-                AnimatedVisibility(
-                    visible = softGlass.enabled,
-                    enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = .96f),
-                    exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = .96f),
-                ) {
-                    Column {
-                        SharedViewArrowPreference(title = tr("柔光玻璃参数调整", "柔光玻璃参数调整"), onClick = { openPage(PageId.SOFT_GLASS_PARAMETERS) })
-                        SharedViewArrowPreference(title = tr("softGlassPresets", "柔光玻璃预设"), onClick = { openPage(PageId.SOFT_GLASS_PRESETS) })
-                    }
-                }
-            }
-        }
-        if (section == PageId.SHADE_CLEAR_FROST) item {
-            Group(tr("clearFrostTitle", "清透磨砂材质参数调整")) {
-                SwitchPreference(
-                    title = tr("clearFrostTitle", "清透磨砂材质参数调整"),
-                    summary = tr("clearFrostScope", "统一调整通知、控制中心与悬浮通知的清透磨砂材质，支持混色预设、自定义混色、高光描边、阴影与背景调节。"),
-                    checked = clearFrost.enabled,
-                    onCheckedChange = { enabled ->
-                        clearFrostStore.update(service) { it.copy(enabled = enabled) }
-                        clearFrost = clearFrostStore.settings
-                        glassChanged()
-                    },
-                )
-                AnimatedVisibility(
-                    visible = clearFrost.enabled,
-                    enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = .96f),
-                    exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = .96f),
-                ) {
-                    Column {
-                        SharedViewArrowPreference(title = tr("clearFrostTitle", "清透磨砂材质参数调整"), onClick = { openPage(PageId.CLEAR_FROST_PARAMETERS) })
-                        SharedViewArrowPreference(title = tr("clearFrostPresets", "清透磨砂材质预设"), onClick = { openPage(PageId.CLEAR_FROST_PRESETS) })
-                    }
-                }
+        item {
+            Group(tr("fixedGlassStyles", "玻璃样式")) {
+                SharedViewArrowPreference(title = tr("fixedGlassLocations", "各位置的玻璃样式"),
+                    onClick = { openPage(PageId.SOFT_GLASS_PARAMETERS) })
             }
         }
 
@@ -8574,391 +8352,20 @@ internal fun SoftGlassHeaderTabs(tabs: List<String>, selected: Int, widthScale: 
 }
 
 @Composable
-private fun SoftGlassParametersPage(openPage: (PageId) -> Unit, back: () -> Unit) {
-    var tab by rememberSaveable { mutableIntStateOf(0) }
-    var showResetConfirmation by rememberSaveable { mutableStateOf(false) }
-    val context = LocalContext.current
-    val service by HookApplication.service.collectAsStateWithLifecycle()
-    val changed = LocalNotificationSettingsChanged.current
-    val store = remember(context) { SoftGlassSettingsStore(context) }
-    var value by remember { mutableStateOf(store.settings) }
-    LaunchedEffect(service) {
-        store.reload()
-        service?.let(store::syncRemote)
-        value = store.settings
-    }
-    val updateGlass: ((SoftGlassSettings) -> SoftGlassSettings) -> Unit = { transform ->
-        store.update(service, transform)
-        value = store.settings
-        changed()
-    }
-    AppPage(
-        tr("柔光玻璃参数调整", "柔光玻璃参数调整"), back,
-        restartScopes = setOf(ScopeApplication.SYSTEM_UI),
-        header = {
-            SoftGlassHeaderTabs(
-                listOf(tr("玻璃参数调整", "玻璃参数调整"), tr("背景调整", "背景调整")),
-                tab, { tab = it },
-            )
-        },
-    ) { padding, scroll ->
+private fun SoftGlassParametersPage(back: () -> Unit) =
+    AppPage(tr("fixedGlassStyles", "玻璃样式"), back) { padding, scroll ->
         AppList(padding, scroll, 28) {
-            item {
-                Group(tr("softGlassPresets", "柔光玻璃预设")) {
-                    SharedViewArrowPreference(title = tr("softGlassPresets", "柔光玻璃预设"), onClick = { openPage(PageId.SOFT_GLASS_PRESETS) })
-                    SharedViewArrowPreference(
-                        title = tr("softGlassReset", "恢复柔光玻璃默认参数"),
-                        onClick = { showResetConfirmation = true },
-                    )
-                }
-            }
-            if (tab == 0) {
-                item {
-                    Group(tr("softGlassOptics", "玻璃光学参数")) {
-                        ParameterIntSlide(tr("玻璃模糊", "玻璃模糊"), value.refractionBlur, 0..200, "%", 100) { n ->
-                            updateGlass { it.copy(refractionBlur = n) }
-                        }
-                        Text(
-                            tr("softGlassOpticsHint", "0% 保持系统原值。边缘羽化越高，反射越弱；100% 关闭边缘反射。其余参数负值减弱、正值增强；原值为零时按小幅偏移调整。点击数值可精确输入或恢复默认。"),
-                            modifier = Modifier.padding(16.dp), style = MiuixTheme.textStyles.body2,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        )
-                        softGlassParameters.forEach { definition ->
-                            ParameterIntSlide(tr(definition.title, definition.title), value.adjustments[definition.key] ?: 0, definition.adjustmentRange, "%", if (definition.key == "darker") -100 else 0) { n ->
-                                updateGlass { it.copy(adjustments = it.adjustments + (definition.key to n)) }
-                            }
-                        }
-                    }
-                }
-            } else if (tab == 1) {
-                item {
-                    Group(tr("背景调整", "背景调整")) {
-                        Text(
-                            tr("softGlassBackgroundHint", "统一调整通知中心、控制中心及柔光玻璃采样背景。100% 保持系统值，0% 关闭对应效果；不透明度保留系统展开动画，系统原值为零时不会额外着色。"),
-                            modifier = Modifier.padding(16.dp), style = MiuixTheme.textStyles.body2,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        )
-                        ParameterIntSlide(tr("softGlassBackgroundBlur", "背景模糊度"), value.backgroundBlur, 0..200, "%", 100) { n -> updateGlass { it.copy(backgroundBlur = n) } }
-                        ParameterIntSlide(tr("softGlassBackgroundScale", "背景缩放程度"), value.backgroundScale, 0..200, "%", 100) { n -> updateGlass { it.copy(backgroundScale = n) } }
-                        ParameterIntSlide(tr("背景不透明度", "背景不透明度"), value.backgroundOpacity, 0..200, "%", 100) { n -> updateGlass { it.copy(backgroundOpacity = n) } }
-                    }
-                }
-            }
+            item { Group(tr("fixedGlassLocations", "各位置的玻璃样式")) {
+                SoftGlassSlot.entries.forEach { slot -> UnifiedSoftGlassLinkRow(slot) }
+            } }
         }
     }
-    WindowDialog(
-        show = showResetConfirmation,
-        title = tr("softGlassReset", "恢复柔光玻璃默认参数"),
-        summary = tr("softGlassResetConfirm", "确定将柔光玻璃的玻璃参数和背景参数恢复为默认值吗？"),
-        titleTextAlign = TextAlign.Left,
-        summaryTextAlign = TextAlign.Left,
-        onDismissRequest = { showResetConfirmation = false },
-    ) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            GlassDialogButton(
-                onClick = { showResetConfirmation = false },
-                modifier = Modifier.weight(1f),
-            ) { Text(tr("取消", "取消")) }
-            GlassDialogButton(
-                onClick = {
-                    showResetConfirmation = false
-                    updateGlass { it.resetParameters() }
-                },
-                modifier = Modifier.weight(1f),
-                colors = ButtonDefaults.buttonColorsPrimary(),
-            ) { Text(tr("确认", "确认")) }
-        }
-    }
-}
-
-@Composable
-private fun SoftGlassPresetsPage(back: () -> Unit) {
-    val context = LocalContext.current
-    val service by HookApplication.service.collectAsStateWithLifecycle()
-    val changed = LocalNotificationSettingsChanged.current
-    val store = remember(context) { SoftGlassSettingsStore(context) }
-    var presets by remember { mutableStateOf(store.presets) }
-    var showSave by remember { mutableStateOf(false) }
-    var saveAs by remember { mutableStateOf(false) }
-    var showNewPresetConfirmation by remember { mutableStateOf(false) }
-    var showImport by remember { mutableStateOf(false) }
-    var selected by remember { mutableStateOf<SoftGlassPreset?>(null) }
-    var deleteConfirmation by remember { mutableStateOf<SoftGlassPreset?>(null) }
-    var export by remember { mutableStateOf<SoftGlassPreset?>(null) }
-    var currentSettings by remember { mutableStateOf(store.settings) }
-    var appliedPresetId by remember { mutableStateOf<String?>(null) }
-    var pendingJson by remember { mutableStateOf<String?>(null) }
-    var qr by remember { mutableStateOf<QrShareRequest?>(null) }
-    var pendingQr by remember { mutableStateOf<QrShareRequest?>(null) }
-    val coroutine = rememberCoroutineScope()
-    fun toast(key: String) { Toast.makeText(context, tr(key, key), Toast.LENGTH_SHORT).show() }
-    LaunchedEffect(service) {
-        store.reload()
-        service?.let(store::syncRemote)
-        presets = store.presets
-        currentSettings = store.settings
-        appliedPresetId = store.appliedPresetId ?: (builtInSoftGlassPresets() + presets).firstOrNull {
-            currentSettings.matchesSoftGlassParameters(it.settings)
-        }?.id
-    }
-    DisposableEffect(store) {
-        val preferences = context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE)
-        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key != "soft_glass_custom_presets_v1") {
-                store.reload()
-                currentSettings = store.settings
-                appliedPresetId = store.appliedPresetId ?: appliedPresetId
-            }
-        }
-        preferences.registerOnSharedPreferenceChangeListener(listener)
-        onDispose { preferences.unregisterOnSharedPreferenceChangeListener(listener) }
-    }
-    LaunchedEffect(appliedPresetId, currentSettings, selected?.id, showSave) {
-        if (selected == null && !showSave) {
-            val appliedBuiltIn = builtInSoftGlassPresets().firstOrNull { it.id == appliedPresetId }
-            if (appliedBuiltIn != null && !currentSettings.matchesSoftGlassParameters(appliedBuiltIn.settings)) {
-                store.applyPreset(service, appliedBuiltIn)
-                currentSettings = store.settings
-                changed()
-            }
-        }
-    }
-    fun applyPreset(preset: SoftGlassPreset) {
-        store.reload()
-        store.applyPreset(service, preset)
-        store.setAppliedPreset(service, preset.id)
-        currentSettings = store.settings
-        appliedPresetId = preset.id
-        changed()
-        toast("预设已应用")
-    }
-    fun hasUnsavedPresetChanges(): Boolean {
-        val baseline = (builtInSoftGlassPresets() + presets).firstOrNull { it.id == appliedPresetId }?.settings
-            ?: return false
-        return !currentSettings.matchesSoftGlassParameters(baseline)
-    }
-    fun resetAndOpenNewPreset() {
-        store.update(service) { it.resetParameters() }
-        currentSettings = store.settings
-        appliedPresetId = null
-        store.setAppliedPreset(service, null)
-        changed()
-        saveAs = false
-        showSave = true
-    }
-    fun beginNewPreset() {
-        if (hasUnsavedPresetChanges()) {
-            showNewPresetConfirmation = true
-            return
-        }
-        resetAndOpenNewPreset()
-    }
-    fun importPayload(payload: String) {
-        runCatching { SoftGlassPresetCodec.decode(payload) }.onSuccess { preset ->
-            store.reload()
-            store.savePreset(service, preset)
-            presets = store.presets
-            applyPreset(preset)
-            toast("预设已导入")
-        }.onFailure { toast("导入失败") }
-    }
-    val jsonImport = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) coroutine.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
-                        val buffer = CharArray(SoftGlassPresetCodec.MAX_PAYLOAD_LENGTH + 1)
-                        var length = 0
-                        while (length < buffer.size) {
-                            val count = it.read(buffer, length, buffer.size - length)
-                            if (count < 0) break
-                            length += count
-                        }
-                        require(length <= SoftGlassPresetCodec.MAX_PAYLOAD_LENGTH)
-                        String(buffer, 0, length)
-                    } ?: error("Missing input")
-                }
-            }.onSuccess(::importPayload).onFailure { toast("导入失败") }
-        }
-    }
-    val qrImport = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) coroutine.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                    context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-                    require(bounds.outWidth > 0 && bounds.outHeight > 0)
-                    val options = BitmapFactory.Options().apply {
-                        inSampleSize = 1
-                        while (bounds.outWidth / inSampleSize > 2048 || bounds.outHeight / inSampleSize > 2048) inSampleSize *= 2
-                    }
-                    val bitmap = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) } ?: error("Missing image")
-                    try { readPresetQrCode(bitmap) } finally { bitmap.recycle() }
-                }
-            }.onSuccess(::importPayload).onFailure { toast("导入失败") }
-        }
-    }
-    val jsonExport = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        val payload = pendingJson
-        pendingJson = null
-        if (uri != null && payload != null) coroutine.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    context.contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { it.write(payload) } ?: error("Missing output")
-                }
-            }.onSuccess { toast("预设已导出") }.onFailure { toast("导出失败") }
-        }
-    }
-    val qrExport = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) { uri ->
-        val request = pendingQr
-        pendingQr = null
-        if (uri != null && request != null) coroutine.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    val bitmap = createPresetQrCode(request.payload)
-                    try {
-                        context.contentResolver.openOutputStream(uri)?.use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) } ?: error("Missing output")
-                    } finally { bitmap.recycle() }
-                }
-            }.onSuccess { toast("预设已导出") }.onFailure { toast("导出失败") }
-        }
-    }
-    fun display(preset: SoftGlassPreset): ShadePreset = ShadePreset(
-        if (preset.builtIn) tr(preset.name, preset.name) else preset.name,
-        SoftGlassPresetCodec.encode(preset), preset.builtIn,
-    )
-    AppPage(tr("softGlassPresets", "柔光玻璃预设"), back) { padding, scroll ->
-        AppList(padding, scroll, 28) {
-            item {
-                Group(tr("softGlassPresets", "柔光玻璃预设")) {
-                    Text(tr("softGlassPresetHint", "所有预设同时应用玻璃与背景参数，不会更改总开关。旧版单独预设缺少的部分恢复系统默认值。点击或长按预设可保存、另存为、使用、导出或删除。"), modifier = Modifier.padding(16.dp), style = MiuixTheme.textStyles.body2, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                    SharedViewArrowPreference(title = tr("新建预设", "新建预设"), onClick = ::beginNewPreset)
-                    SharedViewArrowPreference(title = tr("导入预设", "导入预设"), onClick = { showImport = true })
-                }
-            }
-            item {
-                Group(tr("内置预设", "内置预设")) {
-                    builtInSoftGlassPresets().forEach { preset ->
-                        val applied = appliedPresetId == preset.id
-                        PresetRow(
-                            display(preset),
-                            applied = applied,
-                            modified = applied && !currentSettings.matchesSoftGlassParameters(preset.settings),
-                            onUse = { applyPreset(preset) },
-                            onClick = { selected = preset },
-                            onLongPress = { selected = preset },
-                        )
-                    }
-                }
-            }
-            item {
-                Group(tr("用户预设", "用户预设")) {
-                    if (presets.isEmpty()) Text(tr("暂无保存的用户预设", "暂无保存的用户预设"), modifier = Modifier.padding(16.dp), style = MiuixTheme.textStyles.body2)
-                    presets.forEach { preset ->
-                        val applied = appliedPresetId == preset.id
-                        PresetRow(
-                            display(preset),
-                            applied = applied,
-                            modified = applied && !currentSettings.matchesSoftGlassParameters(preset.settings),
-                            onUse = { applyPreset(preset) },
-                            onClick = { selected = preset },
-                            onLongPress = { selected = preset },
-                        )
-                    }
-                }
-            }
-        }
-    }
-    SavePresetDialog(showSave, { showSave = false }, titleKey = if (saveAs) "另存为" else "新建预设") { name ->
-        store.reload()
-        val preset = SoftGlassPreset(name.trim(), currentSettings.copy(enabled = false).normalized())
-        store.savePreset(service, preset)
-        presets = store.presets
-        appliedPresetId = preset.id
-        store.setAppliedPreset(service, preset.id)
-        showSave = false
-        saveAs = false
-        toast("预设已保存")
-    }
-    ImportPresetDialog(showImport, { showImport = false },
-        { showImport = false; jsonImport.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) },
-        { showImport = false; qrImport.launch("image/*") },
-    )
-    NewPresetConfirmationDialog(
-        show = showNewPresetConfirmation,
-        onDismiss = { showNewPresetConfirmation = false },
-        onConfirm = {
-            showNewPresetConfirmation = false
-            resetAndOpenNewPreset()
-        },
-    )
-    selected?.let { preset ->
-        SoftGlassPresetActionDialog(
-            preset = display(preset),
-            canSave = !preset.builtIn && !currentSettings.matchesSoftGlassParameters(preset.settings),
-            onDismiss = { selected = null },
-            onSave = {
-                if (!preset.builtIn) {
-                    val updated = preset.copy(settings = currentSettings.copy(enabled = false).normalized(), builtIn = false)
-                    store.savePreset(service, updated)
-                    presets = store.presets
-                    appliedPresetId = updated.id
-                    store.setAppliedPreset(service, updated.id)
-                    selected = null
-                    toast("预设已保存")
-                }
-            },
-            onSaveAs = { selected = null; saveAs = true; showSave = true },
-            onUse = { applyPreset(preset); selected = null },
-            onExport = { selected = null; export = preset },
-            onDelete = { selected = null; deleteConfirmation = preset },
-            editableName = !preset.builtIn,
-            onRename = { name ->
-                if (!preset.builtIn && name.isNotBlank()) {
-                    store.renamePreset(service, preset.id, name)
-                    presets = store.presets
-                    selected = presets.firstOrNull { it.id == preset.id }
-                }
-            },
-        )
-    }
-    deleteConfirmation?.let { preset ->
-        PresetDeleteConfirmationDialog(
-            name = display(preset).name,
-            onDismiss = { deleteConfirmation = null },
-            onConfirm = {
-                store.deletePreset(service, preset.id)
-                presets = store.presets
-                if (appliedPresetId == preset.id) appliedPresetId = null
-                deleteConfirmation = null
-            },
-        )
-    }
-    export?.let { preset ->
-        ExportPresetDialog(true, display(preset), { export = null },
-            { pendingJson = SoftGlassPresetCodec.encode(preset); export = null; jsonExport.launch("HyperChanger-glass-preset.json") },
-            { qr = QrShareRequest(display(preset).name, SoftGlassPresetCodec.encode(preset)); export = null },
-        )
-    }
-    qr?.let { request ->
-        QrShareDialog(request, { qr = null }, { pendingQr = request; qrExport.launch("HyperChanger-glass-preset.png") })
-    }
-}
 
 @Composable
 private fun VolumePanelPreferences(
     s: HookSettings,
     update: ((HookSettings) -> HookSettings) -> Unit,
 ) {
-    val context = LocalContext.current
-    val service by HookApplication.service.collectAsStateWithLifecycle()
-    val changed = LocalNotificationSettingsChanged.current
-    val store = remember(context) { VolumePanelGlassSettingsStore(context) }
-    var useGlobal by remember { mutableStateOf(store.useGlobal) }
-    LaunchedEffect(service) {
-        service?.let(store::syncRemote)
-        useGlobal = store.useGlobal
-    }
     SwitchPreference(
         title = tr("\u542f\u7528\u6750\u8d28\u8c03\u6574", "\u542f\u7528\u6750\u8d28\u8c03\u6574"),
         checked = s.volumePanelMaterialEnabled,
@@ -8966,41 +8373,7 @@ private fun VolumePanelPreferences(
             update { it.copy(volumePanelMaterialEnabled = enabled) }
         },
     )
-    AnimatedVisibility(
-        visible = s.volumePanelMaterialEnabled,
-        enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = .96f),
-        exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = .96f),
-    ) {
-        Column {
-            SwitchPreference(
-                title = tr("使用全局柔光玻璃参数", "使用全局柔光玻璃参数"),
-                checked = useGlobal,
-                onCheckedChange = { enabled ->
-                    useGlobal = enabled
-                    store.update(service, enabled)
-                    changed()
-                },
-            )
-            AnimatedVisibility(
-                visible = !useGlobal,
-                enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = .96f),
-                exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = .96f),
-            ) {
-                Column {
-                    ParameterIntSlide(tr("背景不透明度", "背景不透明度"), s.volumePanelBackgroundOpacity, 0..100, "%", defaultValue = 100) { value ->
-                        update { it.copy(volumePanelBackgroundOpacity = value) }
-                    }
-                    ParameterIntSlide(tr("背景模糊度", "背景模糊度"), s.volumePanelBlurRadius, 0..120, " px", defaultValue = 24) { value ->
-                        update { it.copy(volumePanelBlurRadius = value) }
-                    }
-                    ParameterIntSlide(tr("玻璃模糊", "玻璃模糊"), s.volumePanelGlassStrength, 0..100, "%", defaultValue = 50) { value ->
-                        update { it.copy(volumePanelGlassStrength = value) }
-                    }
-                }
-            }
-
-        }
-    }
+    if (s.volumePanelMaterialEnabled) UnifiedSoftGlassLinkRow(SoftGlassSlot.VOLUME_PANEL)
 
     VolumePanelLayoutControls()
 }
@@ -9966,26 +9339,16 @@ private fun IslandSectionPage(
     val service by HookApplication.service.collectAsStateWithLifecycle()
     val textColorStore = remember(context) { NotificationTextColorSettingsStore(context) }
     var textColors by remember { mutableStateOf(textColorStore.settings) }
-    val stackBlurStore = remember(context) { NotificationStackBlurSettingsStore(context) }
-    var stackBlurEnabled by remember { mutableStateOf(stackBlurStore.enabled) }
-    var stackBlurOffset by remember { mutableIntStateOf(stackBlurStore.offset) }
     LaunchedEffect(service) {
         service?.let(textColorStore::syncRemote)
         textColors = textColorStore.settings
-        service?.let(stackBlurStore::syncRemote)
-        stackBlurEnabled = stackBlurStore.enabled
-        stackBlurOffset = stackBlurStore.offset
     }
     AppList(p, scroll, 28) {
         if (section == PageId.ISLAND_NOTIFICATION) item {
             Group(tr("notificationGroup", "通知")) {
-                SwitchPreference(
-                    title = tr("\u7edf\u4e00\u901a\u77e5\u80cc\u666f\u6750\u8d28", "\u7edf\u4e00\u901a\u77e5\u80cc\u666f\u6750\u8d28"),
-                    checked = s.unifyNotificationMaterial,
-                    onCheckedChange = { enabled ->
-                        update { it.copy(unifyNotificationMaterial = enabled) }
-                    },
-                )
+                UnifiedSoftGlassLinkRow(SoftGlassSlot.NOTIFICATION_CENTER)
+                UnifiedSoftGlassLinkRow(SoftGlassSlot.LOCKSCREEN_ROWS)
+                UnifiedSoftGlassLinkRow(SoftGlassSlot.HEADS_UP)
                 OverlayDropdownPreference(
                     title = tr("自定义通知文本颜色", "自定义通知文本颜色"),
                     items = listOf(tr("系统默认", "系统默认"), tr("浅色", "浅色"), tr("深色", "深色"), tr("与系统默认相反", "与系统默认相反")),
@@ -10654,7 +10017,7 @@ private fun StatusSectionPage(
                     onClick = { open(PageId.CONTROL_CENTER_TILE_LAYOUT) },
                 )
                 SharedViewArrowPreference(
-                    title = tr("cc_focus_mode_title", "专注模式"),
+                    title = tr("cc_focus_default_dnd_name", "勿扰模式"),
                     onClick = { open(PageId.CONTROL_CENTER_FOCUS_MODE) },
                 )
                 if (CONTROL_CENTER_MULTI_PAGE_FEATURE_ENABLED) {
@@ -10663,6 +10026,7 @@ private fun StatusSectionPage(
                         onClick = { open(PageId.CONTROL_CENTER_MULTI_PAGE) },
                     )
                 }
+                UnifiedSoftGlassLinkRow(SoftGlassSlot.CONTROL_CENTER)
                 SwitchPreference(
                     title = tr("cc_media_big_cover_expand", "音乐控件大封面展开布局"),
                     checked = mediaBigCoverSettings.enabled,
@@ -12242,6 +11606,7 @@ OverlayDropdownPreference(
                         update { it.copy(lockscreenPinCircleBackgroundEnabled = value) }
                     },
                 )
+                if (s.lockscreenPinCircleBackgroundEnabled) UnifiedSoftGlassLinkRow(SoftGlassSlot.PIN_KEYS)
             }
         }
         if (section == PageId.LOCK_BOTTOM_SHORTCUTS) item {
@@ -13650,22 +13015,7 @@ private fun LockscreenWidgetBackgroundSettings(
                                 },
                             )
                         }
-                        LOCKSCREEN_WIDGET_BACKGROUND_SOFT_GLASS -> {
-                            SwitchPreference(
-                                title = tr("使用全局柔光玻璃参数", "使用全局柔光玻璃参数"),
-                                checked = glassState.useGlobal,
-                                onCheckedChange = { value -> updateGlass { it.copy(useGlobal = value) } },
-                            )
-                            AnimatedVisibility(
-                                visible = !glassState.useGlobal,
-                                enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = .96f),
-                                exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = .96f),
-                            ) {
-                                SoftGlassMaterialSliders(glassState.glass, includeBackdrop = false) { transform ->
-                                    updateGlass { it.copy(glass = transform(it.glass)) }
-                                }
-                            }
-                        }
+                        LOCKSCREEN_WIDGET_BACKGROUND_SOFT_GLASS -> UnifiedSoftGlassLinkRow(SoftGlassSlot.LOCKSCREEN_WIDGET)
                     }
                 }
             }

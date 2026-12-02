@@ -7,31 +7,29 @@ import android.content.SharedPreferences
 import io.github.libxposed.service.XposedService
 import org.json.JSONObject
 
-internal const val KEY_CC_CONNECTIVITY_TILE_CORNER_RADIUS_OFFSET =
-    "control_center_connectivity_tile_corner_radius_offset"
-internal const val CC_CONNECTIVITY_CORNER_RADIUS_MIN = -64
-internal const val CC_CONNECTIVITY_CORNER_RADIUS_MAX = 96
-internal const val CC_CONNECTIVITY_CORNER_RADIUS_DEFAULT = 0
+internal const val KEY_CC_CONNECTIVITY_LARGE_SLOTS = "control_center_connectivity_large_slots"
+internal val connectivitySlotNames = listOf("AIRPLANE", "MISHARE", "WIFI", "CELL", "BLUETOOTH", "HOTSPOT", "EXTRA")
+
+internal fun normalizeConnectivitySlots(slots: List<String>): List<String> =
+    (slots.filter { it in connectivitySlotNames }.distinct() + listOf("AIRPLANE", "MISHARE", "WIFI"))
+        .distinct().take(3)
+
 
 internal data class ControlCenterConnectivityWidgetSettings(
-    val tileCornerRadiusOffsetDp: Int = CC_CONNECTIVITY_CORNER_RADIUS_DEFAULT,
+    val largeSlots: List<String> = listOf("AIRPLANE", "MISHARE", "WIFI"),
 )
 
 internal fun readControlCenterConnectivityWidgetSettings(
     preferences: SharedPreferences,
 ): ControlCenterConnectivityWidgetSettings = ControlCenterConnectivityWidgetSettings(
-    tileCornerRadiusOffsetDp = preferences.getInt(
-        KEY_CC_CONNECTIVITY_TILE_CORNER_RADIUS_OFFSET,
-        CC_CONNECTIVITY_CORNER_RADIUS_DEFAULT,
-    ).coerceIn(CC_CONNECTIVITY_CORNER_RADIUS_MIN, CC_CONNECTIVITY_CORNER_RADIUS_MAX),
+    largeSlots = normalizeConnectivitySlots(
+        preferences.getString(KEY_CC_CONNECTIVITY_LARGE_SLOTS, "AIRPLANE,MISHARE,WIFI").orEmpty().split(","),
+    ),
 )
 
 internal fun completeControlCenterConnectivityWidgetPreset(values: JSONObject) {
-    if (!values.has(KEY_CC_CONNECTIVITY_TILE_CORNER_RADIUS_OFFSET)) {
-        values.put(
-            KEY_CC_CONNECTIVITY_TILE_CORNER_RADIUS_OFFSET,
-            JSONObject().put("type", "int").put("value", CC_CONNECTIVITY_CORNER_RADIUS_DEFAULT),
-        )
+    if (!values.has(KEY_CC_CONNECTIVITY_LARGE_SLOTS)) {
+        values.put(KEY_CC_CONNECTIVITY_LARGE_SLOTS, JSONObject().put("type", "string").put("value", "AIRPLANE,MISHARE,WIFI"))
     }
 }
 
@@ -52,10 +50,7 @@ internal class ControlCenterConnectivityWidgetSettingsStore(private val local: S
     ) {
         val next = transform(settings).let {
             it.copy(
-                tileCornerRadiusOffsetDp = it.tileCornerRadiusOffsetDp.coerceIn(
-                    CC_CONNECTIVITY_CORNER_RADIUS_MIN,
-                    CC_CONNECTIVITY_CORNER_RADIUS_MAX,
-                ),
+                largeSlots = normalizeConnectivitySlots(it.largeSlots),
             )
         }
         settings = next
@@ -65,7 +60,7 @@ internal class ControlCenterConnectivityWidgetSettingsStore(private val local: S
 
     private fun write(preferences: SharedPreferences) {
         preferences.edit()
-            .putInt(KEY_CC_CONNECTIVITY_TILE_CORNER_RADIUS_OFFSET, settings.tileCornerRadiusOffsetDp)
+            .putString(KEY_CC_CONNECTIVITY_LARGE_SLOTS, settings.largeSlots.joinToString(","))
             .apply()
     }
 }

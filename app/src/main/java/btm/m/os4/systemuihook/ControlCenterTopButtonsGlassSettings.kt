@@ -58,8 +58,8 @@ internal fun readControlCenterTopButtonsGlassSettings(p: SharedPreferences): Con
         advancedBlur = p.getInt(KEY_CC_TOP_BUTTONS_V1_ADVANCED_BLUR, p.getInt("control_center_top_buttons_advanced_material_blur_radius", 40)).coerceIn(0, 40),
         advancedHighlight = p.getBoolean(KEY_CC_TOP_BUTTONS_V1_ADVANCED_HIGHLIGHT, p.getBoolean("control_center_top_buttons_advanced_material_highlight", false)),
         softRadius = p.getFloat(KEY_CC_TOP_BUTTONS_V1_SOFT_RADIUS, p.getFloat("control_center_top_buttons_soft_glass_background_radius", 22f)).coerceIn(0f, 22f),
-        useGlobal = p.getBoolean(KEY_CC_TOP_BUTTONS_V1_USE_GLOBAL_GLASS, false),
-        glass = readSoftGlassSettings(p, CONTROL_CENTER_TOP_BUTTONS_GLASS_PREFIX),
+        useGlobal = false,
+        glass = SoftGlassSlot.CONTROL_CENTER_TOP_BUTTONS.read(p).nativeSettings,
     )
 
 internal fun resolveControlCenterTopButtonsGlass(p: SharedPreferences): SoftGlassSettings =

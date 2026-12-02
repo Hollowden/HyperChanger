@@ -8,11 +8,12 @@ import io.github.libxposed.service.XposedService
 internal const val KEY_VOLUME_PANEL_GLOBAL_GLASS = "volume_panel_use_global_soft_glass"
 
 internal fun volumePanelUsesGlobalGlass(preferences: SharedPreferences): Boolean =
-    preferences.getBoolean(KEY_VOLUME_PANEL_GLOBAL_GLASS, false)
+    ModuleSafetyRuntime.allows(SafetySection.GLASS)
 
 internal data class VolumePanelGlassRuntimeState(
     val materialEnabled: Boolean,
     val useGlobal: Boolean,
+    val glass: SoftGlassSettings = FixedGlassStyle.CONTROL.nativeSettings,
 ) {
     val globalSelected: Boolean get() = materialEnabled && useGlobal
 }
@@ -22,12 +23,13 @@ internal class VolumePanelGlassRuntimeSettings(private val preferences: SharedPr
     private fun read() = VolumePanelGlassRuntimeState(
         preferences.getBoolean("volume_panel_material_enabled", true),
         volumePanelUsesGlobalGlass(preferences),
+        SoftGlassSlot.VOLUME_PANEL.read(preferences).nativeSettings,
     )
     @Volatile var state = read(); private set
     @Volatile var layout = VolumePanelLayoutPreferences.read(preferences); private set
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == null || key.startsWith("volume_panel_layout_")) layout = VolumePanelLayoutPreferences.read(preferences)
-        if (key == null || key == KEY_VOLUME_PANEL_GLOBAL_GLASS ||
+        if (key == null || key == KEY_VOLUME_PANEL_GLOBAL_GLASS || key == SoftGlassSlot.VOLUME_PANEL.key ||
             key == "volume_panel_material_enabled") state = read()
     }
 

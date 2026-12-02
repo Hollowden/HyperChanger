@@ -683,7 +683,7 @@ internal class ControlCenterMultiPageHook(
                 val lp = rail.layoutParams as? FrameLayout.LayoutParams
                 if (lp != null) {
                     val marginEnd = dp(context, if (cachedIsLandscape) 10f else 4f)
-                    val topMargin = (cachedHeaderHeight - cachedCollapseSpaceHeight) / 3
+                    val topMargin = if (cachedIsLandscape) (cachedHeaderHeight - cachedCollapseSpaceHeight) / 3 else 0
                     if (lp.marginEnd != marginEnd || lp.topMargin != topMargin) {
                         lp.marginEnd = marginEnd
                         lp.topMargin = topMargin
@@ -1228,23 +1228,10 @@ internal class ControlCenterMultiPageHook(
         private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
 
         private val railWidthPx = dp(context, 28f)
-        private val itemStepPx = dp(context, 30f)
+        private val itemStepPx = dp(context, 54f)
         private val verticalPadPx = dp(context, 10f)
-        private val iconSizePx = dp(context, 14f).toFloat()
+        private val iconSizePx = dp(context, 15f).toFloat()
 
-        private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(72, 20, 22, 28)
-            style = Paint.Style.FILL
-        }
-        private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(60, 255, 255, 255)
-            style = Paint.Style.STROKE
-            strokeWidth = dp(context, 1f).toFloat()
-        }
-        private val activePillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(70, 255, 255, 255)
-            style = Paint.Style.FILL
-        }
         private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             style = Paint.Style.FILL
@@ -1257,6 +1244,7 @@ internal class ControlCenterMultiPageHook(
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
         }
+        private val glyphPath = android.graphics.Path()
         private val rectF = RectF()
 
         fun setPages(newPages: List<CcMultiPageId>) {
@@ -1280,17 +1268,7 @@ internal class ControlCenterMultiPageHook(
         override fun onDraw(canvas: Canvas) {
             if (pages.isEmpty()) return
             val w = width.toFloat()
-            val h = height.toFloat()
-            val radius = w / 2f
-
-            rectF.set(1f, 1f, w - 1f, h - 1f)
-            canvas.drawRoundRect(rectF, radius, radius, bgPaint)
-            canvas.drawRoundRect(rectF, radius, radius, borderPaint)
-
-            val clampedProgress = scrollProgress.coerceIn(0f, (pages.size - 1).coerceAtLeast(0).toFloat())
-            val pillCenterY = verticalPadPx + itemStepPx * (clampedProgress + 0.5f)
-            canvas.drawCircle(w / 2f, pillCenterY, dp(context, 10.5f).toFloat(), activePillPaint)
-
+            val clampedProgress = scrollProgress.coerceIn(0f, pages.lastIndex.toFloat())
             pages.forEachIndexed { index, pageId ->
                 val cx = w / 2f
                 val cy = verticalPadPx + itemStepPx * (index + 0.5f)
@@ -1313,21 +1291,24 @@ internal class ControlCenterMultiPageHook(
             val r = iconSizePx * 0.5f
             when (pageId) {
                 CcMultiPageId.FAVORITES -> {
-                    val off = r * 0.48f
-                    val dotR = r * 0.28f
-                    canvas.drawCircle(-off, -off, dotR, iconPaint)
-                    canvas.drawCircle(off, -off, dotR, iconPaint)
-                    canvas.drawCircle(-off, off, dotR, iconPaint)
-                    canvas.drawCircle(off, off, dotR, iconPaint)
+                    val heart = glyphPath
+                    heart.rewind()
+                    heart.moveTo(0f, .88f*r)
+                    heart.cubicTo(-.18f*r, .72f*r, -r, .18f*r, -r, -.36f*r)
+                    heart.cubicTo(-r, -.98f*r, -.30f*r, -1.12f*r, 0f, -.57f*r)
+                    heart.cubicTo(.30f*r, -1.12f*r, r, -.98f*r, r, -.36f*r)
+                    heart.cubicTo(r, .18f*r, .18f*r, .72f*r, 0f, .88f*r)
+                    heart.close()
+                    canvas.drawPath(heart, iconPaint)
                 }
-
                 CcMultiPageId.MEDIA -> {
-                    strokeIconPaint.strokeWidth = dp(context, 1.8f).toFloat()
-                    val xs = floatArrayOf(-r * 0.68f, -r * 0.23f, r * 0.23f, r * 0.68f)
-                    val hs = floatArrayOf(r * 0.36f, r * 0.78f, r * 0.56f, r * 0.32f)
-                    for (i in xs.indices) {
-                        canvas.drawLine(xs[i], -hs[i], xs[i], hs[i], strokeIconPaint)
-                    }
+                    strokeIconPaint.strokeWidth = .16f*r
+                    canvas.drawLine(-.46f*r, -.60f*r, -.46f*r, .61f*r, strokeIconPaint)
+                    canvas.drawLine(.65f*r, -.84f*r, .65f*r, .40f*r, strokeIconPaint)
+                    strokeIconPaint.strokeWidth = .33f*r
+                    canvas.drawLine(-.46f*r, -.60f*r, .65f*r, -.84f*r, strokeIconPaint)
+                    canvas.drawOval(-.98f*r, .40f*r, -.39f*r, .93f*r, iconPaint)
+                    canvas.drawOval(.13f*r, .20f*r, .72f*r, .73f*r, iconPaint)
                 }
 
                 CcMultiPageId.CONNECTIVITY -> {

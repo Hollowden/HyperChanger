@@ -258,16 +258,17 @@ internal class MiniCardMorph(
     }
 
     /**
-     * Posed from outside at [progress], nudged nowhere: the whole row spreading out as the stack's
-     * own list and folding back, every island's morph on the stack's scroll (the controller's
-     * Spread). Started as dragged, so its own frame only keeps the far end live when nothing has
+     * Posed from outside at [progress]: the whole row spreading out as the stack's own list and
+     * folding back, every island's morph on the stack's scroll (the controller's Spread).
+     * [nudgePx] toward the card, the pull the pill had when the list took it, eased away by the
+     * caller. Started as dragged, so its own frame only keeps the far end live when nothing has
      * posed it this frame.
      */
-    fun led(progress: Float) {
+    fun led(progress: Float, nudgePx: Float = 0f) {
         if (!running) return
         motion.value = progress
         motion.velocity = 0f
-        nudge.value = 0f
+        nudge.value = nudgePx / NUDGE_UNIT
         nudge.velocity = 0f
         nudgeX.value = 0f
         nudgeX.velocity = 0f
@@ -441,7 +442,7 @@ internal class MiniCardMorph(
         clipW = header.width.toFloat()
         clipH = min(drawnHeight(), box.h / s)
         clipR = radius / s
-        MediaCardMorphState.applyOutline(header, clipOutline, box.y)
+        MediaCardMorphState.applyOutline(header, clipOutline)
         header.transitionAlpha = saved.transitionAlpha * nativeIn(c)
 
         // Both ends' whole content in and out of focus, the glass of neither: the pill's going
@@ -731,6 +732,7 @@ internal class MiniCardMorph(
             if (oemMatrix.invert(inverse)) morphMatrix.preConcat(inverse)
         }
         header.setAnimationMatrix(morphMatrix)
+        MediaCardMorphState.setPlacement(header, clipOutline, box.x, box.y, s)
     }
 
     /** Layout position inside the mini player; its own pieces carry no parent transform. */

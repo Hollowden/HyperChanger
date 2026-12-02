@@ -18,8 +18,8 @@ internal data class SidebarSettings(
 
 internal fun readSidebarSettings(p: SharedPreferences) = SidebarSettings(
     unifyCards = p.getBoolean(UNIFY, false),
-    useGlobal = p.getBoolean(USE_GLOBAL, true),
-    glass = readSoftGlassSettings(p, SIDEBAR_PREFIX),
+    useGlobal = false,
+    glass = SoftGlassSlot.SIDEBAR.read(p).nativeSettings,
 )
 
 /** Followers select parameter values independently of the SystemUI master switch. */

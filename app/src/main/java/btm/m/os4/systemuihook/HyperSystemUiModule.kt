@@ -174,9 +174,12 @@ private val gestureMaterialOverlays = Collections.synchronizedMap(WeakHashMap<Vi
 
 class HyperSystemUiModule : XposedModule() {
     private val controlCenterTopButtonsPlacement = ControlCenterTopButtonsPlacement()
+    private val liquidGlass by lazy { ControlCenterLiquidGlass(this) }
     private val controlCenterHooks by lazy {
         ControlCenterHooks(
+            liquidGlass = liquidGlass,
             module = this,
+            tr = ::tr,
             readContext = ::readContext,
             applicationContext = { systemUiApplicationContext },
             showGlobalActions = ::showCachedGlobalActions,
@@ -1369,7 +1372,7 @@ class HyperSystemUiModule : XposedModule() {
                         }
                         notificationHooks.installNotificationRestrictions(param.defaultClassLoader, preferences)
                         notificationHooks.installNotificationTextHooks(param.defaultClassLoader, preferences)
-                        notificationHooks.installNotificationStackBlurHooks(param.defaultClassLoader, preferences)
+                        liquidGlass.installNotificationPanel(param.defaultClassLoader, preferences)
                     }
                     notificationHooks.installFlashlightMaterialHook(param.defaultClassLoader, preferences)
                     if (!focusIslandWhitelistPluginHooksInstalled) {
@@ -1939,7 +1942,7 @@ class HyperSystemUiModule : XposedModule() {
                 )
             }
             installControlCenterMainPanelHook(classLoader, preferences)
-            installControlCenterExpandLifecycleHook(classLoader)
+            installControlCenterExpandLifecycleHook(classLoader, preferences)
             installControlCenterHeaderLifecycleHook(classLoader, preferences)
             val distributorClass = (alreadyLoadedClass
                 ?.takeIf { it.name == CONTROL_CENTER_CONTENT_DISTRIBUTOR_CLASS }
@@ -2285,6 +2288,7 @@ class HyperSystemUiModule : XposedModule() {
 
     private fun installControlCenterExpandLifecycleHook(
         classLoader: ClassLoader,
+        preferences: SharedPreferences,
         alreadyLoadedClass: Class<*>? = null,
     ) {
         if (!ModuleSafetyRuntime.allows(SafetySection.CONTROL_CENTER)) return
@@ -2302,7 +2306,7 @@ class HyperSystemUiModule : XposedModule() {
                     method.parameterTypes[2] == Boolean::class.javaPrimitiveType) ||
                     (method.name == "hidePanel" && method.parameterCount == 2 &&
                         method.parameterTypes.all { it == Boolean::class.javaPrimitiveType }) ||
-                    (method.name == "onStop" && method.parameterCount == 0) ||
+                    ((method.name == "onStart" || method.name == "onStop") && method.parameterCount == 0) ||
                     (method.name == "onExpandFinish" && method.parameterCount == 1)
             }.forEachIndexed { index, method ->
                 hookDeoptimized(method)
@@ -2310,20 +2314,31 @@ class HyperSystemUiModule : XposedModule() {
                     .setId("control-center:top-buttons-expand-$index")
                     .intercept { chain ->
                         if (method.name == "hidePanel") {
+                            controlCenterHooks.onClosingPanel()
                             // hidePanel starts the vendor's non-drag close path.  onStop only
                             // arrives after that animation, which was why the buttons lingered.
                             if (chain.getArg(0) == true) startControlCenterTopButtonsCollapse()
                             else hideControlCenterTopButtons()
                         }
                         val result = chain.proceed()
-                        synchronized(controlCenterButtonsLock) {
+                        if (method.name != "onStart") synchronized(controlCenterButtonsLock) {
                             controlCenterExpandController = chain.thisObject
                         }
                         when (method.name) {
-                            "onExpandChange" -> updateControlCenterTopButtonsProgress(
-                                controlCenterExpansionProgress(chain.thisObject),
-                            )
-                            "onStop" -> hideControlCenterTopButtons()
+                            "onStart" ->
+                                controlCenterHooks.onLiquidGlassPanelVisibility(chain.thisObject, preferences, true)
+                            "onExpandChange" -> {
+                                val progress = controlCenterExpansionProgress(chain.thisObject)
+                                updateControlCenterTopButtonsProgress(progress)
+                                controlCenterHooks.onLiquidGlassPanelVisibility(chain.thisObject, preferences, progress > 0f)
+                            }
+                            "hidePanel" -> if (chain.getArg(0) != true) {
+                                controlCenterHooks.onLiquidGlassPanelVisibility(chain.thisObject, preferences, false)
+                            }
+                            "onStop" -> {
+                                hideControlCenterTopButtons()
+                                controlCenterHooks.onLiquidGlassPanelVisibility(chain.thisObject, preferences, false)
+                            }
                             "onExpandFinish" -> {
                                 val expanded = runCatching {
                                     method.declaringClass.methods.firstOrNull {
@@ -2332,6 +2347,7 @@ class HyperSystemUiModule : XposedModule() {
                                 }.getOrNull() == true
                                 if (expanded) updateControlCenterTopButtonsProgress(1f)
                                 else hideControlCenterTopButtons()
+                                controlCenterHooks.onLiquidGlassPanelVisibility(chain.thisObject, preferences, expanded)
                             }
                         }
                         result
@@ -2770,6 +2786,11 @@ class HyperSystemUiModule : XposedModule() {
         btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.INFO, TAG, "Control-center top buttons injected into ${root.javaClass.name}")
     }
 
+    private fun referenceTopButtonFace(preferences: SharedPreferences): Boolean =
+        readControlCenterLiquidGlass(preferences) && readCcTileLayoutSettings(preferences).let {
+            it.enabled && it.tiles == CcTileLayouts.reference
+        }
+
     private fun applyControlCenterTopButtonBackground(
         button: ImageView,
         preferences: SharedPreferences,
@@ -2778,13 +2799,15 @@ class HyperSystemUiModule : XposedModule() {
         val topSettings = readControlCenterTopButtonsGlassSettings(preferences)
         val mode = topSettings.backgroundMode
         val geometry = readControlCenterTopButtonsGeometry(preferences)
+        val referenceFace = mode == CONTROL_CENTER_TOP_BUTTONS_MODE_NONE && referenceTopButtonFace(preferences)
         val radiusDp = when (mode) {
+            CONTROL_CENTER_TOP_BUTTONS_MODE_NONE -> if (referenceFace) 14.5f else 0f
             CONTROL_CENTER_TOP_BUTTONS_MODE_PURE -> geometry.pureRadius
             CONTROL_CENTER_TOP_BUTTONS_MODE_ADVANCED -> geometry.advancedRadius
             CONTROL_CENTER_TOP_BUTTONS_MODE_SOFT_GLASS -> geometry.softRadius
             else -> 0f
         }.coerceIn(0f, CONTROL_CENTER_TOP_BUTTONS_BACKGROUND_RADIUS_MAX_DP)
-        val showBackground = mode != CONTROL_CENTER_TOP_BUTTONS_MODE_NONE && radiusDp > 0f
+        val showBackground = radiusDp > 0f
         val diameter = (radiusDp * button.resources.displayMetrics.density * 2f)
             .roundToInt()
             .coerceAtLeast(1)
@@ -2825,9 +2848,9 @@ class HyperSystemUiModule : XposedModule() {
                 outline.setOval(0, 0, view.width, view.height)
             }
         }
-        if (showBackground) applyControlCenterTopButtonMaterial(button, preferences, classLoader, mode)
+        if (showBackground && !readControlCenterLiquidGlass(preferences)) applyControlCenterTopButtonMaterial(button, preferences, classLoader, mode)
         button.invalidateOutline()
-        if (showBackground && mode == CONTROL_CENTER_TOP_BUTTONS_MODE_SOFT_GLASS) {
+        if (showBackground && !readControlCenterLiquidGlass(preferences) && mode == CONTROL_CENTER_TOP_BUTTONS_MODE_SOFT_GLASS) {
             // Dynamic background layers need a second registration after their measured size
             // changes, otherwise some HyperOS builds retain only the legacy blend color.
             button.post {
@@ -2844,7 +2867,8 @@ class HyperSystemUiModule : XposedModule() {
         val icon = (button as? ViewGroup)
             ?.findViewWithTag<View>("${button.tag}.icon")
             ?: return
-        val scale = readControlCenterTopButtonsGeometry(preferences).iconScale
+        val scale = readControlCenterTopButtonsGeometry(preferences).iconScale *
+            (if (referenceTopButtonFace(preferences)) .8f else 1f)
         icon.scaleX = scale
         icon.scaleY = scale
     }
@@ -3902,7 +3926,7 @@ class HyperSystemUiModule : XposedModule() {
                             installControlCenterMainPanelHook(pluginClassLoader, preferences, loadedClass)
                         }
                         if (loadedClass.name == CONTROL_CENTER_EXPAND_CONTROLLER_CLASS) {
-                            installControlCenterExpandLifecycleHook(pluginClassLoader, loadedClass)
+                            installControlCenterExpandLifecycleHook(pluginClassLoader, preferences, loadedClass)
                         }
                         if (loadedClass.name == CONTROL_CENTER_HEADER_CONTROLLER_CLASS) {
                             installControlCenterHeaderLifecycleHook(pluginClassLoader, preferences, loadedClass)
@@ -4195,11 +4219,25 @@ class HyperSystemUiModule : XposedModule() {
         synchronized(softGlassBaselines) { softGlassBaselines.getOrPut(view) { mutableMapOf() }[method] = arguments }
     }
 
+    private fun nativeGlassFor(view: View): SoftGlassSettings? {
+        val runtime = softGlassRuntime ?: return null
+        if (!runtime.settings.enabled) return runtime.settings
+        val slot = when {
+            isVolumePanelSurfaceFast(view) -> SoftGlassSlot.VOLUME_PANEL
+            isControlCenterTopButtonBackground(view) -> SoftGlassSlot.CONTROL_CENTER_TOP_BUTTONS
+            view.javaClass.name.startsWith("miui.systemui.controlcenter.") -> SoftGlassSlot.CONTROL_CENTER
+            else -> return runtime.settings
+        }
+        return runtime.slots[slot]
+    }
+
     private fun volumeGlobalGlassSelected(): Boolean = volumeGlassRuntime?.state?.globalSelected == true
 
     private fun iosClockGlassSettings(view: View): btm.m.os4.systemuihook.SoftGlassSettings? {
         if (!btm.m.os4.systemuihook.newnotificationcenter.IosNotificationCenterPresentation.isHostedClockView(view)) return null
         val selected = iosNotificationClockGlassRuntime?.settings?.takeIf { it.enabled } ?: return null
+        // The default clock shares the native keyguard recipe, including its font-specific fields.
+        if (selected.glass.fixedStyle == FixedGlassStyle.CONTROL) return null
         return if (selected.useGlobal) (softGlassRuntime?.settings ?: SoftGlassSettings(enabled = true)).copy(enabled = true)
         else selected.glass.copy(enabled = true)
     }
@@ -4270,7 +4308,7 @@ class HyperSystemUiModule : XposedModule() {
 
     private fun isSoftGlassSurface(view: View): Boolean {
         if (isClassicCcManagedSurface(view)) return false
-        if (lockscreenBackdropContainers.contains(view)) return false
+        if (view is FixedGlassFace || lockscreenBackdropContainers.contains(view)) return false
         if (isControlCenterTopButtonBackground(view) || expandedIslandMaterialApplying.get() == true || expandedIslandGlassSurfaces.contains(view)) return false
         if (isOwnedLockscreenMaterial(view)) return false
         if (isVolumePanelSurface(view)) {
@@ -4323,7 +4361,7 @@ class HyperSystemUiModule : XposedModule() {
 
     private fun isSoftGlassBlendSurface(view: View): Boolean {
         if (isClassicCcManagedSurface(view)) return false
-        if (lockscreenBackdropContainers.contains(view)) return false
+        if (view is FixedGlassFace || lockscreenBackdropContainers.contains(view)) return false
         if (isControlCenterTopButtonBackground(view) || expandedIslandMaterialApplying.get() == true || expandedIslandGlassSurfaces.contains(view)) return false
         if (isOwnedLockscreenMaterial(view)) return false
         if (isVolumePanelSurface(view)) return volumeGlobalGlassSelected()
@@ -4393,7 +4431,7 @@ class HyperSystemUiModule : XposedModule() {
                 .intercept { chain ->
                     val view = chain.thisObject as? View ?: return@intercept chain.proceed()
                     val original = chain.getArg(0) as? FloatArray ?: return@intercept chain.proceed()
-                    val settings = softGlassRuntime?.settings
+                    val settings = nativeGlassFor(view)
                     val clockSettings = iosClockGlassSettings(view)
                     if (clockSettings != null) {
                         val baseline = synchronized(softGlassBaselines) {
@@ -4419,7 +4457,7 @@ class HyperSystemUiModule : XposedModule() {
                         val unified = normalNotificationGlassParams(view) ?: original
                         val tuned = cache.tune(
                             unified,
-                            settings,
+                            volumeGlassRuntime?.state?.glass ?: settings,
                             standaloneBackground = true,
                             contextBrightness = 0.48f,
                         )
@@ -4465,7 +4503,7 @@ class HyperSystemUiModule : XposedModule() {
                 .setId("soft-glass-v4-dual-radius")
                 .intercept { chain ->
                     val view = chain.thisObject as? View ?: return@intercept chain.proceed()
-                    val settings = softGlassRuntime?.settings ?: return@intercept chain.proceed()
+                    val settings = nativeGlassFor(view) ?: return@intercept chain.proceed()
                     val clockSettings = iosClockGlassSettings(view)
                     if (clockSettings != null) {
                         rememberSoftGlassBaseline(view, method, arrayOf(chain.getArg(0), chain.getArg(1)))
@@ -4509,7 +4547,7 @@ class HyperSystemUiModule : XposedModule() {
                 .setId("soft-glass-v4-background-radius")
                 .intercept { chain ->
                     val view = chain.thisObject as? View ?: return@intercept chain.proceed()
-                    val settings = softGlassRuntime?.settings ?: return@intercept chain.proceed()
+                    val settings = nativeGlassFor(view) ?: return@intercept chain.proceed()
                     val clockSettings = iosClockGlassSettings(view)
                     if (clockSettings != null) {
                         rememberSoftGlassBaseline(view, method, arrayOf(chain.getArg(0)))
@@ -4538,7 +4576,7 @@ class HyperSystemUiModule : XposedModule() {
                 .setId("soft-glass-v4-sampling-scale")
                 .intercept { chain ->
                     val view = chain.thisObject as? View ?: return@intercept chain.proceed()
-                    val settings = softGlassRuntime?.settings ?: return@intercept chain.proceed()
+                    val settings = nativeGlassFor(view) ?: return@intercept chain.proceed()
                     val clockSettings = iosClockGlassSettings(view)
                     if (clockSettings != null) {
                         rememberSoftGlassBaseline(view, method, arrayOf(chain.getArg(0)))
@@ -4599,7 +4637,7 @@ class HyperSystemUiModule : XposedModule() {
                         chain.proceedWith(view, args)
                     }?.takeIf { it.first }?.let { return@intercept it.second }
                     val normal = if (isVolumePanelSurface(view)) null else normalNotificationBlendPoints(view, preferences)
-                    val settings = softGlassRuntime?.settings
+                    val settings = nativeGlassFor(view)
                     if (settings?.enabled != true || !isSoftGlassBlendSurface(view)) {
                         return@intercept if (normal != null) chain.proceedWith(view, arrayOf(normal)) else chain.proceed()
                     }
@@ -4630,8 +4668,8 @@ class HyperSystemUiModule : XposedModule() {
             }
             hookDeoptimized(add).setExceptionMode(ExceptionMode.PROTECTIVE).setId("soft-glass-v4-blend-add").intercept { chain ->
                 val view = chain.thisObject as? View ?: return@intercept chain.proceed()
-                val settings = softGlassRuntime?.settings ?: return@intercept chain.proceed()
-                if (softGlassBlendDispatching.get() == true || clearFrostHooks?.isDispatching() == true) return@intercept chain.proceed()
+                val settings = nativeGlassFor(view) ?: return@intercept chain.proceed()
+                if (softGlassBlendDispatching.get() == true) return@intercept chain.proceed()
                 val clockSettings = iosClockGlassSettings(view)
                 if (clockSettings != null) {
                     if (softGlassRefreshing.get() != true) synchronized(softGlassBaselines) {
@@ -4679,7 +4717,7 @@ class HyperSystemUiModule : XposedModule() {
                 .setId("soft-glass-v4-window-self-blur")
                 .intercept { chain ->
                     val view = chain.thisObject as? View ?: return@intercept chain.proceed()
-                    val settings = softGlassRuntime?.settings ?: return@intercept chain.proceed()
+                    val settings = nativeGlassFor(view) ?: return@intercept chain.proceed()
                     if (isVolumePanelSurface(view)) return@intercept chain.proceed()
                     val originalSelf = chain.getArg(1) as? ArrayList<*>
                     val classicShade = classicCcShadeOverride(view)
@@ -4719,20 +4757,7 @@ class HyperSystemUiModule : XposedModule() {
                 .setId("soft-glass-v4-panel-color")
                 .intercept { chain ->
                     val view = chain.thisObject as? View ?: return@intercept chain.proceed()
-                    val settings = softGlassRuntime?.settings ?: return@intercept chain.proceed()
-                    val classicShade = classicCcShadeOverride(view)
-                    if (classicShade != null &&
-                        (softGlassRefreshing.get() == true || stackContainsAny("ShadeWindowBlurController", "ShadeSolidBackgroundController"))
-                    ) {
-                        rememberSoftGlassBaseline(view, method, arrayOf(chain.getArg(0)))
-                        return@intercept chain.proceedWith(view, arrayOf(softGlassColorAlpha(chain.getArg(0) as Int, classicShade.shadeBackgroundOpacity)))
-                    }
-                    if (stackContainsAny("ShadeWindowBlurController", "ShadeSolidBackgroundController") && isClassicCcShadeSurface(view)) {
-                        rememberSoftGlassBaseline(view, method, arrayOf(chain.getArg(0)))
-                    }
-                    clearFrostHooks?.handleBackgroundColor(view, method, chain.getArg(0) as Int) { args ->
-                        chain.proceedWith(view, args)
-                    }?.takeIf { it.first }?.let { return@intercept it.second }
+                    val settings = nativeGlassFor(view) ?: return@intercept chain.proceed()
                     if (!settings.enabled) return@intercept chain.proceed()
                     if (isVolumePanelSurface(view)) return@intercept chain.proceed()
                     if (softGlassRefreshing.get() != true &&
@@ -6936,19 +6961,7 @@ class HyperSystemUiModule : XposedModule() {
                 }
                 configureLockscreenPinLabels(keyGroup)
                 runCatching {
-                    applyLegacyBackdropMaterial(
-                        view = material,
-                        opacity = DEFAULT_ADVANCED_MATERIAL_OPACITY,
-                        blurRadius = DEFAULT_ADVANCED_MATERIAL_BLUR_RADIUS,
-                        color = DEFAULT_ADVANCED_MATERIAL_COLOR,
-                        showHighlight = true,
-                    )
-                    applySystemGlassMaterial(
-                        view = material,
-                        classLoader = classLoader,
-                        blurRadius = DEFAULT_SOFT_GLASS_BLUR_RADIUS,
-                        luminance = DEFAULT_SOFT_GLASS_LUMINANCE,
-                    )
+                    applyWidgetGlass(material, classLoader, SoftGlassSlot.PIN_KEYS.read(preferences))
                 }.onFailure { error ->
                     btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not initialize PIN key material", error)
                 }
@@ -7364,7 +7377,18 @@ class HyperSystemUiModule : XposedModule() {
         val (appearance, classLoader) = capsuleMaterialStates[view] ?: return
         if (view.width <= 0 || view.height <= 0) return
         runCatching {
-            if (appearance.backgroundMode != MINI_PLAYER_BACKGROUND_SOFT_GLASS) {
+            val shortcutDisc = (view.parent as? btm.m.os4.systemuihook.hypermusiccover.next.island.ShortcutDisc)
+                ?.isLockscreenShortcut == true
+            val fixedSlot = when {
+                shortcutDisc -> SoftGlassSlot.LOCKSCREEN_SHORTCUT.takeIf {
+                    shortcutBackgroundMode(getRemotePreferences(REMOTE_PREFERENCE_GROUP)) == SHORTCUT_BACKGROUND_SOFT_GLASS
+                }
+                appearance.backgroundMode == MINI_PLAYER_BACKGROUND_SOFT_GLASS ->
+                    SoftGlassSlot.LOCKSCREEN_CAPSULE
+                else -> null
+            }
+            val fixed = liquidGlass.setLockscreenFace(view, fixedSlot)
+            if (fixed || appearance.backgroundMode != MINI_PLAYER_BACKGROUND_SOFT_GLASS) {
                 // The same layer survives material changes; retire the old glass shader.
                 View::class.java.getMethod("setMiViewMaterialType", Int::class.javaPrimitiveType).invoke(view, 0)
                 View::class.java.getMethod("clearMiBackgroundBlendColor").invoke(view)
@@ -7379,6 +7403,7 @@ class HyperSystemUiModule : XposedModule() {
                 lockscreenBackdropContainers.remove(backdrop)
                 View::class.java.getMethod("setMiViewBlurMode", Int::class.javaPrimitiveType).invoke(view, 0)
             }
+            if (fixed) return@runCatching
             when (appearance.backgroundMode) {
                 MINI_PLAYER_BACKGROUND_ADVANCED -> applyLegacyBackdropMaterial(
                     view = view,
@@ -7426,7 +7451,7 @@ class HyperSystemUiModule : XposedModule() {
         capsules.forEach { it.onMaterialSettingsChanged() }
     }
     private val shortcutMaterialPreferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == null || key.startsWith("lockscreen_shortcut_") || key.startsWith("shortcut_") ||
+        if (key == null || key.startsWith(FIXED_GLASS_PREFIX) || key.startsWith("lockscreen_shortcut_") || key.startsWith("shortcut_") ||
             key.startsWith("soft_glass_parameters_v3_") || key.startsWith(LOCKSCREEN_CAPSULE_GLASS_PREFIX) ||
             key.startsWith("mini_player_") || key.startsWith("lockscreen_mini_player_")) {
             shortcutMaterialHandler.removeCallbacks(shortcutMaterialRefresh)
@@ -7473,6 +7498,7 @@ class HyperSystemUiModule : XposedModule() {
                         View::class.java.getMethod("setMiGlassBlurRadius", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType).invoke(shortcutContainer, 0, 0)
                         View::class.java.getMethod("setMiBackgroundBlurScaleRatio", Float::class.javaPrimitiveType).invoke(shortcutContainer, 0f)
                     }
+                    if (child is ImageView) liquidGlass.setLockscreenFace(child, null)
                     shortcutContainer.removeViewAt(index)
                     lockscreenBackdropContainers.remove(shortcutContainer)
                 }
@@ -7522,6 +7548,11 @@ class HyperSystemUiModule : XposedModule() {
                 FrameLayout.LayoutParams(diameter, diameter, Gravity.CENTER),
             )
             glassBackground.invalidateOutline()
+            if (backgroundMode == SHORTCUT_BACKGROUND_SOFT_GLASS &&
+                liquidGlass.setLockscreenFace(glassBackground, SoftGlassSlot.LOCKSCREEN_SHORTCUT)) {
+                applyShortcutIconColorMode(shortcutContainer, shortcutIconColorMode(preferences))
+                return@forEach
+            }
             // Match the platform's layout-bound material initialization: SDF dimensions
             // are zero before layout and cannot describe a usable glass surface.
             val applyMaterial = {
@@ -7710,22 +7741,8 @@ class HyperSystemUiModule : XposedModule() {
                 } else {
                     view.background = source
                 }
-                applyLegacyBackdropMaterial(
-                    view = view,
-                    opacity = preferences.getInt(KEY_SHORTCUT_SOFT_GLASS_OPACITY, DEFAULT_SOFT_GLASS_OPACITY)
-                        .coerceIn(0, 100),
-                    blurRadius = preferences.getInt(KEY_SHORTCUT_SOFT_GLASS_BACKDROP_BLUR_RADIUS, DEFAULT_SOFT_GLASS_BACKDROP_BLUR_RADIUS)
-                        .coerceIn(0, 40),
-                    color = preferences.getInt(KEY_SHORTCUT_SOFT_GLASS_COLOR, DEFAULT_SOFT_GLASS_COLOR),
-                    showHighlight = false,
-                )
-                applySystemGlassMaterial(
-                    view = view,
-                    classLoader = classLoader,
-                    blurRadius = preferences.getInt(KEY_SHORTCUT_SOFT_GLASS_BLUR_RADIUS, DEFAULT_SOFT_GLASS_BLUR_RADIUS)
-                        .coerceIn(0, 40),
-                    luminance = preferences.getFloat(KEY_SHORTCUT_SOFT_GLASS_LUMINANCE, DEFAULT_SOFT_GLASS_LUMINANCE),
-                )
+                applyWidgetGlass(view, classLoader, SoftGlassSlot.LOCKSCREEN_WIDGET.read(preferences))
+
             }
         }
     }
@@ -7799,19 +7816,65 @@ class HyperSystemUiModule : XposedModule() {
             runCatching {
                 viewClass.getMethod("setPassWindowBlurEnabled", Boolean::class.javaPrimitiveType).invoke(backdrop, false)
             }
-            runCatching {
-                viewClass.getMethod("setMiBackgroundBlurMode", Int::class.javaPrimitiveType).invoke(backdrop, 0)
+            SHORTCUT_BACKGROUND_ADVANCED_MATERIAL,
+            SHORTCUT_BACKGROUND_SOFT_GLASS
+            -> {
+                val source = GradientDrawable().apply { setColor(Color.argb(1, 255, 255, 255)) }
+                if (view is ImageView) {
+                    view.background = null
+                    view.setImageDrawable(source)
+                } else {
+                    view.background = source
+                }
+                if (mode == SHORTCUT_BACKGROUND_ADVANCED_MATERIAL) {
+                    applyLegacyBackdropMaterial(
+                        view = view,
+                        opacity = preferences.getInt(
+                            if (followsShortcutBackground) {
+                                KEY_SHORTCUT_ADVANCED_MATERIAL_OPACITY
+                            } else {
+                                KEY_LOCKSCREEN_WIDGET_ADVANCED_MATERIAL_OPACITY
+                            },
+                            DEFAULT_ADVANCED_MATERIAL_OPACITY,
+                        ).coerceIn(0, 100),
+                        blurRadius = preferences.getInt(
+                            if (followsShortcutBackground) {
+                                KEY_SHORTCUT_ADVANCED_MATERIAL_BLUR_RADIUS
+                            } else {
+                                KEY_LOCKSCREEN_WIDGET_ADVANCED_MATERIAL_BLUR_RADIUS
+                            },
+                            DEFAULT_ADVANCED_MATERIAL_BLUR_RADIUS,
+                        ).coerceIn(0, 40),
+                        color = preferences.getInt(
+                            if (followsShortcutBackground) {
+                                KEY_SHORTCUT_ADVANCED_MATERIAL_COLOR
+                            } else {
+                                KEY_LOCKSCREEN_WIDGET_ADVANCED_MATERIAL_COLOR
+                            },
+                            DEFAULT_ADVANCED_MATERIAL_COLOR,
+                        ),
+                        showHighlight = preferences.getBoolean(
+                            if (followsShortcutBackground) {
+                                KEY_SHORTCUT_ADVANCED_MATERIAL_HIGHLIGHT
+                            } else {
+                                KEY_LOCKSCREEN_WIDGET_ADVANCED_MATERIAL_HIGHLIGHT
+                            },
+                            false,
+                        ),
+                    )
+                } else {
+                    val slot = if (followsShortcutBackground) SoftGlassSlot.LOCKSCREEN_SHORTCUT else SoftGlassSlot.LOCKSCREEN_WIDGET
+                    applyWidgetGlass(view, classLoader, slot.read(preferences))
+                }
             }
         }
-        for (target in listOfNotNull(view, backdrop)) {
-            runCatching {
-                viewClass.getMethod("setMiGlassBlurRadius", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
-                    .invoke(target, 0, 0)
-            }
-            runCatching {
-                viewClass.getMethod("setMiBackgroundBlurScaleRatio", Float::class.javaPrimitiveType).invoke(target, 0f)
-            }
-        }
+    }
+
+    private fun applyWidgetGlass(view: View, loader: ClassLoader, style: FixedGlassStyle) {
+        val glass = style.nativeSettings
+        val blur = if (style == FixedGlassStyle.CLEAR) 0 else (13f * view.resources.displayMetrics.density).roundToInt()
+        applyLegacyBackdropMaterial(view, softGlassBlur(10, glass.backgroundOpacity), blur, Color.WHITE, false)
+        applySystemGlassMaterial(view, loader, blur, DEFAULT_SOFT_GLASS_LUMINANCE, style.nativeToken(SHORTCUT_GLASS_PARAMETERS))
     }
 
     private fun View.idName(): String? = runCatching {
@@ -12586,12 +12649,7 @@ class HyperSystemUiModule : XposedModule() {
             "shortcut_view_left_layout",
             "shortcut_view_right_layout",
         )
-        private val SHORTCUT_GLASS_PARAMETERS = floatArrayOf(
-            0.67f, 0.16f, 0.09f, 0f, 0.24f, 1.4f, -0.02f, 0.3f, 0.6f, 1f,
-            0.03f, 1f, 1f, 1f, 0.1f, 0.2f, 0.3f, 1f, 1f, 72f, 3.8f, 80f, 800f,
-            1.2f, 1f, -0.4f, 0.6f, -0.8f, 1.4f, 0.7f, 0.8f, 1.15f, 4f, 2f,
-            0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f,
-        )
+        private val SHORTCUT_GLASS_PARAMETERS = FIXED_NATIVE_GLASS_BASE
         private val SHORTCUT_BLOOM_STROKE_PARAMETERS = floatArrayOf(
             3f, 180f, 1f, 1f, 1f, 0.05f, 8f, 0.5f, 0.5f, -0.5f, 1f,
             1f, 1f, 0.6f, 0.5f, 0.95f, -0.5f, 1f, 1f, 1f, 0.35f,

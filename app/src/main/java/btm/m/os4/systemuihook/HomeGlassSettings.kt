@@ -27,27 +27,22 @@ internal fun readHomeGlassSurface(p: SharedPreferences, dock: Boolean): HomeGlas
     } else DockGlassParameterSource.SYSTEM_DEFAULT
     return HomeGlassSurfaceSettings(
         useGlobal = !dock && p.getBoolean(prefix + "use_global", false),
-        glass = readSoftGlassSettings(p, prefix),
+        glass = (if (dock) SoftGlassSlot.HOME_DOCK else SoftGlassSlot.HOME_DESKTOP).read(p).nativeSettings,
         dockSource = if (dock) source else DockGlassParameterSource.SYSTEM_DEFAULT,
     )
 }
 
 internal fun resolveHomeGlassNativeSettings(p: SharedPreferences): HomeGlassNativeSettings {
-    val global = readSoftGlassSettings(p)
     fun record(dock: Boolean, enabled: Boolean): HomeGlassNativeRecord {
-        val selected = readHomeGlassSurface(p, dock)
-        if (dock && selected.dockSource == DockGlassParameterSource.SYSTEM_DEFAULT) return HomeGlassNativeRecord()
-        // The surface's own gate controls activation, independently of SystemUI.
-        val useGlobal = if (dock) selected.dockSource == DockGlassParameterSource.GLOBAL else selected.useGlobal
-        val glass = (if (useGlobal) global else selected.glass).normalized()
+        val glass = (if (dock) SoftGlassSlot.HOME_DOCK else SoftGlassSlot.HOME_DESKTOP).read(p).nativeSettings
         // Keep the UI's absolute multiplier on the wire (100 = stock amount).
         // The native publisher converts it to a delta exactly once.
         return HomeGlassNativeRecord(enabled, listOf(glass.refractionBlur) +
             softGlassParameters.map { glass.adjustments[it.key] ?: if (it.key == "darker") -100 else 0 })
     }
-    val desktop = record(false, p.getBoolean(KEY_HOME_MATERIAL_ENABLED, false))
+    val desktop = record(false, p.getBoolean(KEY_HOME_MATERIAL_ENABLED, false) || SoftGlassSlot.HOME_DESKTOP.read(p) != FixedGlassStyle.CLEAR)
     val dockEnabled = p.getBoolean(KEY_DOCK_ENABLED, false) && p.getInt(KEY_DOCK_MATERIAL, 1) == 2
-    return HomeGlassNativeSettings(desktop, if (dockEnabled) record(true, true) else desktop)
+    return HomeGlassNativeSettings(desktop, record(true, dockEnabled || desktop.enabled || SoftGlassSlot.HOME_DOCK.read(p) != FixedGlassStyle.CLEAR))
 }
 
 internal fun homeGlassFollowsGlobal(p: SharedPreferences): Boolean =

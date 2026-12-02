@@ -14,8 +14,8 @@ internal data class WidgetGlassSettings(
 )
 
 internal fun readWidgetGlassSettings(p: SharedPreferences) = WidgetGlassSettings(
-    useGlobal = p.getBoolean(ASSISTANT_WIDGET_GLASS_PREFIX + "use_global", true),
-    glass = readSoftGlassSettings(p, ASSISTANT_WIDGET_GLASS_PREFIX),
+    useGlobal = false,
+    glass = SoftGlassSlot.ASSISTANT_WIDGET.read(p).nativeSettings,
 )
 
 internal fun resolveWidgetGlass(local: WidgetGlassSettings, global: SoftGlassSettings): SoftGlassSettings =

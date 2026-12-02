@@ -60,6 +60,7 @@ internal fun QuickSearchTranslatePage(back: () -> Unit) {
         AppList(padding, scroll, 28) {
             item {
                 Group(tr("实时翻译与学术词典", "实时翻译与学术词典")) {
+                    UnifiedSoftGlassLinkRow(SoftGlassSlot.SEARCH)
                     SwitchPreference(
                         title = tr("启用下拉搜索翻译", "启用下拉搜索翻译"),
                         summary = tr("在系统下拉「搜索」输入框中实时查词与翻译，支持学术全释义与整句翻译。", "在系统下拉「搜索」输入框中实时查词与翻译，支持学术全释义与整句翻译。"),

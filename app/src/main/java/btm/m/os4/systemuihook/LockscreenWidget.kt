@@ -202,6 +202,12 @@ internal object LockscreenWidgetSceneState {
         val snapshot = synchronized(controllers) { controllers.toList() }
         snapshot.forEach(LockscreenWidgetController::onSceneVisibilityChanged)
     }
+
+    /** The spread just wrote this frame's card tops. Sit the widget on that same edge, this frame. */
+    fun followSpread() {
+        val snapshot = synchronized(controllers) { controllers.toList() }
+        snapshot.forEach(LockscreenWidgetController::followSpreadFrame)
+    }
 }
 
 private fun wallpaperForegroundColor(context: Context): Int =
@@ -1718,6 +1724,10 @@ internal class LockscreenWidgetController(
     private var displayedSignatureScale = -1
     private var displayedSignatureBackground = true
     private var positionPosted = false
+    /** Smoothed vertical place. A one-frame jump in the notification top must not shake the widget. */
+    private var widgetY = Float.NaN
+    private var widgetV = 0f
+    private var widgetYNanos = 0L
     private var followerPosted = false
     private var targetVisible = false
     private var appearanceAnimating = false
@@ -2101,7 +2111,9 @@ internal class LockscreenWidgetController(
 
     private fun hideWidget(widget: LockscreenWidgetView, immediately: Boolean = false, blur: Boolean = false) {
         targetVisible = false
-        val targetScale = currentScaleFactor
+        widgetY = Float.NaN
+        widgetV = 0f
+        widgetYNanos = 0L
         if (immediately) {
             cancelWidgetAppearance(widget)
             widget.visibility = View.GONE
@@ -2600,36 +2612,72 @@ internal class LockscreenWidgetController(
         } else {
             null
         }
-        val targetY = if (currentFollowClockBottom) {
-            if (!appearanceAnimating) syncShortcutAppearance(widget)
-            positionBelowClock(widget, hostLocation[1], centerY, sunkenTargetY, notificationTop)
+        val targetY = notificationTargetY?.let { minOf(normalTargetY, it) } ?: normalTargetY
+        widget.translationX = targetX
+        // While the stack is spreading, the target is already the top card's drawn edge. A second
+        // ease lags behind that edge and the widget overlaps the card on the way up (2026-12-01).
+        val trackingSpread = LockscreenSpreadGeometry.screenTop(host.rootView).isFinite()
+        widget.translationY = if (trackingSpread) {
+            widgetY = targetY
+            widgetV = 0f
+            widgetYNanos = 0L
+            targetY
         } else {
-            notificationTop?.let { minOf(sunkenTargetY, it - dp(NOTIFICATION_SAFE_GAP_DP) - widget.height - widget.top) }
-                ?: sunkenTargetY
+            easedWidgetY(targetY)
         }
-        if (presentationPositionAnimating && !currentFollowClockBottom) {
-            val targetChanged = positionAnimationTargetX.isNaN() ||
-                kotlin.math.abs(positionAnimationTargetX - targetX) > 1f ||
-                kotlin.math.abs(positionAnimationTargetY - targetY) > 1f
-            if (targetChanged) {
-                positionAnimationTargetX = targetX
-                positionAnimationTargetY = targetY
-                if (!appearanceAnimating) widget.animate().cancel()
-                widget.animate()
-                    .translationX(targetX)
-                    .translationY(targetY)
-                    .setDuration(WIDGET_PRESENTATION_POSITION_DURATION_MS)
-                    .setInterpolator(android.view.animation.DecelerateInterpolator(1.35f))
-                    .start()
-            }
-        } else {
-            widget.translationX = targetX
-            widget.translationY = targetY
-        }
-        if (!appearanceAnimating && !currentFollowClockBottom) syncShortcutAppearance(widget)
+        if (!appearanceAnimating) syncShortcutAppearance(widget)
     }
 
-    fun followsClockInNotificationCenter(): Boolean = currentFollowClockBottom
+    /** Called from the spread after this frame's geometry is written, so the gap does not wait a frame. */
+    internal fun followSpreadFrame() {
+        if (targetVisible && view?.visibility == View.VISIBLE) position()
+    }
+
+    /**
+     * Closes part of the gap to [target] each frame and keeps no speed. A spring that remembers
+     * its speed runs past the resting place as the cards first leave it, which is the shake at
+     * the start of an upward pull.
+     */
+    private fun easedWidgetY(target: Float): Float {
+        val now = System.nanoTime()
+        val dt = if (widgetYNanos == 0L) 0f
+            else ((now - widgetYNanos) / 1e9f).coerceIn(0f, 0.034f)
+        widgetYNanos = now
+        widgetV = 0f
+        if (widgetY.isNaN() || dt <= 0f) {
+            widgetY = target
+            return target
+        }
+        val value = widgetY + (target - widgetY) * (1f - kotlin.math.exp(-dt / 0.045f))
+        widgetY = if (kotlin.math.abs(value - target) < 0.4f) target else value
+        return widgetY
+    }
+
+    /**
+     * MIUI's depth clock may split the visible hour and minute into a primary clock and a
+     * foreground-clock copy. Keep every active time layer clear of the widget, while preserving
+     * each layer's own gesture and AOD translation.
+     */
+    private fun adjustClockForWidget(widget: LockscreenWidgetView) {
+        // Read every frame from the OEM's unmodified geometry. This also restores clock layers
+        // that disappeared during a template/depth transition before resolving the new ones.
+        // Keep doing this during full-AOD transitions: SystemUI changes the underlying glyph
+        // geometry every frame, and mapping that live geometry avoids fighting or stepping over
+        // its own lockscreen/AOD interpolation.
+        restoreClockPosition()
+        val targets = findLockscreenClockTargets(host.rootView)
+            .filter { target ->
+                target.clock.isAttachedToWindow && isVisibleForNotificationAvoidance(target.clock)
+            }
+        if (targets.isEmpty()) return
+        val widgetLocation = IntArray(2).also(widget::getLocationOnScreen)
+        val desiredBottom = widgetLocation[1] - dp(NOTIFICATION_SAFE_GAP_DP)
+        var remainingTranslation = 0f
+        val dateScaleOffsets = LinkedHashMap<View, Float>()
+        targets.forEach { target ->
+            val clockBottom = target.clockBottomOnScreen() ?: return@forEach
+            val overlap = (clockBottom - desiredBottom).coerceAtLeast(0f)
+            if (overlap <= 0f) return@forEach
 
     fun avoidNotificationsInNotificationCenter(): Boolean =
         preferences.getBoolean(KEY_LOCKSCREEN_WIDGET_NOTIFICATION_AVOID, true)
@@ -2836,7 +2884,12 @@ internal class LockscreenWidgetController(
         kotlin.math.abs(this - other) <= 0.01f
 
     /** Returns the top of the first real, visible notification relative to the widget host. */
-    private fun firstVisibleNotificationTop(): Float? {
+    private fun firstVisibleNotificationTop(hostScreenY: Int): Float? {
+        val spreadTop = LockscreenSpreadGeometry.screenTop(host.rootView)
+        if (spreadTop.isFinite()) return spreadTop - hostScreenY
+        // The spread's last frame reported the capsule's top. Cleared, the rows it was
+        // following sit lower in the stack than that capsule, and the widget dropped to them
+        // (the user, 2026-12-01). The capsule, while it is what is showing, is that same edge.
         val stack = notificationStack?.get()?.takeIf { it.isAttachedToWindow }
             ?: findViewByIdName(host.rootView, setOf("notification_stack_scroller"))?.also {
                 notificationStack = WeakReference(it)
@@ -2871,7 +2924,20 @@ internal class LockscreenWidgetController(
         // Standard notifications are children of the stack. MIUI's media header is not an
         // ExpandableNotificationRow and may instead be hosted directly below the lockscreen root.
         stack?.takeIf(::isVisibleForNotificationAvoidance)?.let(::visitNotificationRow)
-        host.rootView?.let(::visitMediaHeader)
+        val root = host.rootView
+        val capsuleTop = btm.m.os4.systemuihook.hypermusiccover.next.island.MiniPlayerRuntime
+            .lockscreenCapsuleTop()
+        if (capsuleTop.isFinite()) {
+            val screenTop = capsuleTop.roundToInt()
+            top = top?.let { minOf(it, screenTop) } ?: screenTop
+        }
+        val morphTop = MediaCardMorphState.screenTop(root)
+        if (morphTop.isFinite()) {
+            val screenTop = morphTop.roundToInt()
+            top = top?.let { minOf(it, screenTop) } ?: screenTop
+        } else {
+            visitMediaHeader(root)
+        }
         val notificationScreenTop = top ?: return null
         val hostLocation = IntArray(2).also(host::getLocationOnScreen)
         return notificationScreenTop - hostLocation[1].toFloat()

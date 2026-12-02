@@ -40,13 +40,9 @@ internal data class SuperXiaoAiInputGlassSettings(
 internal fun readSuperXiaoAiInputGlassSettings(p: SharedPreferences): SuperXiaoAiInputGlassSettings =
     SuperXiaoAiInputGlassSettings(
         enabled = p.getBoolean(KEY_XIAOAI_INPUT_GLASS_ENABLED, false),
-        parameters = XiaoAiGlassParameters(
-            blur = p.getInt("${XIAOAI_INPUT_GLASS_PREFIX}blur", 100),
-            refraction = p.getInt("${XIAOAI_INPUT_GLASS_PREFIX}refraction", 100),
-            softLight = p.getInt("${XIAOAI_INPUT_GLASS_PREFIX}soft_light", 100),
-            saturation = p.getInt("${XIAOAI_INPUT_GLASS_PREFIX}saturation", 100),
-            brightness = p.getInt("${XIAOAI_INPUT_GLASS_PREFIX}brightness", 100),
-        ),
+        parameters = if (SoftGlassSlot.XIAOAI.read(p) == FixedGlassStyle.CLEAR)
+            XiaoAiGlassParameters(blur = 0, refraction = 100, softLight = 65)
+        else XiaoAiGlassParameters(blur = 100, refraction = 100, softLight = 49, saturation = 60, brightness = 80),
     ).normalized()
 
 internal class SuperXiaoAiInputGlassSettingsStore(context: Context) {

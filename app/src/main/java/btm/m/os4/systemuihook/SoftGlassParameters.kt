@@ -36,6 +36,7 @@ internal data class SoftGlassSettings(
     val backgroundScale: Int = 100,
     val backgroundOpacity: Int = 100,
     val adjustments: Map<String, Int> = emptyMap(),
+    val fixedStyle: FixedGlassStyle? = null,
 ) {
     fun normalized() = copy(
         refractionBlur = refractionBlur.coerceIn(0, 200),
@@ -61,6 +62,7 @@ internal fun tuneSoftGlass(
     contextBrightness: Float = 0f,
 ): FloatArray {
     if (!settings.enabled || !hasSoftGlassRecipe(original)) return original
+    settings.fixedStyle?.let { return it.nativeToken(original) }
     return original.copyOf().apply {
         softGlassParameters.forEach { definition ->
             val selected = (settings.adjustments[definition.key] ?: 0).coerceIn(definition.adjustmentRange)

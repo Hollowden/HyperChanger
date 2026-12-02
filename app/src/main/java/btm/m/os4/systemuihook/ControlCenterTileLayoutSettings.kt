@@ -14,9 +14,7 @@ internal const val KEY_CC_SMALL_TILE_AUTO_FILL = "control_center_small_tile_auto
 
 internal data class CcTile(val id: String, val col: Int, val row: Int, val w: Int, val h: Int) {
     val slider get() = id == "brightness" || id == "volume"
-    val connectivity get() = isCcWidgetId(id)
-    val tileGroup get() = id == CC_TILE_GROUP_ID || isCcSavedGroupId(id)
-    val fixedSize get() = slider || id == "connectivity"
+    val connectivity get() = id == "connectivity"
 }
 
 /** Shared, deterministic grid model used by both the offline editor and plugin layout. */
@@ -25,15 +23,24 @@ internal object CcTileLayouts {
         CcTile("wlan", 0, 0, 2, 1), CcTile("data", 2, 0, 2, 1),
         CcTile("media", 0, 1, 2, 2), CcTile("brightness", 2, 1, 1, 2), CcTile("volume", 3, 1, 1, 2),
     )
+    val reference = listOf(
+        CcTile("connectivity", 0, 0, 2, 2), CcTile("media", 2, 0, 2, 2),
+        CcTile("rotation", 0, 2, 1, 1), CcTile("mute", 1, 2, 1, 1),
+        CcTile("brightness", 2, 2, 1, 2), CcTile("volume", 3, 2, 1, 2),
+        CcTile("quietmode", 0, 3, 2, 1),
+        CcTile("flashlight", 0, 4, 1, 1), CcTile("milinkcast", 1, 4, 1, 1),
+        CcTile("scanner", 2, 4, 1, 1), CcTile("batterysaver", 3, 4, 1, 1),
+        CcTile("carsickness", 0, 5, 1, 1), CcTile("hearingassisttile", 0, 6, 1, 1),
+    )
     fun rows(tiles: List<CcTile>) = maxOf(3, tiles.maxOfOrNull { it.row + it.h } ?: 0)
 
-    fun valid(tiles: List<CcTile>): Boolean = tiles.size <= CcTileCatalog.ids.size + CC_TILE_GROUP_MAX_PRESETS &&
+    fun valid(tiles: List<CcTile>): Boolean = tiles.size <= CcTileCatalog.ids.size &&
         tiles.map { it.id }.toSet().size == tiles.size &&
         tiles.any { it.id == "brightness" } && tiles.any { it.id == "volume" } && tiles.all { t ->
-            (t.id in CcTileCatalog.ids || isCcSavedGroupId(t.id)) &&
+            t.id in CcTileCatalog.ids &&
             t.w in 1..4 && t.h in 1..(if (t.id == "media") 3 else 2) &&
                 (!t.slider || (t.w == 1 && t.h == 2)) &&
-                (t.id != "connectivity" || (t.w == 2 && t.h == 2)) && t.col >= 0 && t.col + t.w <= 4 &&
+                (!t.connectivity || (t.w == 2 && t.h == 2)) && t.col >= 0 && t.col + t.w <= 4 &&
                 t.row in 0..127 && tiles.none { it.id != t.id && overlaps(t, it) }
         }
 
@@ -46,30 +53,23 @@ internal object CcTileLayouts {
 
     fun decode(raw: String?): List<CcTile> = runCatching {
         val array = JSONArray(raw ?: return initial)
-        var decoded = List(array.length()) { i -> array.getJSONObject(i).let {
+        List(array.length()) { i -> array.getJSONObject(i).let {
             CcTile(it.getString("id"), it.getInt("col"), it.getInt("row"), it.getInt("w"), it.getInt("h"))
         } }.also { require(valid(it)) }
-        decoded.filter { it.tileGroup && it.w == 1 && it.h == 1 }.forEach { single ->
-            decoded = solve(decoded, single.id, minOf(single.col, 2), single.row, 2, 1)
-        }
-        decoded
     }.getOrDefault(initial)
 
     /** Pin the active item, retain unaffected items, prefer swapping into its old slot, then compact. */
     fun solve(base: List<CcTile>, id: String, col: Int, row: Int, w: Int, h: Int): List<CcTile> {
         val old = base.first { it.id == id }
-        var width = when {
+        val width = when {
             old.slider -> 1
-            old.id == "connectivity" -> 2
+            old.connectivity -> 2
             else -> w.coerceIn(1, 4)
         }
-        var height = when {
+        val height = when {
             old.slider -> 2
-            old.id == "connectivity" -> 2
+            old.connectivity -> 2
             else -> h.coerceIn(1, if (id == "media") 3 else 2)
-        }
-        if (old.tileGroup && width == 1 && height == 1) {
-            if (old.w == 1) height = 2 else width = 2
         }
         val active = old.copy(col = col.coerceIn(0, 4 - width), row = row.coerceIn(0, 124), w = width, h = height)
         val placed = mutableListOf(active)

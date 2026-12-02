@@ -14,8 +14,6 @@ public final class IosShadeWallpaperReveal {
     private ValueAnimator animator;
     private float animatorTarget;
     private boolean landscape;
-    private float previousProgress;
-    private boolean exiting;
     private boolean stagedMode;
     private int lastBlur = -1;
     private ViewGroup root;
@@ -23,15 +21,6 @@ public final class IosShadeWallpaperReveal {
     public IosShadeWallpaperReveal(ImageView wallpaper, IosShadeGlassView glass) {
         this.wallpaper = wallpaper;
         this.glass = glass;
-        glass.setOnBackdropReady(() -> {
-            if (!stagedMode) return;
-            apply();
-            animateToTarget();
-        });
-    }
-
-    public void setRefractionEnabled(boolean enabled) {
-        glass.setRefractionEnabled(enabled);
     }
 
     public void update(boolean enabled, boolean showWallpaper, float progress, boolean switching, float switchFraction,
@@ -39,10 +28,6 @@ public final class IosShadeWallpaperReveal {
         this.landscape = landscape;
         this.root = root;
         stagedMode = enabled;
-        if (progress <= 0f || !enabled) exiting = false;
-        else if (progress < previousProgress) exiting = true;
-        else if (progress > previousProgress) exiting = false;
-        previousProgress = progress;
         boolean full = showWallpaper && progress >= 1f && switchFraction >= 1f && !switching;
         boolean start = state.update(enabled, progress, full, showWallpaper && switching);
         if (!enabled || !start || animatorTarget != state.targetAlpha) cancel();
@@ -54,8 +39,7 @@ public final class IosShadeWallpaperReveal {
             return;
         }
         // Retain the scene while fully revealed; an upward gesture needs it immediately.
-        glass.update(root, sheetOffset, radius, progress > 0f);
-        glass.setExiting(exiting);
+        glass.update(root, radius, progress > 0f);
         apply();
         if (start) animateToTarget();
     }
@@ -64,7 +48,6 @@ public final class IosShadeWallpaperReveal {
         if (!stagedMode || animator != null || state.alpha == state.targetAlpha) return;
         // A failed/delayed capture must not remove the last valid local sampling source.
         // Keep the wallpaper on exit until the scene is ready, or until native close.
-        if (state.targetAlpha < state.alpha && !glass.hasBackdrop()) return;
         animatorTarget = state.targetAlpha;
         ValueAnimator next = ValueAnimator.ofFloat(state.alpha, animatorTarget);
         next.setDuration(Math.max(1L, Math.round(420f * Math.abs(animatorTarget - state.alpha))));
@@ -118,8 +101,6 @@ public final class IosShadeWallpaperReveal {
         cancel();
         IosShadeBackdropBlur.setWallpaperReveal(root, 0f);
         state.reset();
-        previousProgress = 0f;
-        exiting = false;
         wallpaper.setAlpha(1f);
         lastBlur = -1;
         glass.reset();
