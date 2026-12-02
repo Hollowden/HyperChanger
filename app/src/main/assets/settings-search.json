@@ -230,18 +230,8 @@
       false
     ],
     [
-      "柔光玻璃参数调整",
-      "柔光玻璃参数调整",
-      true
-    ],
-    [
-      "softGlassScope",
-      "统一调整通知、控制中心与悬浮通知的柔光玻璃，保留系统浅色与深色材质差异。",
-      false
-    ],
-    [
-      "softGlassPresets",
-      "柔光玻璃预设",
+      "fixedGlassLocations",
+      "各位置的玻璃样式",
       true
     ],
     [
@@ -583,116 +573,124 @@
   ],
   "SOFT_GLASS_PARAMETERS": [
     [
-      "柔光玻璃参数调整",
-      "柔光玻璃参数调整",
-      false
-    ],
-    [
-      "玻璃参数调整",
-      "玻璃参数调整",
-      false
-    ],
-    [
-      "背景调整",
-      "背景调整",
-      false
-    ],
-    [
-      "softGlassPresets",
-      "柔光玻璃预设",
+      "fixedGlassStyles",
+      "玻璃样式",
       true
     ],
     [
-      "softGlassReset",
-      "恢复柔光玻璃默认参数",
+      "fixedGlassLocations",
+      "各位置的玻璃样式",
       true
     ],
     [
-      "softGlassOptics",
-      "玻璃光学参数",
-      false
-    ],
-    [
-      "玻璃模糊",
-      "玻璃模糊",
-      false
-    ],
-    [
-      "softGlassOpticsHint",
-      "0% 保持系统原值。边缘羽化越高，反射越弱；100% 关闭边缘反射。其余参数负值减弱、正值增强；原值为零时按小幅偏移调整。点击数值可精确输入或恢复默认。",
-      false
-    ],
-    [
-      "softGlassBackgroundHint",
-      "统一调整通知中心、控制中心及柔光玻璃采样背景。100% 保持系统值，0% 关闭对应效果；不透明度保留系统展开动画，系统原值为零时不会额外着色。",
-      false
-    ],
-    [
-      "softGlassBackgroundBlur",
-      "背景模糊度",
-      false
-    ],
-    [
-      "softGlassBackgroundScale",
-      "背景缩放程度",
-      false
-    ],
-    [
-      "背景不透明度",
-      "背景不透明度",
-      false
-    ],
-    [
-      "softGlassResetConfirm",
-      "确定将柔光玻璃的玻璃参数和背景参数恢复为默认值吗？",
-      false
-    ],
-    [
-      "取消",
-      "取消",
-      false
-    ],
-    [
-      "确认",
-      "确认",
-      false
-    ]
-  ],
-  "SOFT_GLASS_PRESETS": [
-    [
-      "softGlassPresets",
-      "柔光玻璃预设",
-      false
-    ],
-    [
-      "softGlassPresetHint",
-      "所有预设同时应用玻璃与背景参数，不会更改总开关。旧版单独预设缺少的部分恢复系统默认值。点击或长按预设可保存、另存为、使用、导出或删除。",
-      false
-    ],
-    [
-      "新建预设",
-      "新建预设",
+      "控制中心玻璃",
+      "控制中心玻璃",
       true
     ],
     [
-      "导入预设",
-      "导入预设",
+      "桌面全透玻璃",
+      "桌面全透玻璃",
       true
     ],
     [
-      "内置预设",
-      "内置预设",
-      false
+      "控制中心",
+      "控制中心",
+      true
     ],
     [
-      "用户预设",
-      "用户预设",
-      false
+      "通知中心",
+      "通知中心",
+      true
     ],
     [
-      "暂无保存的用户预设",
-      "暂无保存的用户预设",
-      false
+      "锁屏通知",
+      "锁屏通知",
+      true
+    ],
+    [
+      "悬浮通知",
+      "悬浮通知",
+      true
+    ],
+    [
+      "通知中心大时钟",
+      "通知中心大时钟",
+      true
+    ],
+    [
+      "通知清除按钮",
+      "通知清除按钮",
+      true
+    ],
+    [
+      "控制中心顶部按钮",
+      "控制中心顶部按钮",
+      true
+    ],
+    [
+      "超级岛展开态",
+      "超级岛展开态",
+      true
+    ],
+    [
+      "音量面板",
+      "音量面板",
+      true
+    ],
+    [
+      "锁屏与通知中心快捷按钮",
+      "锁屏与通知中心快捷按钮",
+      true
+    ],
+    [
+      "锁屏音乐胶囊",
+      "锁屏音乐胶囊",
+      true
+    ],
+    [
+      "锁屏小组件",
+      "锁屏小组件",
+      true
+    ],
+    [
+      "侧边栏",
+      "侧边栏",
+      true
+    ],
+    [
+      "桌面",
+      "桌面",
+      true
+    ],
+    [
+      "桌面 Dock 栏",
+      "桌面 Dock 栏",
+      true
+    ],
+    [
+      "负一屏小部件",
+      "负一屏小部件",
+      true
+    ],
+    [
+      "传送门",
+      "传送门",
+      true
+    ],
+    [
+      "超级小爱悬浮输入框",
+      "超级小爱悬浮输入框",
+      true
+    ],
+    [
+      "下拉搜索翻译",
+      "下拉搜索翻译",
+      true
+    ],
+    [
+      "锁屏密码按键",
+      "锁屏密码按键",
+      true
     ]
   ],
   "GESTURE_HANDLE_STYLE": [
@@ -764,11 +762,6 @@
       false
     ],
     [
-      "统一通知背景材质",
-      "统一通知背景材质",
-      true
-    ],
-    [
       "自定义通知文本颜色",
       "自定义通知文本颜色",
       true
@@ -807,11 +800,6 @@
       "跟随状态栏颜色",
       "跟随状态栏颜色",
       false
-    ],
-    [
-      "为通知堆叠添加模糊",
-      "为通知堆叠添加模糊",
-      true
     ],
     [
       "自定义模糊度",
@@ -1067,16 +1055,6 @@
       false
     ],
     [
-      "iosNotificationBottomRefraction",
-      "底部玻璃折射",
-      true
-    ],
-    [
-      "iosNotificationBottomRefractionSummary",
-      "在分段展开动画中显示底部圆角玻璃折射；关闭后保留背景模糊与细边框。",
-      false
-    ],
-    [
       "iosNotificationHeaderSettings",
       "通知横条设置",
       true
@@ -1277,36 +1255,6 @@
       "iosNotificationClearAdvancedHighlight",
       "高级材质高光",
       true
-    ],
-    [
-      "iosNotificationClearSoftColor",
-      "柔光玻璃颜色",
-      false
-    ],
-    [
-      "iosNotificationClearSoftOpacity",
-      "柔光玻璃不透明度",
-      false
-    ],
-    [
-      "iosNotificationClearSoftBackdropBlur",
-      "柔光玻璃背景模糊",
-      false
-    ],
-    [
-      "iosNotificationClearSoftBlur",
-      "柔光玻璃前景模糊",
-      false
-    ],
-    [
-      "iosNotificationClearSoftLuminance",
-      "柔光玻璃亮度",
-      false
-    ],
-    [
-      "iosNotificationClearSoftRefraction",
-      "柔光玻璃折射度",
-      false
     ],
     [
       "背景颜色",
@@ -6583,11 +6531,6 @@
       false
     ],
     [
-      "柔光玻璃参数调整",
-      "柔光玻璃参数调整",
-      true
-    ],
-    [
       "使用全局柔光玻璃参数",
       "使用全局柔光玻璃参数",
       true
@@ -7149,6 +7092,23 @@
     [
       "包含 %d 个资源文件",
       "包含 %d 个资源文件",
+      false
+    ]
+  ],
+  "CONTROL_CENTER_FOCUS_MODE": [
+    [
+      "cc_focus_default_dnd_name",
+      "勿扰模式",
+      false
+    ],
+    [
+      "cc_dnd_capsule",
+      "勿扰模式胶囊",
+      true
+    ],
+    [
+      "cc_dnd_capsule_hint",
+      "点按整张卡片即可打开或关闭系统勿扰模式。",
       false
     ]
   ]

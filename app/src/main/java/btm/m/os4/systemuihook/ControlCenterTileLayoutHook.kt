@@ -37,7 +37,10 @@ import kotlin.math.roundToInt
  * All RecyclerView objects belong to the plugin loader; only Android View crosses loaders.
  * Uses native card factories/owners; no replacement views or secondary router hooks.
  */
-internal class ControlCenterTileLayoutHook(private val module: XposedModule) {
+internal class ControlCenterTileLayoutHook(
+    private val module: XposedModule,
+    private val onConnectivityCardReady: (ViewGroup, Any?) -> Unit = { _, _ -> },
+) {
     private val scheduled = Collections.newSetFromMap(WeakHashMap<Class<*>, Boolean>())
     private val installed = Collections.newSetFromMap(WeakHashMap<Class<*>, Boolean>())
     private val managerInstalled = Collections.newSetFromMap(WeakHashMap<Class<*>, Boolean>())
@@ -62,6 +65,7 @@ internal class ControlCenterTileLayoutHook(private val module: XposedModule) {
     private var selectionPreferences: SharedPreferences? = null
     private var selectedSpecs: Map<String, String> = emptyMap()
     private var styleControllerRef: WeakReference<Any>? = null
+    private var qsControllerRef: WeakReference<Any>? = null
     private val cardSelections = WeakHashMap<Any, List<String>>()
 
     private fun isSupportedStyle(style: String?): Boolean = style == "VERTICAL" || style == "HORIZONTAL"
@@ -220,12 +224,30 @@ internal class ControlCenterTileLayoutHook(private val module: XposedModule) {
         controller.getDeclaredMethod("getCardStyleTileSpecs").let { m ->
             module.hook(m).setExceptionMode(ExceptionMode.PROTECTIVE).setId("cc-tiles:selected-specs").intercept { chain ->
                 val original = chain.proceed()
+                chain.thisObject?.let { qsControllerRef = WeakReference(it) }
                 val context = call(chain.thisObject, "getContext") as? Context
                 val style = activeStyleForContext(context)
                 if (!settings.enabled || context == null || !isSupportedStyle(style)) original else {
                     selectedSpecs = CcTileCatalog.specs(context, p, activeTiles(style))
-                    selectedSpecs.values.toList()
+                    val specs = selectedSpecs.values.toList()
+                    if (ControlCenterConnectivityWidgetHook.creatingDetailFakeTiles) {
+                        (specs + listOf("wifi", "cell")).distinct()
+                    } else specs
                 }
+            }
+        }
+        runCatching { controller.getDeclaredMethod("getCreateStartExcludeTileSpecs") }.getOrNull()?.let { m ->
+            module.hook(m).setExceptionMode(ExceptionMode.PROTECTIVE).setId("cc-tiles:exclude-stock-cards").intercept { chain ->
+                val original = chain.proceed()
+                chain.thisObject?.let { qsControllerRef = WeakReference(it) }
+                val context = call(chain.thisObject, "getContext") as? Context
+                val style = activeStyleForContext(context)
+                if (settings.enabled && activeTiles(style).any { it.connectivity } && original is List<*>) {
+                    ArrayList((original.filterIsInstance<String>() + listOf(
+                        "wifi", "cell", "airplane", "bt", "hotspot", "nfc", "misharetile", "mishare",
+                        "custom(com.miui.mishare.connectivity/.tile.MiShareTileService)", CC_CONNECTIVITY_TILE_SPEC,
+                    )).distinct())
+                } else original
             }
         }
         loader.loadClass("miui.systemui.controlcenter.panel.main.media.MediaPlayerController")
@@ -251,6 +273,7 @@ internal class ControlCenterTileLayoutHook(private val module: XposedModule) {
         val cards = contents.firstOrNull { it?.javaClass?.simpleName == "QSCardsController" } ?: return
         call(field(cards, "mainPanelStyleController"), "get")?.let { styleControllerRef = WeakReference(it) }
         val qs = call(field(cards, "qsController"), "get") ?: return
+        qsControllerRef = WeakReference(qs)
         val context = call(qs, "getContext") as? Context ?: return
         runCatching {
             val style = adapterStyle(adapter) ?: activeStyleForContext(context)
@@ -684,7 +707,8 @@ internal class ControlCenterTileLayoutHook(private val module: XposedModule) {
         val tiles = linkedMapOf<Int, CcTile>()
         ids.forEach { (position, id) -> tiles[position] = activeLayout.first { it.id == id } }
         // In HORIZONTAL (landscape), QSListController lives in leftMainPanel rather than rightMainPanel.
-        val allowSmallFill = settings.smallTileAutoFill && style == "VERTICAL"
+        val reference = activeLayout == CcTileLayouts.reference
+        val allowSmallFill = (settings.smallTileAutoFill || reference) && style == "VERTICAL"
         val following = if (allowSmallFill) all.filter { it.first > end }.map { (position, _, item) ->
             val span = ((call(item, "getSpanSize") as? Int) ?: 4).coerceIn(1, 4)
             CcFillRecord(position, span, item?.javaClass?.simpleName == "QSRecord" &&
@@ -692,8 +716,13 @@ internal class ControlCenterTileLayoutHook(private val module: XposedModule) {
         } else emptyList()
         val lookup = if (following.isNotEmpty()) call(manager, "getSpanSizeLookup") else null
         val nextSpanIndex = (call(lookup, "getSpanIndex", end + 1, 4) as? Int) ?: 0
-        val fill = planCcSmallTileFill(tiles, CcTileLayouts.rows(activeLayout), following,
-            allowSmallFill, nextSpanIndex)
+        // A ROM can advertise a tile which its factory never creates (e.g. hearing assist).
+        // Only the rows with real records can reserve space. The iOS tools section flows
+        // from its first row, while an explicitly edited layout keeps its chosen holes.
+        val rows = CcTileLayouts.rows(tiles.values.toList())
+        val firstFillRow = if (reference && !settings.smallTileAutoFill)
+            CcTileLayouts.reference.first { it.id == "flashlight" }.row else 0
+        val fill = planCcSmallTileFill(tiles, rows, following, allowSmallFill, nextSpanIndex, firstFillRow)
         return Block(start, fill.tiles.keys.max(), ids, fill.tiles, fill.nativePositions, fill.rows)
     }
 
@@ -872,6 +901,9 @@ internal class ControlCenterTileLayoutHook(private val module: XposedModule) {
 
     private fun prepareChild(view: View, tile: CcTile, width: Int, height: Int) {
         adapted[view] = tile
+        if (tile.connectivity && view is ViewGroup) {
+            onConnectivityCardReady(view, qsControllerRef?.get())
+        }
         if (tile.id == "media") (view.parent as? ViewGroup)?.let { parent ->
             call(parent, "getChildViewHolder", view)?.let { mediaHolders[view] = WeakReference(it) }
         }
@@ -901,8 +933,9 @@ internal class ControlCenterTileLayoutHook(private val module: XposedModule) {
 
     /** Keep the OEM children/listeners; resize their actual boxes instead of scaling touch targets. */
     private fun layoutCard(root: View, t: CcTile) {
-        // Native 1×1 tiles own their icon frame, text mode, background and touch geometry.
-        if (find(root, "icon_frame") != null) return
+        // Native 1×1 tiles own their icon frame, text mode, background and touch geometry;
+        // the 2×2 Connectivity widget owns its own 2×2 interactive layout.
+        if (t.connectivity || find(root, "icon_frame") != null) return
         val content = find(root, "scale_content") as? ViewGroup ?: return
         val label = find(root, "label_container") ?: return
         val icon = (0 until content.childCount).map(content::getChildAt).firstOrNull { it !== label } ?: return

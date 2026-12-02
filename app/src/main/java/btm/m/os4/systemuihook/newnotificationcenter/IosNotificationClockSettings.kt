@@ -19,19 +19,9 @@ internal data class IosNotificationClockSettings(
 )
 
 internal fun readIosNotificationClockSettings(p: SharedPreferences) = IosNotificationClockSettings(
-    enabled = p.getBoolean("${CLOCK_PREFIX}enabled", false),
-    useGlobal = p.getBoolean("${CLOCK_PREFIX}use_global", true),
-    glass = SoftGlassSettings(
-        enabled = true,
-        refractionBlur = p.getInt("${CLOCK_PREFIX}refraction_blur", 100),
-        backgroundBlur = p.getInt("${CLOCK_PREFIX}background_blur", 100),
-        backgroundScale = p.getInt("${CLOCK_PREFIX}background_scale", 100),
-        backgroundOpacity = p.getInt("${CLOCK_PREFIX}background_opacity", 100),
-        adjustments = softGlassParameters.associate { definition ->
-            val key = if (definition.key == "edge_feather") "edge_feather_inverse" else definition.key
-            definition.key to p.getInt("$CLOCK_PREFIX$key", 0)
-        },
-    ).normalized(),
+    enabled = true,
+    useGlobal = false,
+    glass = btm.m.os4.systemuihook.SoftGlassSlot.IOS_NOTIFICATION_CLOCK.read(p).nativeSettings,
 )
 
 internal class IosNotificationLayoutSettingsStore(context: Context) {
@@ -83,7 +73,7 @@ internal class IosNotificationClockGlassRuntime(
     @Volatile var settings = readIosNotificationClockSettings(preferences)
         private set
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == null || key == KEY_IOS_NOTIFICATION_HEADER_GAP || key.startsWith(CLOCK_PREFIX)) {
+        if (key == null || key == KEY_IOS_NOTIFICATION_HEADER_GAP || key.startsWith(CLOCK_PREFIX) || key == btm.m.os4.systemuihook.SoftGlassSlot.IOS_NOTIFICATION_CLOCK.key) {
             settings = readIosNotificationClockSettings(preferences)
             onChanged()
         }

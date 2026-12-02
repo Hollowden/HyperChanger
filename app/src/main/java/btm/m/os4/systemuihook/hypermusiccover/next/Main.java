@@ -1660,6 +1660,9 @@ public final class Main {
                     sScreenOn = true;
                     sAodGrey = Float.NaN;
                     ClockGlass.applyGlassBrightness();
+                    // The first folds after a wake run while the CPU is still at its doze floor.
+                    try { MiniPlayerRuntime.onScreenOn(); }
+                    catch (Throwable t) { Xp.w(TAG + "mini player wake failed: " + t); }
                 } else if (Intent.ACTION_SCREEN_OFF.equals(a)) {
                     sScreenOn = false;
                     sAodGrey = Float.NaN;

@@ -47,7 +47,7 @@ internal class WidgetGlassHooks(
         settings = initial
         global = SoftGlassRuntimeSettings(preferences)
         listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == null || key.startsWith(ASSISTANT_WIDGET_GLASS_PREFIX)) settings = readWidgetGlassSettings(preferences)
+            if (key == null || key == SoftGlassSlot.ASSISTANT_WIDGET.key || key.startsWith(ASSISTANT_WIDGET_GLASS_PREFIX)) settings = readWidgetGlassSettings(preferences)
         }.also(preferences::registerOnSharedPreferenceChangeListener)
         installMamlWriter(loader)
         installWidgetSampling(loader)

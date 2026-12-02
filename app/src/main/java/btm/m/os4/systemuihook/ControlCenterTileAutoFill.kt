@@ -16,11 +16,12 @@ internal fun planCcSmallTileFill(
     following: List<CcFillRecord>,
     enabled: Boolean,
     nativeSpanIndex: Int,
+    firstFillRow: Int = 0,
 ): CcFillPlan {
     val unchanged = CcFillPlan(upper, emptySet(), upperRows)
     if (!enabled) return unchanged
     val holes = buildList {
-        for (row in 0 until upperRows) for (col in 0..3) {
+        for (row in firstFillRow until upperRows) for (col in 0..3) {
             if (upper.values.none { col in it.col until it.col + it.w && row in it.row until it.row + it.h }) add(col to row)
         }
     }

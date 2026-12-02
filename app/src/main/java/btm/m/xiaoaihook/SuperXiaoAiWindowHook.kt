@@ -286,7 +286,7 @@ object SuperXiaoAiWindowHook {
         }.onFailure { report(module, "Input material lifecycle hooks unavailable", it) }
 
         preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == null || key.startsWith("super_xiaoai_")) {
+            if (key == null || key.startsWith("super_xiaoai_") || key == btm.m.os4.systemuihook.SoftGlassSlot.XIAOAI.key) {
                 currentSettings = readSuperXiaoAiInputGlassSettings(preferences)
                 val candidates = synchronized(inputCandidates) { inputCandidates.keys.toList() }
                 candidates.forEach { view -> view.post { refreshInput(view) } }

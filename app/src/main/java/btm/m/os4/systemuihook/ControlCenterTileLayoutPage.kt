@@ -43,8 +43,10 @@ internal fun ControlCenterTileLayoutPage(openLandscape: () -> Unit, back: () -> 
     val service by HookApplication.service.collectAsState()
     val store = remember(context) { ControlCenterTileLayoutSettingsStore(context) }
     val landscapeStore = remember(context) { ControlCenterTileLayoutLandscapeSettingsStore(context) }
+    val connectivityStore = remember(context) { ControlCenterConnectivityWidgetSettingsStore(context) }
     var settings by remember { mutableStateOf(store.settings) }
     var landscapeSettings by remember { mutableStateOf(landscapeStore.settings) }
+    var connectivitySettings by remember { mutableStateOf(connectivityStore.settings) }
     val listState = rememberLazyListState()
     val local = remember(context) { context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE) }
     var available by remember { mutableStateOf(CcTileCatalog.available(local).map { it.id }) }
@@ -97,13 +99,28 @@ internal fun ControlCenterTileLayoutPage(openLandscape: () -> Unit, back: () -> 
         service?.let {
             store.syncRemote(it)
             landscapeStore.syncRemote(it)
+            connectivityStore.syncRemote(it)
         }
         settings = store.settings
         landscapeSettings = landscapeStore.settings
+        connectivitySettings = connectivityStore.settings
     }
     AppList(padding, scroll, 28, state = listState) {
         item {
             Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                ArrowPreference(title = tr("cc_apply_reference_grid", "应用 iOS 控制中心布局"), onClick = {
+                    settings = settings.copy(enabled = true, tiles = CcTileLayouts.reference, smallTileAutoFill = false)
+                    store.update(service, settings)
+                    ControlCenterFocusModeSettingsStore(context).update(service, true)
+                    ControlCenterTopContentSettingsStore(context).update(service) {
+                        it.copy(mode = CONTROL_CENTER_TOP_CONTENT_SIGNAL, signalIconStyle = CONTROL_CENTER_SIGNAL_ICON_DOTS,
+                            batteryPercentLeft = true)
+                    }
+                    ControlCenterTopButtonsGlassSettingsStore(context).update(service) { it.copy(enabled = true) }
+                    ControlCenterTopButtonsPlacementSettingsStore(context).let {
+                        it.update(service, it.settings.copy(atBottom = false))
+                    }
+                })
                 SwitchPreference(title = tr("cc_layout_enable", "启用自定义布局"), checked = settings.enabled,
                     onCheckedChange = {
                         settings = settings.copy(enabled = it)
@@ -121,6 +138,28 @@ internal fun ControlCenterTileLayoutPage(openLandscape: () -> Unit, back: () -> 
                         settings = settings.copy(smallTileAutoFill = it)
                         store.update(service, settings)
                     })
+                val connectivityLabels = listOf(
+                    tr("cc_connection_airplane", "飞行模式"), tr("cc_connection_mishare", "小米互传"),
+                    tr("cc_connection_wifi", "WLAN"), tr("cc_connection_cell", "移动数据"),
+                    tr("cc_connection_bluetooth", "蓝牙"), tr("cc_connection_hotspot", "个人热点"),
+                    tr("cc_connection_extra", "NFC"),
+                )
+                repeat(3) { position ->
+                    OverlayDropdownPreference(
+                        title = tr("cc_connection_large_slot", "快捷连接大图标 %d").format(position + 1),
+                        items = connectivityLabels,
+                        selectedIndex = connectivitySlotNames.indexOf(connectivitySettings.largeSlots[position]),
+                        onSelectedIndexChange = { selected ->
+                            val next = connectivitySettings.largeSlots.toMutableList()
+                            val previous = next[position]
+                            val duplicate = next.indexOf(connectivitySlotNames[selected])
+                            if (duplicate >= 0) next[duplicate] = previous
+                            next[position] = connectivitySlotNames[selected]
+                            connectivityStore.update(service) { it.copy(largeSlots = next) }
+                            connectivitySettings = connectivityStore.settings
+                        },
+                    )
+                }
                 SwitchPreference(
                     title = tr("cc_layout_landscape_adaptive", "自适应调整横屏布局"),
                     checked = landscapeSettings.adaptive,
@@ -151,6 +190,7 @@ internal fun ControlCenterTileLayoutPage(openLandscape: () -> Unit, back: () -> 
                         settings = settings.copy(tiles = tiles, rememberedSizes = sizes)
                         store.update(service, settings)
                     }
+                    editor.setFolderSlots(connectivitySettings.largeSlots)
                     editor.setContent(settings.tiles, available, settings.rememberedSizes, serviceIcons)
                 },
                 onRelease = { it.release() },
@@ -270,6 +310,13 @@ internal class CcLayoutEditorView(context: Context) : View(context) {
         isFocusable = true
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
     }
+    private var folderSlots = ControlCenterConnectivityWidgetSettings().largeSlots
+    fun setFolderSlots(slots: List<String>) {
+        if (slots != folderSlots) {
+            folderSlots = slots
+            invalidate()
+        }
+    }
     fun setContent(value: List<CcTile>, choices: List<String>, memory: Map<String, Pair<Int, Int>>, drawables: Map<String, Drawable?>) {
         if (active != null) return
         icons = drawables
@@ -368,7 +415,11 @@ internal class CcLayoutEditorView(context: Context) : View(context) {
     private fun drawAvailable(c: Canvas, id: String, r: RectF) {
         val palette = colors ?: return
         round(c, r, radius(r), if (active?.id == id && dragging) palette.activeTile else palette.tile)
-        icon(c, id, r.centerX() - 16f * density, r.centerY() - 16f * density, 32f * density)
+        if (id == "connectivity") {
+            drawConnectivityPreview(c, r, compact = true)
+        } else {
+            icon(c, id, r.centerX() - 16f * density, r.centerY() - 16f * density, 32f * density)
+        }
         paint.style = Paint.Style.FILL; paint.color = palette.foreground
         paint.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
         paint.textSize = 11f * density; paint.textAlign = Paint.Align.CENTER
@@ -389,6 +440,8 @@ internal class CcLayoutEditorView(context: Context) : View(context) {
         val u = density * scale
         if (t.slider) {
             icon(c, t.id, r.centerX() - 16 * u, r.bottom - 48 * u, 32 * u)
+        } else if (t.connectivity) {
+            drawConnectivityPreview(c, r, compact = false)
         } else if (t.id == "media") {
             val gray = palette.media
             fun block(x: Float, y: Float, w: Float, h: Float, rad: Float) = round(c, RectF(x, y, x + maxOf(0f, w), y + h), rad, gray)
@@ -459,7 +512,7 @@ internal class CcLayoutEditorView(context: Context) : View(context) {
                     if (vertical) y + iconSize + 17 * u else r.centerY() - (paint.ascent() + paint.descent()) / 2, paint)
             }
         }
-        if (!t.slider) {
+        if (!t.slider && !t.connectivity) {
             paint.color = palette.handle; paint.style = Paint.Style.STROKE; paint.strokeWidth = 4.8f * u
             paint.strokeCap = Paint.Cap.ROUND; paint.strokeJoin = Paint.Join.ROUND
             val right = r.right - 11 * u; val bottom = r.bottom - 11 * u
@@ -498,6 +551,48 @@ internal class CcLayoutEditorView(context: Context) : View(context) {
         drawable.setBounds(0, 0, s.roundToInt(), s.roundToInt())
         drawable.draw(c)
         c.restore()
+    }
+    private fun drawConnectivityPreview(c: Canvas, r: RectF, compact: Boolean) {
+        val side = minOf(r.width(), r.height())
+        if (side <= 2f) return
+        val inset = side * CcConnectionAppearance.inset
+        val gap = side * CcConnectionAppearance.gap
+        val quad = (side - 2f * inset - gap) / 2f
+        if (quad <= 1f) return
+        val startX = r.centerX() - side / 2f + inset
+        val startY = r.centerY() - side / 2f + inset
+
+
+        fun circleIcon(cx: Float, cy: Float, diameter: Float, slot: String, iconId: String?) {
+            paint.style = Paint.Style.FILL
+            val state = if (slot == "WIFI") 2 else 1
+            paint.color = CcConnectionAppearance.face(slot, state)
+            c.drawCircle(cx, cy, diameter / 2f, paint)
+            if (iconId == null) return
+            val d = CcConnectionAppearance.icon(slot, state == 2)?.let { context.getDrawable(it) } ?: icons[iconId] ?: return
+            val ratio = if (slot in folderSlots) CcConnectionAppearance.largeGlyph else CcConnectionAppearance.miniGlyph
+            val isz = (diameter * ratio).roundToInt().coerceAtLeast(1)
+            c.save()
+            c.translate(cx - isz / 2f, cy - isz / 2f)
+            d.mutate().setTint(CcConnectionAppearance.ink(slot, state))
+            d.setBounds(0, 0, isz, isz)
+            d.draw(c)
+            c.restore()
+        }
+
+        val ids = mapOf("AIRPLANE" to "airplane", "MISHARE" to "misharetile", "WIFI" to "wlan",
+            "CELL" to "data", "BLUETOOTH" to "bt", "HOTSPOT" to "hotspot", "EXTRA" to "nfc")
+        folderSlots.forEachIndexed { i, slot ->
+            circleIcon(startX + quad / 2 + i % 2 * (quad + gap), startY + quad / 2 + i / 2 * (quad + gap),
+                quad, slot, ids[slot])
+        }
+        val miniGap = quad * CcConnectionAppearance.miniGap
+        val mini = (quad - miniGap) / 2f
+        connectivitySlotNames.filterNot(folderSlots::contains).forEachIndexed { i, slot ->
+            circleIcon(startX + quad + gap + mini / 2 + i % 2 * (mini + miniGap),
+                startY + quad + gap + mini / 2 + i / 2 * (mini + miniGap),
+                mini, slot, if (compact) null else ids[slot])
+        }
     }
     private fun animateTo(next: List<CcTile>) {
         if (next == tiles && animator?.isRunning == true &&
@@ -570,7 +665,7 @@ internal class CcLayoutEditorView(context: Context) : View(context) {
                     val r = lowerRect(it); r.bottom += labelHeight; r.contains(e.x, e.y)
                 } else null
                 val hit = upper ?: lower?.let { id ->
-                    val size = sizes[id] ?: (if(id == "media") 2 to 2 else 1 to 1)
+                    val size = sizes[id] ?: (if (id == "media" || id == "connectivity") 2 to 2 else 1 to 1)
                     CcTile(id, 0, 0, size.first, size.second)
                 } ?: return false
                 animator?.end(); rects.clear()
@@ -579,7 +674,7 @@ internal class CcLayoutEditorView(context: Context) : View(context) {
                 shapeAnimator?.cancel(); compactness = if (sourceLower) 1f else 0f
                 origin = if (sourceLower) lowerRect(hit.id) else rect(hit)
                 pointer = e.getPointerId(0); startX = e.x; startY = e.y; rawPointerY = e.rawY; dx = 0f; dy = 0f
-                resizing = !sourceLower && !hit.slider && e.x >= origin.right - 32 * density && e.y >= origin.bottom - 32 * density
+                resizing = !sourceLower && !hit.slider && !hit.connectivity && e.x >= origin.right - 32 * density && e.y >= origin.bottom - 32 * density
                 if (resizing) parent?.requestDisallowInterceptTouchEvent(true) else uiHandler.postDelayed(longPress, 220)
                 invalidate(); return true
             }

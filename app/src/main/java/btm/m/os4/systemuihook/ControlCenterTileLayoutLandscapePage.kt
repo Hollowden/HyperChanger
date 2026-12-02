@@ -44,6 +44,7 @@ internal fun ControlCenterTileLayoutLandscapePage(back: () -> Unit) = AppPage(
     var settings by remember { mutableStateOf(store.settings) }
     val listState = rememberLazyListState()
     val local = remember(context) { context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE) }
+    var folderSlots by remember(local) { mutableStateOf(readControlCenterConnectivityWidgetSettings(local).largeSlots) }
     var available by remember { mutableStateOf(CcTileCatalog.available(local).map { it.id }) }
     val serviceIcons = remember(context) { CcTileCatalog.previewIcons(context) }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -69,6 +70,9 @@ internal fun ControlCenterTileLayoutLandscapePage(back: () -> Unit) = AppPage(
     }
     DisposableEffect(local) {
         val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == null || key == KEY_CC_CONNECTIVITY_LARGE_SLOTS) {
+                folderSlots = readControlCenterConnectivityWidgetSettings(local).largeSlots
+            }
             if (key == null || key == KEY_CONTROL_CENTER_5G_TILE_MODE || key == KEY_CONTROL_CENTER_GMS_TILE_ENABLED) {
                 available = CcTileCatalog.available(local).map { it.id }
             }
@@ -110,6 +114,7 @@ internal fun ControlCenterTileLayoutLandscapePage(back: () -> Unit) = AppPage(
                 modifier = Modifier.fillMaxWidth().wrapContentHeight(),
                 update = { editor ->
                     editor.setColors(editorColors)
+                    editor.setFolderSlots(folderSlots)
                     editor.setMedia(previewMedia)
                     editor.onAutoScroll = { listState.dispatchRawDelta(it) }
                     editor.onCommit = { tiles, sizes ->

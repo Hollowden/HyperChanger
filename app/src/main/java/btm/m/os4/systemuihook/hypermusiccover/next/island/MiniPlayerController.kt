@@ -6,6 +6,7 @@ package btm.m.os4.systemuihook.hypermusiccover.next.island
 
 import btm.m.os4.systemuihook.LockscreenShortcutGlassOwnership
 import btm.m.os4.systemuihook.LockscreenSpreadGeometry
+import btm.m.os4.systemuihook.LockscreenWidgetSceneState
 import btm.m.os4.systemuihook.hypermusiccover.next.AlbumArt
 import btm.m.os4.systemuihook.hypermusiccover.next.CardTouch
 import btm.m.os4.systemuihook.hypermusiccover.next.MediaCard
@@ -2410,11 +2411,12 @@ internal class MiniPlayerController(
      */
     private fun prewarmSpares() {
         val wanted = min(islandKeys.size, spareLimit())
-        if (destroyed || prewarmPosted || spareViews.size >= wanted) return
+        // A spread has its own (warmSpreadViews), out of the same pool.
+        if (destroyed || prewarmPosted || spread != null || spareViews.size >= wanted) return
         prewarmPosted = true
         android.os.Looper.myQueue().addIdleHandler {
             prewarmPosted = false
-            if (!destroyed && host.isAttachedToWindow && exchange == null &&
+            if (!destroyed && host.isAttachedToWindow && exchange == null && spread == null &&
                 spareViews.size < min(islandKeys.size, spareLimit())) {
                 val key = islandKeys.firstOrNull()
                 val warmed = traced("MC sv.prewarm") { key?.let(::prepareSmallView) }
@@ -4833,6 +4835,9 @@ internal class MiniPlayerController(
         var view: MiniPlayerView? = null
         var standIn = false
         var morph: MiniCardMorph? = null
+        /** Its stand-in for the way home, bound and laid out while the list stood open. */
+        var warm: MiniPlayerView? = null
+        var warmGen = 0
     }
 
     private class Spread(val items: List<SpreadItem>, val stackSeat: Int, val stacked: Boolean) {
@@ -4846,8 +4851,14 @@ internal class MiniPlayerController(
         var lastY = Int.MIN_VALUE
         var progress = 0f
         var rawProgress = 0f
-        /** The stacked cards may need to catch up when the OEM scroll jumps to its end. */
-        var visualAt = 0L
+        /**
+         * The stacked cards follow the scroll on a spring of their own (visibleSpreadProgress):
+         * its speed, and the frame it was last stepped on.
+         */
+        var velocity = 0f
+        var visualNanos = 0L
+        /** The pill's pull before the list took the finger, handed to its morph and let go. */
+        var nudgePx = 0f
         /** Stuck between the two, the stack was sent to the nearer end once. */
         var nudged = false
         /** The stack's measured focus rows before the spread's came in (NumState.focusCount). */
@@ -4860,6 +4871,7 @@ internal class MiniPlayerController(
         /** Pulled open by a finger still on the island: it scrolls the stack (followFinger). */
         var finger: SpreadFinger? = null
         var collapseFinger: SpreadCollapseFinger? = null
+        var warmPosted = false
         /** The screen went off or into the doze while it was open; and when it came back on. */
         var slept = false
         var wokeAt = 0L
@@ -4944,13 +4956,13 @@ internal class MiniPlayerController(
         if (s.phase == SPREAD_WAIT) return false
         if (s.phase == SPREAD_OPEN) {
             s.islandsY = NumState.scrollTo("NUMBER") ?: s.islandsY
+            beginUnlockBoost(host)
             startSpreadMorphs(s, toCards = false)
         }
         s.finger = null
         s.phase = SPREAD_CLOSING
         s.collapseFinger = SpreadCollapseFinger(startY, s.progress, collapseRange(s))
         s.since = android.os.SystemClock.uptimeMillis()
-        s.visualAt = s.since
         s.still = 0
         s.nudged = false
         s.letGoSent = true
@@ -5124,6 +5136,14 @@ internal class MiniPlayerController(
         // A card held where it landed goes with the list from here.
         releaseNativeScrollPin()
         player?.setInteractionsEnabled(false)
+        // The widget reads this top. The rows setSpread is about to bring in sit higher than the
+        // capsule for a frame, and the widget jumped up to them and back (2026-12-01). Hold the
+        // top on the capsule until the morph moves it.
+        player?.restBoxOnScreen()?.let { box ->
+            LockscreenSpreadGeometry.begin(host, box.x, box.y, box.w, box.h, 0f)
+        }
+        // Same sched boost the lock screen's own swipe uses, once, before the rows are built.
+        beginUnlockBoost(host)
         // Every focus notification's row into the stack, out of sight till its morph takes it.
         LockIslands.setSpread(true)
         spreadTrace("spread asked ($why): " + describeSpread())
@@ -5132,8 +5152,18 @@ internal class MiniPlayerController(
         Gen.frame(spreadFrame)
     } finally { android.os.Trace.endSection() } }
 
+    /** The vsync the spread's frame is drawn for: its spring steps by these, not by the clock. */
+    private var spreadFrameNanos = 0L
+    /** Panel swipe's boost: one 2s request per fold, plus one renewal while a finger is still down. */
+    private var unlockBoost: ((View) -> Unit)? = null
+    private var unlockBoostMiss = false
+    private var unlockBoostUntil = 0L
+    private var unlockBoostRenewed = false
+
     private val spreadFrame = object : Choreographer.FrameCallback {
-        override fun doFrame(frameTimeNanos: Long) { android.os.Trace.beginSection("MC spread"); try {
+        override fun doFrame(frameTimeNanos: Long) {
+            android.os.Trace.beginSection("MC spread"); try {
+            syncSpreadBoost()
             val s = spread ?: return
             if (destroyed || !Main.keyguardLocked() || MiniPlayerScene.keyguardGoingAway) {
                 // Open, it opens again on the next lock screen (the user, 2026-10-24).
@@ -5145,6 +5175,7 @@ internal class MiniPlayerController(
             val frameAt = android.os.SystemClock.uptimeMillis()
             if (s.lastFrameAt != 0L && frameAt - s.lastFrameAt > SPREAD_SLEEP_GAP_MS) s.slept = true
             s.lastFrameAt = frameAt
+            spreadFrameNanos = frameTimeNanos
             when (s.phase) {
                 SPREAD_WAIT -> waitSpread(s)
                 SPREAD_OPEN -> watchOpen(s)
@@ -5152,6 +5183,73 @@ internal class MiniPlayerController(
             }
             if (spread === s) Gen.frame(this)
         } finally { android.os.Trace.endSection() } }
+    }
+
+    /**
+     * The lock screen's own swipe asks BoostHelper for two seconds of high-frequency CPU, once.
+     * A fold does the same at its start. While a finger is still down and the cards are still
+     * opening or closing when those two seconds end, it is asked once more. A list that is
+     * resting, or only being scrolled, does not keep the request alive.
+     */
+    private fun syncSpreadBoost() {
+        val s = spread ?: return
+        val folding = s.phase == SPREAD_WAIT || s.phase == SPREAD_OPENING || s.phase == SPREAD_CLOSING
+        if (!folding) {
+            unlockBoostUntil = 0L
+            unlockBoostRenewed = false
+            return
+        }
+        val fingerDown = s.finger?.ended == false || s.collapseFinger?.ended == false || stackDragged()
+        val now = android.os.SystemClock.uptimeMillis()
+        if (!fingerDown || unlockBoostRenewed || unlockBoostUntil == 0L || now < unlockBoostUntil) return
+        requestUnlockBoost(host, renewing = true)
+    }
+
+    /** A new expand or collapse. One request now; [syncSpreadBoost] may renew it once. */
+    private fun beginUnlockBoost(view: View) {
+        unlockBoostRenewed = false
+        unlockBoostUntil = 0L
+        requestUnlockBoost(view, renewing = false)
+    }
+
+    private fun requestUnlockBoost(view: View, renewing: Boolean) {
+        if (unlockBoostMiss) return
+        val boost = unlockBoost ?: resolveUnlockBoost(view) ?: return
+        val failed = runCatching { boost(view) }.exceptionOrNull()
+        if (failed != null) {
+            unlockBoostMiss = true
+            Xp.log("MC unlock boost failed: $failed")
+            return
+        }
+        if (renewing) unlockBoostRenewed = true
+        unlockBoostUntil = android.os.SystemClock.uptimeMillis() + 2000L
+    }
+
+    private fun resolveUnlockBoost(view: View): ((View) -> Unit)? {
+        val found = runCatching {
+            val cls = view.context.classLoader.loadClass("com.miui.utils.BoostHelper")
+            val helper = cls.getMethod("getInstance").invoke(null)
+            val method = cls.getMethod("boostWithCpuFreq", java.lang.Long.TYPE, View::class.java)
+            return@runCatching { v: View ->
+                method.invoke(helper, 2000L, v)
+                Unit
+            }
+        }.getOrElse {
+            unlockBoostMiss = true
+            Xp.log("MC unlock boost unavailable: $it")
+            null
+        }
+        unlockBoost = found
+        return found
+    }
+
+    /** Stand-ins bound while the thread is idle, so the first fold after a wake does not bind them. */
+    internal fun warmAfterWake() {
+        handler.post {
+            if (destroyed) return@post
+            prewarmSpares()
+            spread?.takeIf { it.phase == SPREAD_OPEN }?.let(::warmSpreadViews)
+        }
     }
 
     /**
@@ -5189,7 +5287,12 @@ internal class MiniPlayerController(
             endSpread(folded = true, why = "let go before the list")
             return
         }
-        if (finger != null) player?.clearNudge()
+        if (finger != null) {
+            // Stacked, the pill's pull goes on in its morph and eases away from there. Dropped
+            // here, the pill fell back a quarter of an inch on the frame its card set out.
+            if (s.stacked) s.nudgePx = (-(player?.nudgeY ?: 0f)).coerceAtLeast(0f)
+            player?.clearNudge()
+        }
         if (finger?.ended == true) s.finger = null
         val held = s.finger
         s.islandsY = NumState.scrollTo("NUMBER") ?: NumState.position() ?: 0
@@ -5198,7 +5301,8 @@ internal class MiniPlayerController(
         startSpreadMorphs(s, toCards = true)
         s.phase = SPREAD_OPENING
         s.since = android.os.SystemClock.uptimeMillis()
-        s.visualAt = s.since
+        s.velocity = 0f
+        s.visualNanos = spreadFrameNanos
         s.still = 0
         s.lastY = Int.MIN_VALUE
         // Under a finger the stack goes where it takes it (followFinger), from where it is now.
@@ -5208,10 +5312,13 @@ internal class MiniPlayerController(
             held.base = 0f
             followFinger(s, held)
         }
-        // A short or unavailable scroll range can read as fully open on this first frame.
-        // The visible islands still begin at their folded pose and catch up over real frames.
+        // A short or unavailable scroll range can read as fully open on this first frame, and a
+        // finger is already a threshold's pull out (72dp: 0.4 to 1 of the way, logged
+        // 2026-12-01) - the pill was most of a card on its first frame. The visible islands
+        // begin at their folded pose and catch up over real frames (visibleSpreadProgress).
         s.rawProgress = spreadProgress(s, NumState.position() ?: s.islandsY)
-        applySpread(s, if (s.stacked && held == null) 0f else s.rawProgress)
+        // From the capsule. The finger's distance is the target the spring catches, not this frame.
+        applySpread(s, if (s.stacked) 0f else s.rawProgress)
         spreadTrace("spread out after ${waited}ms ready=$ready measured=$measured: " + describeSpread())
     }
 
@@ -5245,7 +5352,7 @@ internal class MiniPlayerController(
             // Out of sight while it waited: the morph saves the row's own alpha, not ours.
             showRow(native)
             val small = item.seat != SEAT_BIG
-            val view = if (small) prepareSmallView(item.key, pooled = true) else pill
+            val view = if (small) takeWarm(item) ?: prepareSmallView(item.key, pooled = true) else pill
             if (view == null) {
                 hideRow(native)
                 continue
@@ -5278,29 +5385,93 @@ internal class MiniPlayerController(
         }
     }
 
+    /**
+     * The list open, the stand-ins its cards go home in are made ready while the thread is idle:
+     * bound and laid out, one a pass. Made on the pull down's first move they were 14 to 18ms of
+     * a 21 to 27ms input event, and the frame after it 40ms (traced 2026-12-01): the hitch every
+     * fold began with.
+     */
+    private fun warmSpreadViews(s: Spread) {
+        if (destroyed || s.warmPosted) return
+        s.warmPosted = true
+        android.os.Looper.myQueue().addIdleHandler {
+            s.warmPosted = false
+            if (destroyed || spread !== s || s.phase != SPREAD_OPEN || !host.isAttachedToWindow)
+                return@addIdleHandler false
+            val item = s.items.firstOrNull { wantsWarm(s, it) } ?: return@addIdleHandler false
+            item.warm?.let(::recycleSmallView)
+            item.warm = null
+            item.warmGen = bindGen
+            traced("MC sv.warm") { prepareSmallView(item.key, pooled = true) }?.let {
+                it.visibility = View.GONE
+                item.warm = it
+            }
+            if (s.items.any { wantsWarm(s, it) }) warmSpreadViews(s)
+            false
+        }
+    }
+
+    /** Goes home in a stand-in (startSpreadMorphs), and has none ready as the islands are now. */
+    private fun wantsWarm(s: Spread, item: SpreadItem): Boolean =
+        item.seat != SEAT_BIG && !(item.seat == SEAT_HIDDEN && (!s.stacked || item.wasOut)) &&
+            item.warmGen != bindGen
+
+    /** [item]'s stand-in made ready, if what it was bound to is still what the islands show. */
+    private fun takeWarm(item: SpreadItem): MiniPlayerView? {
+        val v = item.warm ?: return null
+        item.warm = null
+        if (v.parent !== host || item.warmGen != bindGen) {
+            recycleSmallView(v)
+            return null
+        }
+        v.setSecondShown(smallKey == null, animate = false)
+        v.visibility = View.VISIBLE
+        v.alpha = 1f
+        return v
+    }
+
+    /** Counts the row's binds (refresh): a stand-in bound before the last one is out of date. */
+    private var bindGen = 1
+
     /** 0 at the islands' end, 1 at the cards'. */
     private fun spreadProgress(s: Spread, y: Int): Float {
         val span = (s.cardsY - s.islandsY).toFloat()
-        if (s.stacked && kotlin.math.abs(span) < dp(72f)) {
+        // While a finger is on it, the target is the finger's share of the whole scroll, read
+        // here rather than back from the stack: the stack's own spring runs past that point and
+        // the cards followed it past the capsule as they left (2026-12-01).
+        if (s.stacked) {
             s.finger?.takeIf { !it.ended && !it.base.isNaN() }?.let { finger ->
-                return ((finger.pulled() - finger.base) / dp(220f)).coerceIn(0f, 1f)
+                val travel = if (kotlin.math.abs(span) < dp(72f)) dp(220f).toFloat()
+                    else kotlin.math.abs(span)
+                return ((finger.pulled() - finger.base) / travel).coerceIn(0f, 1f)
             }
         }
         if (kotlin.math.abs(span) < 1f) return if (s.phase == SPREAD_CLOSING) 0f else 1f
         return ((y - s.islandsY) / span).coerceIn(0f, 1f)
     }
 
-    /** Bound abrupt list-scroll updates while leaving a held finger directly in control. */
+    /**
+     * The stacked cards ease toward [target]. No velocity is kept: a spring that remembers its
+     * speed runs past the capsule as it leaves, and that overshoot is the shake at the start of
+     * an upward pull (2026-12-01). Each frame only closes part of the gap, so the value stays
+     * between where it is and where it is going.
+     */
     private fun visibleSpreadProgress(s: Spread, target: Float): Float {
         if (!s.stacked) return target
-        val now = android.os.SystemClock.uptimeMillis()
-        val elapsed = (now - s.visualAt).coerceIn(0L, 50L).toFloat()
-        s.visualAt = now
-        if (s.finger?.ended == false || s.collapseFinger?.ended == false) return target
-        if (elapsed <= 0f) return s.progress
-        val eased = (target - s.progress) * (1f - kotlin.math.exp(-elapsed / 80f))
-        val maxStep = elapsed / 220f
-        return (s.progress + eased.coerceIn(-maxStep, maxStep)).coerceIn(0f, 1f)
+        val now = spreadFrameNanos
+        val dt = if (s.visualNanos == 0L) 0f
+            else ((now - s.visualNanos) / 1e9f).coerceIn(0f, SPREAD_SPRING_MAX_STEP)
+        s.visualNanos = now
+        s.velocity = 0f
+        if (dt > 0f && s.nudgePx != 0f) {
+            s.nudgePx *= kotlin.math.exp(-dt / SPREAD_NUDGE_TAU)
+            if (s.nudgePx < 0.5f) s.nudgePx = 0f
+        }
+        if (dt <= 0f) return s.progress
+        val held = s.finger?.ended == false || s.collapseFinger?.ended == false
+        val tau = if (held) SPREAD_EASE_HELD else SPREAD_EASE_FREE
+        val value = s.progress + (target - s.progress) * (1f - kotlin.math.exp(-dt / tau))
+        return if (kotlin.math.abs(value - target) < 0.002f) target else value.coerceIn(0f, 1f)
     }
 
     private fun applySpread(s: Spread, p: Float) {
@@ -5317,7 +5488,7 @@ internal class MiniPlayerController(
             } else p
             val m = item.morph
             if (m != null) {
-                m.led(itemProgress)
+                m.led(itemProgress, if (item.seat == SEAT_BIG && !item.standIn) s.nudgePx else 0f)
                 m.containerBox()?.let { box ->
                     geometry?.addMorph(m.card, box.x, box.y, box.w, box.h)
                 }
@@ -5341,6 +5512,9 @@ internal class MiniPlayerController(
         // Morphing, the stack island's place is the morph's view: fading it too fought the morph.
         if (s.items.none { it.lead && it.morph != null }) fadeSeat(s.stackSeat, 1f - p)
         geometry?.apply(notificationStack())
+        // Same frame as the cards. The widget's own animation pass can run before this one and
+        // would otherwise sit on last frame's top for the draw.
+        LockscreenWidgetSceneState.followSpread()
         updateDiscs()
     }
 
@@ -5451,7 +5625,7 @@ internal class MiniPlayerController(
         s.lastY = y
         // The native scroll can finish in one frame. Keep drawing the morph until its visible
         // progress reaches that end instead of handing all cards to SystemUI at once.
-        if (s.stacked && kotlin.math.abs(s.progress - p) > 0.005f) {
+        if (s.stacked && (kotlin.math.abs(s.progress - p) > 0.005f || s.nudgePx != 0f)) {
             s.still = 0
             return
         }
@@ -5508,7 +5682,7 @@ internal class MiniPlayerController(
         return s.phase == SPREAD_CLOSING && s.rawProgress < SPREAD_FOLD_BELOW
     }
 
-    /** The stack scrolled out as far as the finger has pulled past where it started to follow. */
+    /** The stack scrolled out as far as the finger has pulled, one pixel of scroll to one of finger. */
     private fun followFinger(s: Spread, f: SpreadFinger) {
         if (f.base.isNaN()) return
         val span = s.cardsY - s.islandsY
@@ -5521,16 +5695,14 @@ internal class MiniPlayerController(
         val s = spread ?: return false
         val f = s.finger?.takeIf { !it.ended } ?: return false
         f.y = y
-        if (s.phase == SPREAD_WAIT) {
-            player?.setNudge(0f, -(f.pulled() * 0.4f).coerceIn(0f, dp(40f).toFloat()))
-        }
         return true
     }
 
     /**
-     * The finger let go of a pulled-open spread: flung, the way it was flung; else open once it
-     * is a third of the way out, or still waiting for the rows (the pull was past the threshold).
-     * The stack is sent to that end on its own spring, and the spread follows it there.
+     * The finger let go of a pulled-open spread. An upward pull opens: there is no distance it
+     * has to reach first, the way there is none while the finger is down. Flung downward, or
+     * dragged back to the capsule, it folds. The stack is sent to that end on its own spring,
+     * and the spread follows it there.
      */
     fun spreadFingerEnd(velocityY: Float, cancelled: Boolean): Boolean {
         val s = spread ?: return false
@@ -5538,12 +5710,12 @@ internal class MiniPlayerController(
         f.ended = true
         val fling = SPREAD_FLING_DP * density()
         f.toList = !cancelled && when {
-            velocityY < -fling -> true
             velocityY > fling -> false
-            s.phase == SPREAD_WAIT -> true
-            else -> s.progress >= SPREAD_OPEN_AT
+            s.phase != SPREAD_WAIT && s.rawProgress <= 0.02f && velocityY >= 0f -> false
+            else -> true
         }
-        spreadTrace("spread let go p=${"%.2f".format(s.progress)} v=${velocityY.toInt()} list=${f.toList}")
+        spreadTrace("spread let go p=${"%.2f".format(s.rawProgress)}/${"%.2f".format(s.progress)} " +
+            "v=${velocityY.toInt()} list=${f.toList}")
         // Still waiting for the rows: waitSpread takes the decision when they are in.
         if (s.phase != SPREAD_OPENING) return true
         s.finger = null
@@ -5574,6 +5746,11 @@ internal class MiniPlayerController(
         s.phase = SPREAD_OPEN
         s.cardsY = y
         s.still = 0
+        // The cards are whole from here, wherever the spring had got to (opened short).
+        s.progress = 1f
+        s.velocity = 0f
+        s.nudgePx = 0f
+        warmSpreadViews(s)
         // A wake while it is open wakes to the list, not to the folded stack (watchOpen).
         NumState.wakeAsList(true)
         // The list's place read again, from the stack as it is now: asked from a sample still
@@ -5627,10 +5804,12 @@ internal class MiniPlayerController(
         val folded = NumState.inNumber == true
         if (folded || listPulled() && toward > dp(SPREAD_PULL_DP)) {
             s.islandsY = islandsY
+            beginUnlockBoost(host)
             startSpreadMorphs(s, toCards = false)
             s.phase = SPREAD_CLOSING
             s.since = android.os.SystemClock.uptimeMillis()
-            s.visualAt = s.since
+            s.velocity = 0f
+            s.visualNanos = spreadFrameNanos
             s.still = 0
             s.nudged = false
             s.wasDragged = stackDragged()
@@ -5655,6 +5834,8 @@ internal class MiniPlayerController(
      * stack, out of sight while it takes them away; else the cards stay as they are.
      */
     private fun endSpread(folded: Boolean, why: String) {
+        unlockBoostUntil = 0L
+        unlockBoostRenewed = false
         val s = spread ?: return
         if (s.phase == SPREAD_WAIT && s.finger != null) player?.clearNudge()
         LockscreenSpreadGeometry.clear(host)
@@ -5666,6 +5847,8 @@ internal class MiniPlayerController(
             item.morph = null
             item.view?.let { if (item.standIn) recycleSmallView(it) }
             item.view = null
+            item.warm?.let(::recycleSmallView)
+            item.warm = null
             val native = item.native
             if (folded && item.wasOut) {
                 // Folded with the rest: an island again. The stack gives it back a pipeline run
@@ -6966,7 +7149,7 @@ internal class MiniPlayerController(
                 continue
             }
             if (disc == null) {
-                disc = ShortcutDisc(context)
+                disc = ShortcutDisc(context, isLockscreenShortcut = true)
                 discs[side] = disc
             }
             if (!discInPlace(disc, parent)) {
@@ -7308,6 +7491,8 @@ internal class MiniPlayerController(
 
     fun destroy() {
         destroyed = true
+        unlockBoostUntil = 0L
+        unlockBoostRenewed = false
         Gen.unprefListener(prefs, prefListener)
         runCatching { Gen.unpreDraw(host, preDraw) }
         runCatching { Gen.unlayoutChange(left, leftLayoutListener) }
@@ -7612,6 +7797,14 @@ internal class MiniPlayerController(
     }
 
     fun pill(): MiniPlayerView? = player
+
+    /** The capsule's drawn top, or NaN when the list is up and the capsule is not. */
+    fun capsuleTopOnScreen(): Float {
+        val view = player?.takeIf { it.isShown && it.alpha > 0.01f && it.width > 0 } ?: return Float.NaN
+        val xy = IntArray(2)
+        view.getLocationOnScreen(xy)
+        return xy[1].toFloat()
+    }
 
     /** The music's island - the pill or the small island, whichever holds it - drawn centre. */
     fun musicIslandCentreOnScreen(): FloatArray? {
@@ -8181,6 +8374,8 @@ internal class MiniPlayerController(
         updateVisibility()
         schedulePosition()
         prewarmSpares()
+        bindGen++
+        spread?.takeIf { it.phase == SPREAD_OPEN }?.let(::warmSpreadViews)
     } finally { android.os.Trace.endSection() } }
 
     /**
@@ -9919,6 +10114,13 @@ private const val SPREAD_FLING_DP = 800f
 
 /** A pulled-open spread let go slowly opens from this far out, and folds back short of it. */
 private const val SPREAD_OPEN_AT = 0.35f
+/** How fast the stacked cards close on where the finger, or the list, has them, in seconds. */
+private const val SPREAD_EASE_HELD = 0.05f
+private const val SPREAD_EASE_FREE = 0.08f
+/** The longest step it takes at once, s: a dropped frame is caught up, a stall is not. */
+private const val SPREAD_SPRING_MAX_STEP = 0.034f
+/** The pill's handed-over pull easing away, s. */
+private const val SPREAD_NUDGE_TAU = 0.09f
 
 /** A row's picture, title and text, by the ids the notification templates give them. */
 // A focus notification's row is the plugin's template: its picture (a Lottie view or a still),

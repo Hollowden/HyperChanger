@@ -87,7 +87,8 @@ public final class IosNotificationCenterPresentation {
     private static float progress;
     private static float layoutProgress;
     private static float lastNotificationY = Float.NaN;
-    private static float restingNotificationY = Float.NaN;
+    private static final int GLASS_CLOCK_EFFECT = 5;
+    private static final String[] NATIVE_CLOCK_DIGITS = {"hour_view", "minute_view", "colon_view"};
     private static final ThreadLocal<Boolean> DRIVING_HOSTED_CLOCK = new ThreadLocal<>();
     private static final ViewTreeObserver.OnPreDrawListener CLEAR_SYNC = () -> {
         syncClearButton();
@@ -193,6 +194,11 @@ public final class IosNotificationCenterPresentation {
         IosNotificationEntryState.updateProgress(previousProgress, progress);
         IosNotificationExitState.updateProgress(previousProgress, progress);
         wallpaperSheet = sheet;
+        if (previousProgress <= 0f && progress > 0f && clock != null && window != null) {
+            View hosted = clock;
+            ViewGroup root = window;
+            hosted.post(() -> applyLockscreenGlassClock(root, hosted));
+        }
         if (progress <= 0f) {
             IosNotificationShortcutHost.restore();
             if (host != null) host.setAlpha(0f);
@@ -362,14 +368,18 @@ public final class IosNotificationCenterPresentation {
             onFeatureDisabled();
             return;
         }
+        if (switching == value) return;
         switching = value;
+        // A horizontal handoff can leave NSSL's padding at the hidden page's size.
+        // The next pre-draw resolves the real row position after native layout.
+        lastNotificationY = Float.NaN;
         if (value) {
             if (notificationHeader == null || oldHeader == null) findHeader();
             hideNativeHeader();
         } else if (progress <= 0f) {
             finishPresentation();
-        } else {
-            sync();
+        } else if (host != null) {
+            host.invalidate();
         }
     }
 
@@ -552,7 +562,6 @@ public final class IosNotificationCenterPresentation {
         int bounded = Math.max(-40, Math.min(120, offsetDp));
         if (notificationBottomOffsetDp == bounded) return;
         notificationBottomOffsetDp = bounded;
-        restingNotificationY = Float.NaN;
         lastNotificationY = Float.NaN;
         requestStackUpdate(stack);
     }
@@ -562,7 +571,6 @@ public final class IosNotificationCenterPresentation {
         if (notificationShortcutsEnabled == enabled && shortcutNotificationBottomOffsetDp == bounded) return;
         notificationShortcutsEnabled = enabled;
         shortcutNotificationBottomOffsetDp = bounded;
-        restingNotificationY = Float.NaN;
         lastNotificationY = Float.NaN;
         syncShortcuts();
         requestStackUpdate(stack);
@@ -719,9 +727,12 @@ public final class IosNotificationCenterPresentation {
             Class<?> type = Class.forName("com.android.keyguard.clock.KeyguardClockContainer", false,
                     context.getClassLoader());
             View nativeClock = (View) type.getConstructor(Context.class).newInstance(context);
+            clock = nativeClock;
             type.getMethod("addClockView").invoke(nativeClock);
+            copyLockscreenGlassClock(root, nativeClock);
             if (!(nativeClock instanceof FrameLayout) || ((FrameLayout) nativeClock).getChildCount() == 0) {
                 Xp.log(TAG + "keyguard clock has no content; retaining native shade header");
+                clock = null;
                 return false;
             }
             FrameLayout container = new DisplayHost(context);
@@ -753,7 +764,6 @@ public final class IosNotificationCenterPresentation {
             statusMirror.setEnabled(false);
             statusMirror.setFocusableInTouchMode(false);
             statusMirror.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            clock = nativeClock;
             target.addView(container, 0, new FrameLayout.LayoutParams(-1, -1));
             target.addView(statusMirror, 1, new FrameLayout.LayoutParams(-1,
                     Math.round(80f * context.getResources().getDisplayMetrics().density)));
@@ -778,6 +788,53 @@ public final class IosNotificationCenterPresentation {
             releasePresentation();
             clockUnavailable = true;
             return false;
+        }
+    }
+
+    private static void copyLockscreenGlassClock(ViewGroup root, View hosted) {
+        View source = byId(root, "miui_keyguard_clock_container");
+        if (source == null || source == hosted) return;
+        Object sourceBean = Xp.tryCallNoArgMethod(source, "getClockBean");
+        Object hostedBean = Xp.tryCallNoArgMethod(hosted, "getClockBean");
+        if (!Integer.valueOf(GLASS_CLOCK_EFFECT).equals(Xp.tryCallNoArgMethod(sourceBean, "getClockEffect"))
+                || Integer.valueOf(GLASS_CLOCK_EFFECT).equals(Xp.tryCallNoArgMethod(hostedBean, "getClockEffect"))) return;
+        Object copy = Xp.tryCallNoArgMethod(sourceBean, "clone");
+        Object controller = Xp.tryGetObjectField(hosted, "mMiuiClockController");
+        if (copy != null && controller != null) {
+            try { Xp.callMethod(controller, "setClockBean", false, true, copy); }
+            catch (RuntimeException ignored) {}
+        }
+    }
+
+    private static void applyLockscreenGlassClock(ViewGroup root, View hosted) {
+        if (hosted != clock || !hosted.isAttachedToWindow()) return;
+        View source = byId(root, "miui_keyguard_clock_container");
+        Object bean = Xp.tryCallNoArgMethod(source, "getClockBean");
+        if (!Integer.valueOf(GLASS_CLOCK_EFFECT).equals(Xp.tryCallNoArgMethod(bean, "getClockEffect"))) return;
+        try {
+            Object controller = Xp.tryGetObjectField(hosted, "mMiuiClockController");
+            Object face = Xp.tryGetObjectField(controller, "mClockView");
+            if (!(face instanceof View)) return;
+            Class<?> blur = Class.forName("com.miui.clock.utils.MiuiBlurUtils", false, hosted.getClass().getClassLoader());
+            Method effect = blur.getMethod("setGlassEffectMethod", View.class, float[].class);
+            Xp.tryCallNoArgMethod(face, "updateGlassEnable");
+            Xp.tryCallNoArgMethod(face, "updateClockEffectsContainer");
+            for (String name : NATIVE_CLOCK_DIGITS) {
+                View digit = byId((View) face, name);
+                View nativeDigit = byId(source, name);
+                if (digit == null) continue;
+                Object data = Xp.tryCallNoArgMethod(digit, "getGlassData");
+                Object nativeData = Xp.tryCallNoArgMethod(nativeDigit, "getGlassData");
+                if (!(data instanceof float[])) continue;
+                float[] token = (float[]) data;
+                if (nativeData instanceof float[] && ((float[]) nativeData).length == token.length) {
+                    System.arraycopy(nativeData, 0, token, 0, token.length);
+                }
+                effect.invoke(null, digit, token);
+                digit.invalidate();
+            }
+        } catch (ReflectiveOperationException | RuntimeException error) {
+            Xp.log(TAG + "native lockscreen clock material unavailable: " + error);
         }
     }
 
@@ -1662,44 +1719,21 @@ public final class IosNotificationCenterPresentation {
         // Native padding/scroll geometry below no longer describes those retained cards.
         if (IosNotificationExitState.isHolding() && !Float.isNaN(lastNotificationY)) return;
         int[] panelPoint = PANEL_POINT;
-        int[] stackPoint = STACK_POINT;
         panel.getLocationInWindow(panelPoint);
-        currentStack.getLocationInWindow(stackPoint);
-        float nativeTop = 0f;
-        try { nativeTop = ((Number) Xp.callMethod(currentStack, "getTopPadding")).floatValue(); }
-        catch (Throwable ignored) {}
-        float notificationY = stackPoint[1] - panelPoint[1]
-                + nativeTop + stackOffset(currentStack, nativeTop) - host.getTranslationY();
-        if (layoutProgress >= .95f && progress >= .95f) {
-            if (Float.isNaN(restingNotificationY)) restingNotificationY = notificationY;
-            int scrollY = 0;
-            try {
-                scrollY = ((Number) currentStack.getClass().getMethod("getOwnScrollY")
-                        .invoke(currentStack)).intValue();
-            } catch (Throwable ignored) {}
-            if (scrollY > 0) {
-                float firstTop = firstNotificationTop(currentStack, panelPoint);
-                if (!Float.isNaN(firstTop)) firstTop -= host.getTranslationY();
-                if (!Float.isNaN(firstTop)) {
-                    float lower = restingNotificationY - scrollY
-                            - 16f * panel.getResources().getDisplayMetrics().density;
-                    notificationY = Math.min(restingNotificationY, Math.max(lower, firstTop));
-                }
-            } else {
-                // Rows can move down after dismissals. Release the old compressed
-                // baseline once native scrolling has returned to the resting top.
-                restingNotificationY = Math.max(restingNotificationY, notificationY);
-                notificationY = restingNotificationY;
-            }
-        }
-        // Apply the header edge after native resting/scroll clamping, otherwise that
-        // clamp replaces our edge on the next frame and the clock only sees the row.
-        if (notificationHeaderEnabled && notificationHeaderBar != null
-                && notificationHeaderHasContent) {
-            int[] headerPoint = HEADER_POINT;
-            notificationHeaderBar.getLocationInWindow(headerPoint);
-            float headerTop = headerPoint[1] - panelPoint[1] - host.getTranslationY();
-            notificationY = Math.min(notificationY, headerTop);
+        // The row's actual screen position includes native scroll and the hosted
+        // translation. Padding and the reserved resting extent belong to layout,
+        // and can still describe the previous page during a horizontal reveal.
+        float firstTop = firstNotificationTop(currentStack, panelPoint);
+        float notificationY;
+        if (Float.isFinite(firstTop)) {
+            notificationY = firstTop - host.getTranslationY();
+            if (notificationHeaderEnabled) notificationY -= dp(60 + notificationHeaderGapDp);
+            if (notificationY <= 0f || notificationY > host.getHeight()) return;
+        } else {
+            if (switching || IosNotificationEntryState.deferDraw(currentStack)) return;
+            // No visible notifications. Let the OEM use the normal empty-page height.
+            notificationY = host.getHeight();
+            if (notificationY <= 0f) return;
         }
         if (Float.isNaN(lastNotificationY) || Math.abs(notificationY - lastNotificationY) > 1f) {
             try {
@@ -1801,7 +1835,6 @@ public final class IosNotificationCenterPresentation {
         landscapeLayout = false;
         layoutProgress = 0f;
         lastNotificationY = Float.NaN;
-        restingNotificationY = Float.NaN;
         lastDepthDrawable = null;
         if (host != null && host.getParent() instanceof ViewGroup) {
             ((ViewGroup) host.getParent()).removeView(host);
@@ -1926,7 +1959,7 @@ public final class IosNotificationCenterPresentation {
             iconParams.leftMargin = dp(24);
             addView(leftIcon, iconParams);
 
-            glassSurface = new View(context);
+            glassSurface = new btm.m.os4.systemuihook.FixedGlassFace(context, btm.m.os4.systemuihook.SoftGlassSlot.CLEAR_BUTTON);
             glassSurface.setClickable(false);
             glassSurface.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             glassSurface.addOnLayoutChangeListener((view, left, top, right, bottom,
@@ -2013,6 +2046,7 @@ public final class IosNotificationCenterPresentation {
             }
             glassSurface.setBackground(background);
             clear.setBackgroundColor(Color.TRANSPARENT);
+            ((btm.m.os4.systemuihook.FixedGlassFace) glassSurface).setFixedGlassEnabled(notificationClearMaterial == 0);
             applyNativeMaterial(glassSurface);
         }
 
@@ -2068,7 +2102,7 @@ public final class IosNotificationCenterPresentation {
         }
 
         private void applyNativeMaterial(View view) {
-            boolean glass = notificationClearMaterial != 2;
+            boolean glass = notificationClearMaterial == 1;
             optional(view, "clearMiBackgroundBlendColor");
             optional(view, "setPassWindowBlurEnabled", glass);
             optional(view, "setMiViewBlurMode", glass ? 1 : 0);
@@ -2076,64 +2110,15 @@ public final class IosNotificationCenterPresentation {
             optional(view, "setMiBackgroundBlurRadius", notificationClearMaterial == 0
                     ? notificationClearSoftBackdropBlur : notificationClearAdvancedBlur);
             if (glass) {
-                int blur = notificationClearSoftBlur;
-                if (notificationClearMaterial == 0) {
-                    optional(view, "setMiGlassBlurRadius", blur, Math.min(500, blur * 2));
-                } else if (notificationClearAdvancedHighlight) {
+                if (notificationClearAdvancedHighlight) {
                     optional(view, "setMiBloomStroke", new float[]{
                             3f, 180f, 1f, 1f, 1f, .05f, 8f, .5f, .5f, -.5f, 1f,
                             1f, 1f, .6f, .5f, .95f, -.5f, 1f, 1f, 1f, .35f,
                     });
                 }
-                int tint = notificationClearMaterial == 0 ? notificationClearSoftColor : notificationClearAdvancedColor;
-                int opacity = notificationClearMaterial == 0
-                        ? notificationClearSoftOpacity : notificationClearAdvancedOpacity;
                 optional(view, "clearMiBackgroundBlendColor");
-                optional(view, "addMiBackgroundBlendColor", withOpacity(tint, opacity), 101);
-                if (notificationClearMaterial == 0) {
-                applySystemGlassMaterial(view, blur, notificationClearSoftLuminance,
-                        notificationClearSoftRefraction);
-                }
-            }
-        }
-
-        /** Same MiGlassCompat path used by lockscreen shortcut soft-glass backgrounds. */
-        private void applySystemGlassMaterial(View view, int blurRadius, float luminance, int refraction) {
-            try {
-                Class<?> compat = null;
-                ClassLoader[] loaders = {
-                        view.getContext().getClassLoader(),
-                        view.getClass().getClassLoader(),
-                        Thread.currentThread().getContextClassLoader(),
-                };
-                for (ClassLoader loader : loaders) {
-                    if (loader == null) continue;
-                    try {
-                        compat = Class.forName("com.miui.systemui.util.MiGlassCompat", false, loader);
-                        break;
-                    } catch (Throwable ignored) {}
-                }
-                if (compat == null) throw new ClassNotFoundException("MiGlassCompat");
-                int smallBlur = Math.max(0, Math.min(100, blurRadius));
-                float[] parameters = {
-                        .67f, .16f, .09f, 0f, Math.max(0f, Math.min(.4f, luminance)), 1.4f,
-                        -.02f, .3f, .6f, 1f, .03f, 1f, 1f, 1f, .1f, .2f, .3f, 1f, 1f,
-                        72f, 3.8f, 80f, 800f, 1.2f, 1f, -.4f, .6f, -.8f, 1.4f, .7f,
-                        .8f, 1.15f, 4f, 2f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f,
-                };
-                parameters[32] += Math.max(-100, Math.min(100, refraction)) / 100f;
-                compat.getMethod("setMiGlassBlurRadius", View.class, int.class, int.class)
-                        .invoke(null, view, smallBlur, Math.min(500, smallBlur * 2));
-                compat.getMethod("setMiViewMaterialTypeCompat", int.class, View.class)
-                        .invoke(null, 1, view);
-                try {
-                    compat.getMethod("setMiGlassSdfMaxSizeCompat", View.class, float.class, float.class)
-                            .invoke(null, view, (float) view.getWidth(), (float) view.getHeight());
-                } catch (Throwable ignored) {}
-                compat.getMethod("setMiGlassCompat", View.class, float[].class)
-                        .invoke(null, view, parameters);
-            } catch (Throwable error) {
-                Xp.log(TAG + "clear button MiGlass unavailable: " + error);
+                optional(view, "addMiBackgroundBlendColor",
+                        withOpacity(notificationClearAdvancedColor, notificationClearAdvancedOpacity), 101);
             }
         }
 

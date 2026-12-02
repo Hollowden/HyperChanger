@@ -93,20 +93,8 @@ internal class QuickSearchTranslateHooks(
         const val EXTRA_HC_HANDLED = "hc_qsb_custom_search_handled"
     }
 
-    private fun resolveCardSoftGlass(preferences: SharedPreferences): SoftGlassSettings {
-        val mode = SoftGlassUnifiedPolicy.readMode(preferences)
-        val base = if (mode == SoftGlassUnifiedMode.SYSTEM_DEFAULT) {
-            SoftGlassSettings(enabled = true)
-        } else {
-            readSoftGlassSettings(preferences)
-        }
-        return base.copy(
-            enabled = true,
-            backgroundBlur = 100,
-            backgroundScale = 100,
-            backgroundOpacity = 100,
-        ).normalized()
-    }
+    private fun resolveCardSoftGlass(preferences: SharedPreferences) =
+        SoftGlassSlot.SEARCH.read(preferences).nativeSettings
 
     private fun findDeclaredMethodInHierarchy(
         startClass: Class<*>,
@@ -130,7 +118,7 @@ internal class QuickSearchTranslateHooks(
                 if (key == null || key.startsWith("quick_search_translate_")) {
                     settings = readQuickSearchTranslateSettings(preferences)
                 }
-                if (key == null || key.startsWith("soft_glass_") || key == KEY_SOFT_GLASS_UNIFIED_MODE) {
+                if (key == null || key == SoftGlassSlot.SEARCH.key) {
                     softGlass = resolveCardSoftGlass(preferences)
                     mainHandler.post {
                         synchronized(controllers) {

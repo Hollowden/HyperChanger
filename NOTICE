@@ -72,6 +72,14 @@ battery-detail lifecycle handling, and localized module preferences.
 See app/src/main/assets/licenses/AGPL-3.0-or-later.txt for the AGPL text and
 app/src/main/assets/licenses/HyperCeiler-MIT.txt for the upstream MIT notice.
 
+LiquidTab v2.2.0 (https://github.com/big-dictator/LiquidTab/tree/v2.2.0)
+ControlCenterGlassOptics.kt adapts the desktop lens contour, rim and lighting
+from LiquidTab's kyant_folder_scene.frag under GPLv3. It retains the Apache-2.0
+attribution for Kyant's refraction work, Copyright 2025 Kyant. HyperChanger
+maps the optics to Android RuntimeShader, SystemUI tile geometry and a shared
+background texture. The bundled GPLv3 text is in
+app/src/main/assets/licenses/HyperMusicCover-GPL-3.0.txt.
+
 Collapsed island smoothing (IslandSmoothingHook.kt and IslandSmoothingShape.kt)
 large-small island spacing (IslandSpacingHook.kt), and face-unlock island
 (LockscreenFaceUnlockHook.kt)

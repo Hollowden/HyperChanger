@@ -1453,18 +1453,21 @@ object MiniPlayerRuntime {
         val nx = pillNudgeX(dx, d)
         when (action) {
             MotionEvent.ACTION_MOVE -> {
-                if (!routedMorph && !routedIsland && !routedStack && !routedNote && !routedSpread &&
-                    -dy > DRAG_THRESHOLD_DP * d) {
-                    // Pulled far enough up to mean it: the music - the pill, or the small island -
-                    // starts turning into the card under the finger, the nudge handed over as it is.
+                if (!routedMorph && !routedIsland && !routedStack && !routedNote && !routedSpread) {
+                    // A stacked row follows the finger from the first upward move, as a pull
+                    // down follows it: the 72dp of rubber before it used to spring back whole
+                    // whenever the pull stopped short of that (the user, 2026-12-01).
                     val stacked = routedOwner ?: live().firstOrNull { it.pill() === target }
-                    if (stacked?.beginStackSpread(routedY) == true) {
+                    val upward = -dy > kotlin.math.abs(dx)
+                    if (upward && stacked?.beginStackSpread(routedY) == true) {
                         routedSpread = true
                         routedOwner = stacked
                         target.clearNudge()
                         stacked.springSmallNudgeBack(0f, 0f)
                         noteTouch("pull up: stacked row to cards")
-                    } else {
+                    } else if (-dy > DRAG_THRESHOLD_DP * d) {
+                    // Pulled far enough up to mean it: the music - the pill, or the small island -
+                    // starts turning into the card under the finger, the nudge handed over as it is.
                     val owner = live().firstOrNull { it.canDrag(fromNative = false, small = routedSmall) }
                     if (owner != null && beginDrag(fromNative = false, ev, startY = routedY, small = routedSmall)) {
                         routedMorph = true
@@ -1958,6 +1961,20 @@ object MiniPlayerRuntime {
 
     private fun live(): List<MiniPlayerController> =
         synchronized(controllers) { controllers.values.map { it.controller } }
+
+    /**
+     * The stacked capsule's drawn top, for the lock screen widget. While the list is spreading
+     * the widget follows LockscreenSpreadGeometry instead; once that is cleared, this is the
+     * same edge the animation ended on, so the widget does not drop to a notification row's
+     * layout position.
+     */
+    @JvmStatic fun lockscreenCapsuleTop(): Float =
+        live().map { it.capsuleTopOnScreen() }.filter { it.isFinite() }.minOrNull() ?: Float.NaN
+
+    /** The screen just came on. Bind the fold's stand-ins while the thread is idle. */
+    @JvmStatic fun onScreenOn() {
+        live().forEach { runCatching { it.warmAfterWake() } }
+    }
 
     /** Where the music's island is drawn, for the lyrics to grow out of; null when it is not up. */
     @JvmStatic fun musicIslandCentreOnScreen(): FloatArray? =

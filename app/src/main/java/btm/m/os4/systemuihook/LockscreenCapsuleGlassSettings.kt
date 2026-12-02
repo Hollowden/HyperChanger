@@ -14,8 +14,8 @@ internal data class LockscreenCapsuleGlassSettings(
 )
 
 internal fun readLockscreenCapsuleGlassSettings(p: SharedPreferences) = LockscreenCapsuleGlassSettings(
-    useGlobal = p.getBoolean(USE_GLOBAL, false),
-    glass = readSoftGlassSettings(p, LOCKSCREEN_CAPSULE_GLASS_PREFIX),
+    useGlobal = false,
+    glass = SoftGlassSlot.LOCKSCREEN_CAPSULE.read(p).nativeSettings,
 )
 
 internal class LockscreenCapsuleGlassSettingsStore(private val local: SharedPreferences) {

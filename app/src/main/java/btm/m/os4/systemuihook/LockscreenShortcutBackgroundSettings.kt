@@ -92,7 +92,7 @@ internal class LockscreenShortcutBackgroundSettingsStore(private val local: Shar
             fun color(suffix: String, legacy: String, default: Int) = p.getInt(prefix + suffix, p.getInt(legacy, default))
             return LockscreenShortcutBackgroundSettings(
                 enabled = p.getBoolean(KEY_LOCKSCREEN_SHORTCUT_BACKGROUND_ENABLED, legacyMode != 0),
-                useGlobalGlass = p.getBoolean(KEY_LOCKSCREEN_SHORTCUT_USE_GLOBAL_GLASS, false),
+                useGlobalGlass = false,
                 gestureMode = p.getInt(KEY_LOCKSCREEN_SHORTCUT_GESTURE_MODE, 0).coerceIn(0, 2),
                 backgroundMode = p.getInt(prefix + "mode", legacyMode.takeIf { it != 0 } ?: 3)
                     .let { if (it in 1..3) it else 3 },
@@ -109,7 +109,7 @@ internal class LockscreenShortcutBackgroundSettingsStore(private val local: Shar
                 advancedBlur = color("advanced_blur", "shortcut_advanced_material_blur_radius", 80).coerceIn(0, 120),
                 advancedHighlight = flag("advanced_highlight", "shortcut_advanced_material_highlight"),
                 // Old four-parameter glass payloads intentionally do not carry over.
-                glass = readSoftGlassSettings(p, KEY_SHORTCUT_GLASS_PREFIX),
+                glass = SoftGlassSlot.LOCKSCREEN_SHORTCUT.read(p).nativeSettings,
             )
         }
     }

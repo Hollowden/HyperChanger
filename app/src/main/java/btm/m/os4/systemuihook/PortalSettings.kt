@@ -73,13 +73,13 @@ internal object PortalSettings {
         customExpandedHeight = preferences.getBoolean(KEY_PORTAL_CUSTOM_EXPANDED_HEIGHT, false),
         expandedHeightOffsetDp = preferences.getInt(KEY_PORTAL_EXPANDED_HEIGHT, 0).coerceIn(-128, 256),
         materialMode = preferences.getInt(KEY_PORTAL_MATERIAL_MODE, if (preferences.getBoolean(KEY_PORTAL_BLUR, false)) PORTAL_MATERIAL_ADVANCED else PORTAL_MATERIAL_DEFAULT).coerceIn(PORTAL_MATERIAL_DEFAULT, PORTAL_MATERIAL_SOFT_GLASS),
-        useGlobalGlass = preferences.getBoolean(KEY_PORTAL_USE_GLOBAL_GLASS, true),
+        useGlobalGlass = false,
         advancedHighlight = preferences.getBoolean(KEY_PORTAL_ADVANCED_HIGHLIGHT, false),
         customSplashSize = preferences.getBoolean(KEY_PORTAL_CUSTOM_SPLASH_SIZE, false),
         splashSizeOffsetPercent = preferences.getInt(KEY_PORTAL_SPLASH_SIZE_OFFSET, 0).coerceIn(-100, 100),
         customSplashIconSize = preferences.getBoolean(KEY_PORTAL_CUSTOM_SPLASH_ICON_SIZE, false),
         splashIconSizeOffsetPercent = preferences.getInt(KEY_PORTAL_SPLASH_ICON_SIZE_OFFSET, 0).coerceIn(-100, 100),
-        glass = readSoftGlassSettings(preferences, KEY_PORTAL_GLASS_PREFIX),
+        glass = SoftGlassSlot.PORTAL.read(preferences).nativeSettings,
     )
 
     fun save(context: Context, service: XposedService?, settings: PortalAppearanceSettings) {

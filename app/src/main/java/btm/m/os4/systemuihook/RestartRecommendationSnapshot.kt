@@ -30,7 +30,7 @@ internal fun restartRecommendationSnapshot(group: String, preferences: SharedPre
     readCcTileLayoutLandscapeSettings(p)
     readControlCenterMultiPageSettings(p)
     readControlCenterMediaBigCoverSettings(p)
-    readControlCenterFocusModeSettings(p)
+    p.getBoolean(KEY_CC_FOCUS_MODE_ENABLED, true)
     readLockscreenBottomSettings(p)
     readControlCenterTopButtonsPlacement(p)
     readControlCenterTopButtonsGeometry(p)

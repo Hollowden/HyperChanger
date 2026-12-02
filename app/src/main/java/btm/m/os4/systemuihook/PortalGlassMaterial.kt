@@ -6,8 +6,7 @@ import android.content.SharedPreferences
 import android.view.View
 
 internal fun resolvePortalGlass(preferences: SharedPreferences, settings: PortalAppearanceSettings): SoftGlassSettings =
-    (if (settings.useGlobalGlass) readSoftGlassSettings(preferences) else settings.glass)
-        .copy(enabled = true, backgroundBlur = 100, backgroundScale = 100, backgroundOpacity = 100).normalized()
+    SoftGlassSlot.PORTAL.read(preferences).nativeSettings
 
 /** Portal has no native MiGlass recipe; use the verified OS4 42-slot floating-surface recipe.
  * The shared tuning function owns all fifteen optical adjustments, including glass blur.

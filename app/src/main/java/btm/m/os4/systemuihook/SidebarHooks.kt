@@ -35,7 +35,7 @@ internal class SidebarHooks(
         settings = initial
         global = SoftGlassRuntimeSettings(preferences)
         listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == null || key.startsWith(SIDEBAR_PREFIX)) settings = readSidebarSettings(preferences)
+            if (key == null || key == SoftGlassSlot.SIDEBAR.key || key.startsWith(SIDEBAR_PREFIX)) settings = readSidebarSettings(preferences)
         }.also(preferences::registerOnSharedPreferenceChangeListener)
         runCatching {
             // Return-type discovery follows the reference and avoids hardcoding p0.

@@ -137,6 +137,12 @@ internal object LockscreenWidgetSceneState {
         val snapshot = synchronized(controllers) { controllers.toList() }
         snapshot.forEach(LockscreenWidgetController::onSceneVisibilityChanged)
     }
+
+    /** The spread just wrote this frame's card tops. Sit the widget on that same edge, this frame. */
+    fun followSpread() {
+        val snapshot = synchronized(controllers) { controllers.toList() }
+        snapshot.forEach(LockscreenWidgetController::followSpreadFrame)
+    }
 }
 
 private fun wallpaperForegroundColor(context: Context): Int = runCatching {
@@ -1118,6 +1124,10 @@ internal class LockscreenWidgetController(
     private var displayedSignatureScale = -1
     private var displayedSignatureBackground = true
     private var positionPosted = false
+    /** Smoothed vertical place. A one-frame jump in the notification top must not shake the widget. */
+    private var widgetY = Float.NaN
+    private var widgetV = 0f
+    private var widgetYNanos = 0L
     private var followerPosted = false
     private var targetVisible = false
     private var appearanceAnimating = false
@@ -1354,6 +1364,9 @@ internal class LockscreenWidgetController(
 
     private fun hideWidget(widget: LockscreenWidgetView, immediately: Boolean = false) {
         targetVisible = false
+        widgetY = Float.NaN
+        widgetV = 0f
+        widgetYNanos = 0L
         if (immediately) {
             widget.animate().cancel()
             widget.visibility = View.GONE
@@ -1681,8 +1694,43 @@ internal class LockscreenWidgetController(
         }
         val targetY = notificationTargetY?.let { minOf(normalTargetY, it) } ?: normalTargetY
         widget.translationX = targetX
-        widget.translationY = targetY
+        // While the stack is spreading, the target is already the top card's drawn edge. A second
+        // ease lags behind that edge and the widget overlaps the card on the way up (2026-12-01).
+        val trackingSpread = LockscreenSpreadGeometry.screenTop(host.rootView).isFinite()
+        widget.translationY = if (trackingSpread) {
+            widgetY = targetY
+            widgetV = 0f
+            widgetYNanos = 0L
+            targetY
+        } else {
+            easedWidgetY(targetY)
+        }
         if (!appearanceAnimating) syncShortcutAppearance(widget)
+    }
+
+    /** Called from the spread after this frame's geometry is written, so the gap does not wait a frame. */
+    internal fun followSpreadFrame() {
+        if (targetVisible && view?.visibility == View.VISIBLE) position()
+    }
+
+    /**
+     * Closes part of the gap to [target] each frame and keeps no speed. A spring that remembers
+     * its speed runs past the resting place as the cards first leave it, which is the shake at
+     * the start of an upward pull.
+     */
+    private fun easedWidgetY(target: Float): Float {
+        val now = System.nanoTime()
+        val dt = if (widgetYNanos == 0L) 0f
+            else ((now - widgetYNanos) / 1e9f).coerceIn(0f, 0.034f)
+        widgetYNanos = now
+        widgetV = 0f
+        if (widgetY.isNaN() || dt <= 0f) {
+            widgetY = target
+            return target
+        }
+        val value = widgetY + (target - widgetY) * (1f - kotlin.math.exp(-dt / 0.045f))
+        widgetY = if (kotlin.math.abs(value - target) < 0.4f) target else value
+        return widgetY
     }
 
     /**
@@ -1847,6 +1895,9 @@ internal class LockscreenWidgetController(
     private fun firstVisibleNotificationTop(hostScreenY: Int): Float? {
         val spreadTop = LockscreenSpreadGeometry.screenTop(host.rootView)
         if (spreadTop.isFinite()) return spreadTop - hostScreenY
+        // The spread's last frame reported the capsule's top. Cleared, the rows it was
+        // following sit lower in the stack than that capsule, and the widget dropped to them
+        // (the user, 2026-12-01). The capsule, while it is what is showing, is that same edge.
         val stack = notificationStack?.get()?.takeIf { it.isAttachedToWindow }
             ?: findViewByIdName(host.rootView, setOf("notification_stack_scroller"))?.also {
                 notificationStack = WeakReference(it)
@@ -1882,6 +1933,12 @@ internal class LockscreenWidgetController(
         // ExpandableNotificationRow and may instead be hosted directly below the lockscreen root.
         stack?.takeIf(::isVisibleForNotificationAvoidance)?.let(::visitNotificationRow)
         val root = host.rootView
+        val capsuleTop = btm.m.os4.systemuihook.hypermusiccover.next.island.MiniPlayerRuntime
+            .lockscreenCapsuleTop()
+        if (capsuleTop.isFinite()) {
+            val screenTop = capsuleTop.roundToInt()
+            top = top?.let { minOf(it, screenTop) } ?: screenTop
+        }
         val morphTop = MediaCardMorphState.screenTop(root)
         if (morphTop.isFinite()) {
             val screenTop = morphTop.roundToInt()

@@ -15,6 +15,7 @@ internal const val KEY_CC_TILE_SIZE_MEMORY = "control_center_tile_size_memory_v1
 internal object CcTileSizeMemory {
     fun valid(sizes: Map<String, Pair<Int, Int>>) = sizes.all { (id, size) ->
         id in CcTileCatalog.ids && id != "brightness" && id != "volume" &&
+            (id != "connectivity" || (size.first == 2 && size.second == 2)) &&
             size.first in 1..4 && size.second in 1..if (id == "media") 3 else 2
     }
     fun read(p: SharedPreferences): Map<String, Pair<Int, Int>> = runCatching {
@@ -42,6 +43,7 @@ internal object CcTileCatalog {
     val entries = listOf(
         CcCatalogTile("wlan", "WLAN", "wifi"),
         CcCatalogTile("data", "移动数据", "cell"),
+        CcCatalogTile("connectivity", "快捷连接", "custom_connectivity"),
         CcCatalogTile("media", "媒体播放", null),
         CcCatalogTile("brightness", "亮度", null),
         CcCatalogTile("volume", "音量", null),
@@ -49,6 +51,7 @@ internal object CcTileCatalog {
         CcCatalogTile("location", "位置信息"),
         CcCatalogTile("nfc", "NFC"),
         CcCatalogTile("hotspot", "热点"),
+        CcCatalogTile("batterysaver", "省电模式"),
         CcCatalogTile("flashlight", "手电筒"),
         CcCatalogTile("settings", "设置"),
         CcCatalogTile("airplane", "飞行模式"),
@@ -74,6 +77,7 @@ internal object CcTileCatalog {
         CcCatalogTile("papermode", "护眼模式"),
         CcCatalogTile("milinkcast", "投屏"),
         CcCatalogTile("vibrate", "振动"),
+        CcCatalogTile("hearingassisttile", "听力辅助"),
         CcCatalogTile("carsickness", "晕车缓解"),
         CcCatalogTile("search", "搜索", null),
         CcCatalogTile("taskmanager", "运行中的应用"),
@@ -86,6 +90,8 @@ internal object CcTileCatalog {
     val ids = entries.map { it.id }.toSet()
     /** Standalone vectors extracted from the audited OEM APKs; app services keep their own icons. */
     fun previewIcons(context: Context): Map<String, Drawable?> = mapOf(
+        "batterysaver" to systemIcon(context, "com.android.systemui", "ic_qs_battery_saver_off"),
+        "hearingassisttile" to systemIcon(context, "miui.systemui.plugin", "ic_qs_hearing_assist_disable"),
         "bt" to context.getDrawable(R.drawable.hc_cc_preview_bt),
         "location" to context.getDrawable(R.drawable.hc_cc_preview_location),
         "gps" to context.getDrawable(R.drawable.hc_cc_preview_gps),
@@ -126,6 +132,12 @@ internal object CcTileCatalog {
         "custom_5G" to context.getDrawable(R.drawable.ic_control_center_5g_regular),
         "custom_GMS" to context.getDrawable(R.drawable.ic_control_center_google),
     ) + serviceBindings(context).filterValues { it.second != null }.mapValues { it.value.second }
+    private fun systemIcon(context: Context, pkg: String, name: String): Drawable? = runCatching {
+        val target = context.createPackageContext(pkg, 0)
+        val id = target.resources.getIdentifier(name, "drawable", pkg)
+        if (id != 0) target.getDrawable(id) else null
+    }.getOrNull()
+
     fun available(p: SharedPreferences) = entries.filter {
         it.id != "brightness" && it.id != "volume" &&
             (it.id != "custom_5G" || p.getInt(KEY_CONTROL_CENTER_5G_TILE_MODE, 0) != 0) &&
@@ -143,6 +155,7 @@ internal object CcTileCatalog {
                     s.packageName == "com.miui.securitycenter" && s.name.endsWith(".InvisibleModeTileService") -> "invisible"
                     s.packageName == "com.miui.securitycenter" && s.name.endsWith(".PerformanceModeTileService") -> "performance"
                     s.packageName == "com.miui.securitycenter" && s.name.endsWith(".SuperPowerTileService") -> "superpower"
+                    s.packageName == "com.milink.service" && s.name.endsWith(".MiLinkTileService") -> "milinkcast"
                     s.packageName == "com.miui.calculator" -> "calculator"
                     s.packageName == "com.android.quicksearchbox" -> "search"
                     s.packageName in setOf("com.miui.carlink", "com.xiaomi.carlink", "com.miui.carwith") -> "carwith"
@@ -157,7 +170,7 @@ internal object CcTileCatalog {
         val services = serviceBindings(context)
         return available(p).mapNotNull { entry ->
             if (tiles.none { it.id == entry.id }) null
-            else (entry.spec ?: services[entry.id]?.first)?.let { entry.id to it }
+            else (services[entry.id]?.first ?: entry.spec)?.let { entry.id to it }
         }.toMap()
     }
 }
