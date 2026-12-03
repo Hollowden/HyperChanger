@@ -25,6 +25,8 @@
     "cc_open_connections": "接続パネルを開く",
     "cc_connection_airplane": "機内モード",
     "cc_connection_mishare": "Xiaomi Share",
+    "cc_wifi_settings_menu": "Wi-Fi設定…",
+    "cc_bt_settings_menu": "Bluetooth設定…",
     "cc_connection_wifi": "Wi-Fi",
     "cc_connection_cell": "モバイルデータ",
     "cc_connection_bluetooth": "Bluetooth",

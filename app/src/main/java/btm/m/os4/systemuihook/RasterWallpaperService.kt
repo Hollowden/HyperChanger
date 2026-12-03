@@ -53,12 +53,18 @@ class RasterWallpaperService : WallpaperService() {
         private val handler = Handler(Looper.getMainLooper())
         private val frameTick = object : Runnable {
             override fun run() {
-                if (!visible) return
+                if (!visible || !surfaceHolder.surface.isValid) return
+                val previousFrame = currentFrame
                 refreshVideoFrames()
                 drawFrame()
-                handler.postDelayed(this, FRAME_INTERVAL_MS)
+                videoIdle = previousFrame == currentFrame && sources.any { it.retriever != null }
+                when {
+                    previousFrame != currentFrame -> handler.postDelayed(this, FRAME_INTERVAL_MS)
+                    videoIdle -> handler.postDelayed(this, VIDEO_FRAME_INTERVAL_MS)
+                }
             }
         }
+        private var videoIdle = false
         private var sensor: Sensor? = null
         private var sources: List<RasterSource> = emptyList()
         private var currentFrame = 0f
@@ -84,6 +90,10 @@ class RasterWallpaperService : WallpaperService() {
         override fun onSurfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
             super.onSurfaceChanged(holder, format, width, height)
             loadSources()
+            if (visible) {
+                registerSensor()
+                scheduleFrameTick()
+            }
             drawFrame()
         }
 
@@ -118,12 +128,16 @@ class RasterWallpaperService : WallpaperService() {
             }
             val sensitivity = sensitivity()
             val normalized = ((tilt * sensitivity + 1f) / 2f).coerceIn(0f, 1f)
-            targetFrame = normalized * sources.lastIndex
+            val next = normalized * sources.lastIndex
+            if (next == targetFrame) return
+            targetFrame = next
+            if (!handler.hasCallbacks(frameTick) || videoIdle) scheduleFrameTick()
         }
 
         override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
 
         private fun registerSensor() {
+            if (sources.size < 2) { unregisterSensor(); return }
             if (sensor != null) return
             sensor = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
                 ?: sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
@@ -136,6 +150,7 @@ class RasterWallpaperService : WallpaperService() {
         }
 
         private fun scheduleFrameTick() {
+            videoIdle = false
             handler.removeCallbacks(frameTick)
             handler.post(frameTick)
         }

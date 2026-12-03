@@ -168,7 +168,8 @@ public final class IosShadeBackdropCapture {
         // screenshot backdrop and WM Transition). Require them to avoid sampling ourselves.
         Xp.callMethod(builder, "setMiCaptureMode", 1);
         Xp.callMethod(builder, "setExcludeOrIncludeLayerNames", (Object) new String[]{
-                "NotificationShade#", "StatusBar#", "NavigationBar0#", "DynamicIslandWindow#"});
+                "NotificationShade#", "StatusBar#", "NavigationBar0#", "DynamicIslandWindow#",
+                "VolumePanelDialogController#"});
         // Secure/protected-content policies retain their platform defaults. No flags that
         // bypass capture restrictions or include protected buffers are requested here.
         Object args = Xp.callMethod(builder, "build");

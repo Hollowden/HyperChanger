@@ -25,6 +25,8 @@
     "cc_open_connections": "Expand connectivity controls",
     "cc_connection_airplane": "Airplane mode",
     "cc_connection_mishare": "Xiaomi Share",
+    "cc_wifi_settings_menu": "Wi-Fi Settings…",
+    "cc_bt_settings_menu": "Bluetooth Settings…",
     "cc_connection_wifi": "Wi-Fi",
     "cc_connection_cell": "Cellular data",
     "cc_connection_bluetooth": "Bluetooth",

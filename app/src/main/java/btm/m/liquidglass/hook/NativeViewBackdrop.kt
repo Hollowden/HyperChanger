@@ -54,10 +54,12 @@ fun rememberBitmapNativeViewBackdrop(
             true
         }
         sourceView.viewTreeObserver.addOnPreDrawListener(listener)
-        sourceView.post(backdrop::capture)
+        val initialCapture = Runnable { backdrop.capture() }
+        sourceView.post(initialCapture)
         onDispose {
             val observer = sourceView.viewTreeObserver
             if (observer.isAlive) observer.removeOnPreDrawListener(listener)
+            sourceView.removeCallbacks(initialCapture)
             backdrop.release()
         }
     }
@@ -72,21 +74,24 @@ class BitmapNativeViewBackdrop internal constructor(
     override val isCoordinatesDependent: Boolean = true
     internal var sampleHeightPx: Int = 0
     private var snapshot: Bitmap? = null
+    private var staging: Bitmap? = null
     private var snapshotTop = 0
     private var version by mutableIntStateOf(0)
     private var lastCaptureAtNanos = 0L
 
     internal fun capture() {
         val now = android.os.SystemClock.elapsedRealtimeNanos()
-        if (now - lastCaptureAtNanos < 8_333_333L || !sourceView.isAttachedToWindow ||
+        if (now - lastCaptureAtNanos < 8_333_333L || !sourceView.isShown || sourceView.windowVisibility != View.VISIBLE || !sourceView.isAttachedToWindow ||
             sourceView.width <= 0 || sourceView.height <= 0 || sampleHeightPx <= 0
         ) return
         lastCaptureAtNanos = now
         val height = sampleHeightPx.coerceAtMost(sourceView.height)
-        val bitmap = snapshot?.takeIf { it.width == sourceView.width && it.height == height }
+        // Publish only a changed image. Publishing schedules a Compose redraw, which
+        // itself triggers another host pre-draw even when the native page is static.
+        val bitmap = staging?.takeIf { it.width == sourceView.width && it.height == height }
             ?: Bitmap.createBitmap(sourceView.width, height, Bitmap.Config.ARGB_8888).also {
-                snapshot?.recycle()
-                snapshot = it
+                staging?.recycle()
+                staging = it
             }
         val top = sourceView.height - height
         runCatching {
@@ -95,12 +100,18 @@ class BitmapNativeViewBackdrop internal constructor(
             canvas.translate(-sourceView.scrollX.toFloat(), -(top + sourceView.scrollY).toFloat())
             sourceView.draw(canvas)
         }.onSuccess {
-            snapshotTop = top
-            version++
+            if (snapshotTop != top || !bitmap.sameAs(snapshot)) {
+                staging = snapshot
+                snapshot = bitmap
+                snapshotTop = top
+                version++
+            }
         }
     }
 
     internal fun release() {
+        staging?.recycle()
+        staging = null
         snapshot?.recycle()
         snapshot = null
     }

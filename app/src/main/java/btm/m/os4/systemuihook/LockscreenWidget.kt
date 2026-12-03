@@ -1128,7 +1128,9 @@ internal class LockscreenWidgetController(
     private var widgetY = Float.NaN
     private var widgetV = 0f
     private var widgetYNanos = 0L
-    private var followerPosted = false
+    private val hostLocation = IntArray(2)
+    private val leftLocation = IntArray(2)
+    private val rightLocation = IntArray(2)
     private var targetVisible = false
     private var appearanceAnimating = false
     private var hideAnimationRunning = false
@@ -1160,20 +1162,10 @@ internal class LockscreenWidgetController(
     private val clockAvoidancePreDrawListener = ViewTreeObserver.OnPreDrawListener {
         val widget = view
         if (targetVisible && widget?.isAttachedToWindow == true && widget.visibility == View.VISIBLE) {
+            position()
             adjustClockForWidget(widget)
         }
         true
-    }
-    private val animationFollower = object : Runnable {
-        override fun run() {
-            val widget = view
-            if (targetVisible && widget?.visibility == View.VISIBLE) {
-                position()
-                host.postOnAnimation(this)
-            } else {
-                followerPosted = false
-            }
-        }
     }
 
     init {
@@ -1198,8 +1190,6 @@ internal class LockscreenWidgetController(
         restoreClockPosition()
         runCatching { view?.let(host::removeView) }
         handler.removeCallbacksAndMessages(null)
-        host.removeCallbacks(animationFollower)
-        followerPosted = false
         view = null
         displayedItemMask = -1
         displayedItemOrder = emptyList()
@@ -1359,7 +1349,7 @@ internal class LockscreenWidgetController(
             // AOD/gesture transitions; position() updates this every frame.
             syncShortcutAppearance(widget)
         }
-        startFollower()
+        host.invalidate()
     }
 
     private fun hideWidget(widget: LockscreenWidgetView, immediately: Boolean = false) {
@@ -1376,14 +1366,12 @@ internal class LockscreenWidgetController(
             appearanceAnimating = false
             hideAnimationRunning = false
             restoreClockPosition()
-            stopFollower()
             return
         }
         if (hideAnimationRunning && widget.visibility == View.VISIBLE) return
         if (widget.visibility != View.VISIBLE) {
             widget.visibility = View.GONE
             restoreClockPosition()
-            stopFollower()
             return
         }
         widget.animate().cancel()
@@ -1399,21 +1387,9 @@ internal class LockscreenWidgetController(
                         restoreClockPosition()
                         appearanceAnimating = false
                         hideAnimationRunning = false
-                        stopFollower()
                     }
                 }
             }).start()
-    }
-
-    private fun startFollower() {
-        if (followerPosted) return
-        followerPosted = true
-        host.postOnAnimation(animationFollower)
-    }
-
-    private fun stopFollower() {
-        host.removeCallbacks(animationFollower)
-        followerPosted = false
     }
 
     private fun readData(): LockscreenWidgetData {
@@ -1668,9 +1644,9 @@ internal class LockscreenWidgetController(
     private fun position() {
         val widget = view ?: return
         if (widget.visibility != View.VISIBLE || host.width <= 0 || host.height <= 0) return
-        val hostLocation = IntArray(2).also(host::getLocationOnScreen)
-        val leftLocation = IntArray(2).also(leftShortcut::getLocationOnScreen)
-        val rightLocation = IntArray(2).also(rightShortcut::getLocationOnScreen)
+        host.getLocationOnScreen(hostLocation)
+        leftShortcut.getLocationOnScreen(leftLocation)
+        rightShortcut.getLocationOnScreen(rightLocation)
         val centerX = ((leftLocation[0] + leftShortcut.width / 2f) +
             (rightLocation[0] + rightShortcut.width / 2f)) / 2f - hostLocation[0]
         val centerY = ((leftLocation[1] + leftShortcut.height / 2f) +
@@ -1705,6 +1681,7 @@ internal class LockscreenWidgetController(
         } else {
             easedWidgetY(targetY)
         }
+        if (widgetY != targetY) host.postInvalidateOnAnimation()
         if (!appearanceAnimating) syncShortcutAppearance(widget)
     }
 

@@ -2211,6 +2211,8 @@ class HyperSystemUiModule : XposedModule() {
         }
     }
 
+    private val controlCenterPullWidth = ControlCenterPullWidth()
+
     private fun installControlCenterExpandLifecycleHook(
         classLoader: ClassLoader,
         preferences: SharedPreferences,
@@ -2231,21 +2233,34 @@ class HyperSystemUiModule : XposedModule() {
                     method.parameterTypes[2] == Boolean::class.javaPrimitiveType) ||
                     (method.name == "hidePanel" && method.parameterCount == 2 &&
                         method.parameterTypes.all { it == Boolean::class.javaPrimitiveType }) ||
-                    ((method.name == "onStart" || method.name == "onStop") && method.parameterCount == 0) ||
-                    (method.name == "onExpandFinish" && method.parameterCount == 1)
+                    ((method.name in setOf("onStart", "onStop", "onExpandCancel")) && method.parameterCount == 0) ||
+                    (method.name == "onExpandFinish" && method.parameterCount == 1) ||
+                    (method.name in setOf("notifyBlurRatioChanged", "notifyStretchHeightChanged") &&
+                        method.parameterTypes.contentEquals(arrayOf(Float::class.javaPrimitiveType)))
             }.forEachIndexed { index, method ->
                 hookDeoptimized(method)
                     .setExceptionMode(ExceptionMode.PROTECTIVE)
                     .setId("control-center:top-buttons-expand-$index")
                     .intercept { chain ->
+                        when (method.name) {
+                            "onExpandChange" -> controlCenterPullWidth.beginDrag()
+                            "onExpandFinish", "onExpandCancel" -> controlCenterPullWidth.release(chain.thisObject)
+                        }
                         if (method.name == "hidePanel") {
-                            controlCenterHooks.onClosingPanel()
                             // hidePanel starts the vendor's non-drag close path.  onStop only
                             // arrives after that animation, which was why the buttons lingered.
                             if (chain.getArg(0) == true) startControlCenterTopButtonsCollapse()
                             else hideControlCenterTopButtons()
                         }
                         val result = chain.proceed()
+                        if (method.name == "notifyStretchHeightChanged") {
+                            controlCenterPullWidth.update(chain.thisObject, chain.getArg(0) as Float)
+                            return@intercept result
+                        }
+                        if (method.name == "notifyBlurRatioChanged") {
+                            controlCenterHooks.onLiquidGlassPanelBlurChanged(chain.thisObject)
+                            return@intercept result
+                        }
                         if (method.name != "onStart") synchronized(controlCenterButtonsLock) {
                             controlCenterExpandController = chain.thisObject
                         }
@@ -2255,12 +2270,17 @@ class HyperSystemUiModule : XposedModule() {
                             "onExpandChange" -> {
                                 val progress = controlCenterExpansionProgress(chain.thisObject)
                                 updateControlCenterTopButtonsProgress(progress)
-                                controlCenterHooks.onLiquidGlassPanelVisibility(chain.thisObject, preferences, progress > 0f)
+                                val delta = chain.getArg(0) as Float
+                                val animatingOut = progress <= 0f || (progress < 1f && delta < 0f)
+                                controlCenterHooks.onLiquidGlassPanelVisibility(
+                                    chain.thisObject, preferences, progress > 0f, animatingOut = animatingOut,
+                                )
                             }
-                            "hidePanel" -> if (chain.getArg(0) != true) {
-                                controlCenterHooks.onLiquidGlassPanelVisibility(chain.thisObject, preferences, false)
-                            }
+                            "hidePanel" -> controlCenterHooks.onLiquidGlassPanelVisibility(
+                                chain.thisObject, preferences, false, animatingOut = chain.getArg(0) == true,
+                            )
                             "onStop" -> {
+                                controlCenterPullWidth.reset()
                                 hideControlCenterTopButtons()
                                 controlCenterHooks.onLiquidGlassPanelVisibility(chain.thisObject, preferences, false)
                             }
@@ -2272,7 +2292,9 @@ class HyperSystemUiModule : XposedModule() {
                                 }.getOrNull() == true
                                 if (expanded) updateControlCenterTopButtonsProgress(1f)
                                 else hideControlCenterTopButtons()
-                                controlCenterHooks.onLiquidGlassPanelVisibility(chain.thisObject, preferences, expanded)
+                                controlCenterHooks.onLiquidGlassPanelVisibility(
+                                    chain.thisObject, preferences, expanded, animatingOut = !expanded,
+                                )
                             }
                         }
                         result
@@ -11542,6 +11564,9 @@ class HyperSystemUiModule : XposedModule() {
                     hookDeoptimized(method).setExceptionMode(ExceptionMode.PROTECTIVE)
                         .setId("volume-panel-buttons:${method.name}").intercept { chain ->
                             val result = chain.proceed()
+                            if (method.name == "onFinishInflate" && volumeGlobalGlassSelected()) {
+                                (chain.thisObject as? ViewGroup)?.let { liquidGlass.bindVolumeDialog(it, preferences) }
+                            }
                             val settings = volumeGlassRuntime?.layout ?: VolumePanelLayoutPreferences.read(preferences)
                             val expanded = runCatching { targetClass.getMethod("isExpanded").invoke(chain.thisObject) as Boolean }.getOrDefault(true)
                             val controlCenter = readField(chain.thisObject, "isControlCenterPanel") == true

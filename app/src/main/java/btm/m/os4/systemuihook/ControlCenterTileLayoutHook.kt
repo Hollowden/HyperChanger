@@ -1229,11 +1229,14 @@ internal class ControlCenterTileLayoutHook(
         private var seekBarFgActiveColor: Int = Color.WHITE
         private var seekBarFgDisableColor: Int = Color.WHITE
         private var cachedPreferredHeight = 0
+        private var lastActive: Boolean? = null
+        private var lastElapsed = Long.MIN_VALUE
+        private var lastTotal = Long.MIN_VALUE
 
         private val ticker = object : Runnable {
             override fun run() {
-                if (!isAttachedToWindow) return
-                if (mediaRoot.get()?.isShown == true) syncNow()
+                if (!isAttachedToWindow || !isShown || windowVisibility != VISIBLE) return
+                syncNow()
                 postDelayed(this, 500L)
             }
         }
@@ -1379,31 +1382,46 @@ internal class ControlCenterTileLayoutHook(
             if (bar != null) {
                 val hasDuration = !empty && state.third > 0L
                 if (bar.isEnabled != hasDuration) bar.isEnabled = hasDuration
-                applySeekBarColors(bar, hasDuration)
+                if (lastActive != hasDuration) {
+                    applySeekBarColors(bar, hasDuration)
+                    lastActive = hasDuration
+                }
                 val maxVal = bar.max.coerceAtLeast(1)
                 val nextProgress = if (hasDuration) (state.first * maxVal).roundToInt().coerceIn(0, maxVal) else 0
                 if (bar.progress != nextProgress) bar.progress = nextProgress
-                nativeElapsed?.let { applyMediaTime(it, state.second) }
-                nativeTotal?.let { applyMediaTime(it, state.third) }
+                if (lastElapsed != state.second) {
+                    nativeElapsed?.let { applyMediaTime(it, state.second) }
+                    lastElapsed = state.second
+                }
+                if (lastTotal != state.third) {
+                    nativeTotal?.let { applyMediaTime(it, state.third) }
+                    lastTotal = state.third
+                }
                 val container = nativeContainer
-                if (container != null && width > 0 && height > 0) {
+                if (container != null && width > 0 && height > 0 &&
+                    (container.isLayoutRequested || container.width != width || container.height != height)) {
                     container.measure(
                         MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
                         MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY),
                     )
                     container.layout(0, 0, width, height)
                 }
-                container?.invalidate()
+                // Changed widgets invalidate themselves.
             } else {
                 invalidate()
             }
         }
 
+        override fun onVisibilityAggregated(isVisible: Boolean) {
+            super.onVisibilityAggregated(isVisible)
+            removeCallbacks(ticker)
+            if (isVisible && isAttachedToWindow) post(ticker)
+        }
+
         override fun onAttachedToWindow() {
             super.onAttachedToWindow()
             removeCallbacks(ticker)
-            syncNow()
-            post(ticker)
+            if (isShown && windowVisibility == VISIBLE) post(ticker)
         }
 
         override fun onDetachedFromWindow() {

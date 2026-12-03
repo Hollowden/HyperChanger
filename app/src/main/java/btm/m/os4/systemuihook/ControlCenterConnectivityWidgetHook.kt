@@ -65,7 +65,8 @@ internal class ControlCenterConnectivityWidgetHook(
     private var glassPreferences: SharedPreferences? = null
     private var iconContext: Context? = null
     private var activeOverlay: ActiveConnectivityOverlay? = null
-    private var detailPopup: ConnectivityDetailPopup? = null
+    private var detailPopup: ConnectivityTileMorph? = null
+    private val connectionReader by lazy { java.util.concurrent.Executors.newSingleThreadExecutor() }
     private var preferenceListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
     @Volatile private var widgetSettings = ControlCenterConnectivityWidgetSettings()
     // 追踪由快捷连接组合卡片发起的原生二级详情会话，仅在返回动画查找来源视图期间生效。
@@ -177,13 +178,12 @@ internal class ControlCenterConnectivityWidgetHook(
         val collapseDeltaX: Float,
         val collapseDeltaY: Float,
         val expandedSlots: HashMap<SlotKind, ExpandedSlotViews>,
-    )
+    ) {
+        var saved: Map<SlotKind, List<SavedConnection>>? = null
+        var whenReady: (() -> Unit)? = null
+    }
 
-    private class ConnectivityDetailPopup(
-        val layer: FrameLayout,
-        val kind: SlotKind,
-        val release: () -> Unit,
-    )
+    private class SavedConnection(val name: String, val connected: Boolean, val connect: () -> Boolean)
 
     fun install(classLoader: ClassLoader, preferences: SharedPreferences) {
         if (!preferences.getBoolean(KEY_CC_TILE_LAYOUT_ENABLED, false)) return
@@ -443,9 +443,6 @@ internal class ControlCenterConnectivityWidgetHook(
         val cardState = cardStates.getOrPut(card) { ConnectivityCardState() }
         cardState.isConnectivityCard = true
         syncCardAppearance(card, cardState)
-        if (card.width > 0 && card.height > 0) {
-            layoutConnectivityWidget(card, cardState)
-        }
     }
 
     private fun installCardHooks(clazz: Class<*>) {
@@ -550,7 +547,6 @@ internal class ControlCenterConnectivityWidgetHook(
                         val cardState = cardStates[card] ?: return@intercept result
                         if (cardState.isConnectivityCard) {
                             syncCardAppearance(card, cardState)
-                            layoutConnectivityWidget(card, cardState)
                         }
                         result
                     }
@@ -844,6 +840,7 @@ internal class ControlCenterConnectivityWidgetHook(
     // --- Live SystemUI QSTile Resolution & Real-Time State Sync ---
 
     private fun ensureTileBindings(card: ViewGroup, state: ConnectivityCardState) {
+        if (state.bindings.size == SlotKind.entries.size) return
         val controller = qsControllerRef?.get() ?: return
         val pluginLoader = card.javaClass.classLoader ?: return
 
@@ -1507,12 +1504,12 @@ internal class ControlCenterConnectivityWidgetHook(
             clipToPadding = false
         }
 
-        val totalWidth = minOf(dp(344), (host.width - dp(40)).coerceAtLeast(dp(250)))
-        val rowGap = dp(12)
-        val colGap = dp(12)
+        val totalWidth = minOf(dp(390), (host.width * 0.812f).roundToInt())
+        val rowGap = (totalWidth * 0.047f).roundToInt()
+        val colGap = rowGap
         val halfWidth = (totalWidth - colGap) / 2
         val squareHeight = halfWidth
-        val pillHeight = dp(72)
+        val pillHeight = (totalWidth * 0.214f).roundToInt()
         val useNativeMaterial = glassPreferences?.let(::readControlCenterLiquidGlass) != true &&
             isNativeTileMaterialEnabled(pluginLoader, context)
         val expandedSlots = HashMap<SlotKind, ExpandedSlotViews>()
@@ -1661,6 +1658,21 @@ internal class ControlCenterConnectivityWidgetHook(
             expandedSlots = expandedSlots,
         )
         activeOverlay = overlayRecord
+        val systemContext = resolveSystemUiContext(card, cardState.bindings[SlotKind.WIFI]?.tile)
+        connectionReader.execute {
+            val snapshot = mapOf(
+                SlotKind.WIFI to savedNetworks(systemContext),
+                SlotKind.BLUETOOTH to pairedDevices(systemContext),
+            )
+            mainHandler.post {
+                if (activeOverlay === overlayRecord) {
+                    overlayRecord.saved = snapshot
+                    val pending = overlayRecord.whenReady
+                    overlayRecord.whenReady = null
+                    pending?.invoke()
+                }
+            }
+        }
         overlayChanged(overlayRoot)
         ControlCenterOverlayBackRouter.setActiveOverlay(
             module = module,
@@ -1881,7 +1893,7 @@ internal class ControlCenterConnectivityWidgetHook(
             }
             statusRow.isFocusable = true
             statusRow.minimumHeight = dp(36)
-            statusRow.setOnClickListener { showDetailPopup(cardState, kind, statusRow) }
+            statusRow.setOnClickListener { showDetailPopup(cardState, kind, square) }
             statusRow.addView(
                 chevron,
                 LinearLayout.LayoutParams(dp(8), dp(12)).apply {
@@ -2005,44 +2017,89 @@ internal class ControlCenterConnectivityWidgetHook(
         }
     }
 
-    private fun showDetailPopup(state: ConnectivityCardState, kind: SlotKind, anchor: View) {
+    @Suppress("DEPRECATION")
+    private fun savedNetworks(context: Context): List<SavedConnection> = runCatching {
+        val wifi = context.getSystemService(android.net.wifi.WifiManager::class.java)
+        val current = wifi.connectionInfo?.networkId
+        wifi.configuredNetworks.orEmpty().filter { network ->
+            val selection = call(network, "getNetworkSelectionStatus")
+            network.networkId == current || call(selection, "getHasEverConnected") == true
+        }.map { network ->
+            SavedConnection(network.SSID.orEmpty().removeSurrounding("\""), network.networkId == current) {
+                val connect = wifi.javaClass.methods.first { it.name == "connect" &&
+                    it.parameterCount == 2 && it.parameterTypes[0] == Int::class.javaPrimitiveType }
+                connect.invoke(wifi, network.networkId, null)
+                true
+            }
+        }.sortedByDescending { it.connected }.distinctBy { it.name }
+    }.onFailure { HookModuleLogger.log(module, Log.WARN, "HyperChanger", "Cannot read saved networks", it) }.getOrDefault(emptyList())
+
+    private fun pairedDevices(context: Context): List<SavedConnection> = runCatching {
+        val adapter = context.getSystemService(android.bluetooth.BluetoothManager::class.java).adapter
+        adapter?.bondedDevices.orEmpty().map { device ->
+            SavedConnection(device.alias ?: device.name ?: device.address, call(device, "isConnected") == true) {
+                val result = device.javaClass.getMethod("connect").invoke(device)
+                result == null || result == true || result == 0
+            }
+        }.sortedWith(compareByDescending<SavedConnection> { it.connected }.thenBy { it.name })
+    }.onFailure { HookModuleLogger.log(module, Log.WARN, "HyperChanger", "Cannot read paired devices", it) }.getOrDefault(emptyList())
+
+    private fun showDetailPopup(state: ConnectivityCardState, kind: SlotKind, anchor: FrameLayout) {
         val overlay = activeOverlay ?: return
-        if (detailPopup?.kind == kind) {
-            dismissDetailPopup()
+        if (detailPopup != null) return
+        overlay.whenReady = null
+        val entry = state.bindings[kind] ?: return
+        if (kind != SlotKind.MISHARE && overlay.saved == null) {
+            overlay.whenReady = { showDetailPopup(state, kind, anchor) }
             return
         }
-        dismissDetailPopup()
-        val entry = state.bindings[kind] ?: return
-        val root = overlay.overlayRoot
-        if (root.width == 0 || root.height == 0) return
         val context = anchor.context
-        fun dp(v: Int) = (v * context.resources.displayMetrics.density).roundToInt()
-        val width = minOf(root.width - dp(32), dp(292))
-        val height = minOf(root.height - dp(100), dp(if (kind == SlotKind.MISHARE) 178 else 315))
-        if (width <= 0 || height <= 0) return
-        val rootPosition = IntArray(2).also(root::getLocationInWindow)
-        val position = IntArray(2).also(anchor::getLocationInWindow)
-        val x = (position[0] - rootPosition[0]).coerceIn(0, root.width - width)
-        val below = position[1] - rootPosition[1] + anchor.height + dp(5)
-        val y = (if (below + height <= root.height - dp(18)) below else position[1] - rootPosition[1] - height)
-            .coerceIn(0, root.height - height)
-        val layer = FrameLayout(context).apply {
-            elevation = dp(8).toFloat()
-            setOnClickListener { dismissDetailPopup() }
+        val width = minOf(overlay.overlayRoot.width, (anchor.width * 1.61f).roundToInt())
+        if (width <= 0) return
+        val rowHeight = (width * .172f).roundToInt().coerceAtLeast(1)
+        val pad = rowHeight / 6
+        val menu = FrameLayout(context).apply {
+            isClickable = true
+            setPadding(0, pad, 0, pad)
+            setOnLongClickListener {
+                if (invokeSlotLongClick(state, kind)) dismissExpandedOverlay(immediate = true)
+                true
+            }
         }
-        val panel = createExpandedGlassContainer(
-            context, anchor.javaClass.classLoader, false, dp(26).toFloat(), {}, {},
-        ).apply {
-            setOnTouchListener(null)
-            setOnLongClickListener(null)
-            setPadding(dp(10), dp(8), dp(10), dp(8))
+        val rows = overlay.saved?.get(kind).orEmpty()
+        val rowCount = if (kind == SlotKind.MISHARE) {
+            addMiShareOptions(menu, entry) ?: return
+            3
+        } else {
+            val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+            val settings = if (kind == SlotKind.WIFI) tr(context, "cc_wifi_settings_menu", "Wi-Fi 设置…")
+                else tr(context, "cc_bt_settings_menu", "蓝牙设置…")
+            fun add(label: String, checked: Boolean, action: () -> Unit) {
+                val row = TextView(context).apply {
+                    text = if (checked) "✓   $label" else label
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPaddingRelative(if (checked) pad * 3 else pad * 6, 0, pad, 0)
+                    setSingleLine()
+                    ellipsize = TextUtils.TruncateAt.END
+                    setTextColor(Color.WHITE)
+                    textSize = 16f
+                    setOnClickListener { action() }
+                    setOnLongClickListener { menu.performLongClick() }
+                }
+                column.addView(row, -1, rowHeight)
+            }
+            for (device in rows) add(device.name, device.connected) {
+                if (device.connected || runCatching(device.connect).getOrDefault(false)) dismissDetailPopup()
+                else menu.performLongClick()
+            }
+            add(settings, false) { menu.performLongClick() }
+            menu.addView(ScrollView(context).apply { addView(column) }, FrameLayout.LayoutParams(-1, -1))
+            (rows.size + 1).coerceAtMost(6)
         }
-        val release = if (kind == SlotKind.MISHARE) addMiShareOptions(panel, entry) else bindDeviceList(panel, entry)
-        if (release == null) return
-        detailPopup = ConnectivityDetailPopup(layer, kind, release)
-        layer.addView(panel, FrameLayout.LayoutParams(width, height).apply { leftMargin = x; topMargin = y })
-        root.addView(layer, FrameLayout.LayoutParams(-1, -1))
-        overlayChanged(root)
+        val morph = ConnectivityTileMorph(anchor, overlay.overlayRoot, menu, width, rowCount * rowHeight + pad * 2,
+            dismiss = { dismissDetailPopup() }, finished = { detailPopup = null })
+        detailPopup = morph
+        morph.open()
     }
 
     private fun addMiShareOptions(panel: FrameLayout, entry: BoundTileEntry): (() -> Unit)? {
@@ -2054,12 +2111,16 @@ internal class ControlCenterConnectivityWidgetHook(
         val service = method(tile.javaClass, "startMiShareService", 2)?.apply { isAccessible = true }
         val list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         val selected = (field(tile, "cachedSwitchStatus") as? Int) ?: 0
-        val options = listOf(1 to "switch_mode_sameaccount", 2 to "switch_mode_all", 0 to "switch_mode_close_os3")
+        val options = listOf(0 to "switch_mode_close_os3", 1 to "switch_mode_sameaccount", 2 to "switch_mode_all")
         for ((mode, name) in options) {
             val id = shareResources.getIdentifier(name, "string", "com.miui.mishare.connectivity")
             if (id == 0) return null
             val option = TextView(context).apply {
-                text = if (mode == 2) shareResources.getString(id, 10) else shareResources.getText(id)
+                val label = if (mode == 2) shareResources.getString(id, 10) else shareResources.getText(id)
+                text = android.text.SpannableStringBuilder(if (selected == mode) "✓" else "").apply {
+                    append("\t").append(label)
+                    setSpan(android.text.style.TabStopSpan.Standard((22 * resources.displayMetrics.density).roundToInt()), 0, length, 0)
+                }
                 gravity = Gravity.CENTER_VERTICAL
                 setTextColor(if (selected == mode) Color.WHITE else 0xD9FFFFFF.toInt())
                 setTypeface(null, if (selected == mode) Typeface.BOLD else Typeface.NORMAL)
@@ -2085,42 +2146,16 @@ internal class ControlCenterConnectivityWidgetHook(
         return {}
     }
 
-    private fun bindDeviceList(panel: FrameLayout, entry: BoundTileEntry): (() -> Unit)? {
-        val tile = entry.tile
-        val adapter = runCatching { call(tile, "getDetailAdapter") }.getOrNull() ?: return null
-        val showing = findField(tile.javaClass, "mShowingDetail") ?: return null
-        val wasShowing = showing.getBoolean(tile)
-        if (wasShowing) return null
-        val release: () -> Unit = {
-            showing.setBoolean(tile, false)
-            call(tile, "setDetailListening", false)
-        }
-        return runCatching {
-            showing.setBoolean(tile, true)
-            call(tile, "setDetailListening", true)
-            val context = (field(tile, "mContext") as? Context) ?: panel.context
-            val view = call(adapter, "createDetailView", context, null, panel) as? View
-                ?: error("SystemUI returned no connectivity detail")
-            panel.addView(view, FrameLayout.LayoutParams(-1, -1))
-            release
-        }.onFailure {
-            runCatching(release)
-            HookModuleLogger.log(module, Log.WARN, "HyperChanger", "Inline connectivity details unavailable", it)
-        }.getOrNull()
-    }
-
-    private fun dismissDetailPopup(): Boolean {
-        val popup = detailPopup ?: return false
-        detailPopup = null
-        (popup.layer.parent as? ViewGroup)?.removeView(popup.layer)
-        runCatching(popup.release)
-        overlayChanged(activeOverlay?.overlayRoot)
+    private fun dismissDetailPopup(immediate: Boolean = false): Boolean {
+        activeOverlay?.whenReady = null
+        val morph = detailPopup ?: return false
+        morph.close(immediate)
         return true
     }
 
     private fun dismissExpandedOverlay(immediate: Boolean) {
         val current = activeOverlay ?: return
-        dismissDetailPopup()
+        dismissDetailPopup(immediate = true)
         activeOverlay = null
         ControlCenterOverlayBackRouter.clearActiveOverlay(current)
         if (immediate) {
