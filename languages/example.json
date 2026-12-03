@@ -25,6 +25,8 @@
     "cc_open_connections": "展开快捷连接",
     "cc_connection_airplane": "飞行模式",
     "cc_connection_mishare": "小米互传",
+    "cc_wifi_settings_menu": "Wi-Fi 设置…",
+    "cc_bt_settings_menu": "蓝牙设置…",
     "cc_connection_wifi": "WLAN",
     "cc_connection_cell": "移动数据",
     "cc_connection_bluetooth": "蓝牙",

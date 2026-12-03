@@ -33,11 +33,13 @@ internal class ControlCenterHooks(
     private val controlCenterFocusModeHook by lazy { ControlCenterFocusModeHook(module, tr) }
     private val controlCenterMediaBigCoverHook by lazy { ControlCenterMediaBigCoverHook(module) }
 
-    fun onClosingPanel() = liquidGlass.onOpeningSettings()
-
-    fun onLiquidGlassPanelVisibility(controller: Any?, preferences: SharedPreferences, visible: Boolean) {
-        liquidGlass.onPanelVisibility(controller, preferences, visible)
+    fun onLiquidGlassPanelVisibility(
+        controller: Any?, preferences: SharedPreferences, visible: Boolean, animatingOut: Boolean = false,
+    ) {
+        liquidGlass.onPanelVisibility(controller, preferences, visible, animatingOut)
     }
+
+    fun onLiquidGlassPanelBlurChanged(controller: Any?) = liquidGlass.onPanelBlurChanged(controller)
 
     private var customTileHookInstalled = false
     private var customPluginTileHookInstalled = false
@@ -202,7 +204,15 @@ internal class ControlCenterHooks(
         val context = readContext(host) ?: applicationContext() ?: error("tile context unavailable")
         val state = invokeNoArgResult(host, "getState")?.javaClass?.getDeclaredConstructor()?.apply { isAccessible = true }?.newInstance() ?: error("tile state unavailable")
         val callbacks = mutableListOf<Any>()
-        fun refresh() {
+        var lastConfiguration: android.content.res.Configuration? = null
+        var lastLabel: String? = null
+        fun notifyState(callback: Any) {
+            runCatching {
+                callback.javaClass.methods.firstOrNull { it.name == "onStateChanged" && it.parameterCount == 1 }
+                    ?.invoke(callback, state)
+            }
+        }
+        fun refresh(initialCallback: Any? = null) {
             val connectivity = spec == CC_CONNECTIVITY_TILE_SPEC
             val gms = spec == "custom_GMS"
             val enabled = when {
@@ -214,6 +224,12 @@ internal class ControlCenterHooks(
                 connectivity -> tr(context, "cc_tile_connectivity", "快捷连接")
                 gms -> "Google 服务"
                 else -> "5G"
+            }
+            // PluginTile can request another refresh from onStateChanged. Its folder
+            // placeholder only changes with the label or resource configuration.
+            if (connectivity && label == lastLabel && context.resources.configuration == lastConfiguration) {
+                initialCallback?.let(::notifyState)
+                return
             }
             runCatching { state.javaClass.getField("spec").set(state, spec) }
             state.javaClass.getField("state").setInt(state, if (enabled) 2 else 1)
@@ -235,7 +251,11 @@ internal class ControlCenterHooks(
                 else -> loadTileDrawable(context, when (prefs.getInt(KEY_CONTROL_CENTER_5G_TILE_MODE, 1)) { 2 -> R.drawable.ic_control_center_5g_semibold; 3 -> R.drawable.ic_control_center_5g_black; 4 -> R.drawable.ic_control_center_5g_signal; else -> R.drawable.ic_control_center_5g_regular })
             }
             state.javaClass.getField("icon").set(state, iconClass.getConstructor(Drawable::class.java).newInstance(drawable))
-            callbacks.toList().forEach { cb -> runCatching { cb.javaClass.methods.firstOrNull { it.name == "onStateChanged" && it.parameterCount == 1 }?.invoke(cb, state) } }
+            if (connectivity) {
+                lastConfiguration = android.content.res.Configuration(context.resources.configuration)
+                lastLabel = label
+            }
+            callbacks.toList().forEach(::notifyState)
         }
         refresh()
         return Proxy.newProxyInstance(iface.classLoader, arrayOf(iface)) { proxy, method, args -> when (method.name) {
@@ -249,7 +269,7 @@ internal class ControlCenterHooks(
             // PluginTile calls this on every update and expects a fresh State.
             "newTileState" -> state.javaClass.getDeclaredConstructor().apply { isAccessible = true }.newInstance()
             "refreshState" -> { refresh(); null }
-            "addCallback" -> { args?.firstOrNull()?.let { if (it !in callbacks) callbacks += it }; refresh(); null }
+            "addCallback" -> { args?.firstOrNull()?.let { if (it !in callbacks) callbacks += it; refresh(it) }; null }
             "removeCallback" -> { args?.firstOrNull()?.let(callbacks::remove); null }
             "setListening" -> null
             "composeChangeAnnouncement" -> spec

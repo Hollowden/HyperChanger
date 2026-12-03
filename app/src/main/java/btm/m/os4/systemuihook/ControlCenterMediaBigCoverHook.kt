@@ -63,6 +63,7 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
     @Volatile private var immersiveCover = false
     @Volatile private var immersiveTextShadow = true
     @Volatile private var immersiveTextColorMode = CC_MEDIA_TEXT_COLOR_OFF
+    @Volatile private var referenceLayout = false
     @Volatile private var tileLayoutEnabled = false
     @Volatile private var tileLayoutHasProgress = false
 
@@ -156,6 +157,9 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
         var appliedColors: MediaCoverTextColors? = null
         var textColorAnimator: ValueAnimator? = null
         var textBarrier: View? = null
+        var detailsSkin: ReferenceMediaDetails? = null
+        var referenceWidth = 0
+        var volumeSkin: ReferenceVolumeSkin? = null
         var outputPill: LinearLayout? = null
         var outputPillIcon: ImageView? = null
         var outputPillLabel: TextView? = null
@@ -190,13 +194,7 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
     }
 
     private fun syncPreferenceState(preferences: SharedPreferences) {
-        val current = readControlCenterMediaBigCoverSettings(preferences)
-        enabled = current.enabled
-        immersiveCover = current.immersiveCover
-        immersiveTextShadow = current.immersiveTextShadow
-        immersiveTextColorMode = current.immersiveTextColorMode
-        tileLayoutEnabled = readCcTileLayoutSettings(preferences).enabled
-        tileLayoutHasProgress = readTileLayoutHasProgress(preferences)
+        updateMediaPreferences(preferences)
         if (preferenceListener != null) return
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (
@@ -208,13 +206,7 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
                 key == KEY_CC_TILE_LAYOUT_ENABLED ||
                 key == KEY_CC_TILE_LAYOUT
             ) {
-                val updated = readControlCenterMediaBigCoverSettings(preferences)
-                enabled = updated.enabled
-                immersiveCover = updated.immersiveCover
-                immersiveTextShadow = updated.immersiveTextShadow
-                immersiveTextColorMode = updated.immersiveTextColorMode
-                tileLayoutEnabled = readCcTileLayoutSettings(preferences).enabled
-                tileLayoutHasProgress = readTileLayoutHasProgress(preferences)
+                updateMediaPreferences(preferences)
                 mainHandler.post { refreshTrackedPanels() }
             }
         }
@@ -222,11 +214,17 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
         preferences.registerOnSharedPreferenceChangeListener(listener)
     }
 
-    private fun readTileLayoutHasProgress(preferences: SharedPreferences): Boolean {
-        val tileSettings = readCcTileLayoutSettings(preferences)
-        if (!tileSettings.enabled) return false
-        val media = tileSettings.tiles.firstOrNull { it.id == "media" } ?: return false
-        return media.w >= 2 && media.h >= 2 && (media.w >= 3 || media.h >= 3)
+    private fun updateMediaPreferences(preferences: SharedPreferences) {
+        val current = readControlCenterMediaBigCoverSettings(preferences)
+        val tiles = readCcTileLayoutSettings(preferences)
+        tileLayoutEnabled = tiles.enabled
+        referenceLayout = tiles.enabled && tiles.tiles.any { it.connectivity }
+        enabled = current.enabled || referenceLayout
+        immersiveCover = current.immersiveCover
+        immersiveTextShadow = current.immersiveTextShadow
+        immersiveTextColorMode = current.immersiveTextColorMode
+        val media = tiles.tiles.firstOrNull { it.id == "media" }
+        tileLayoutHasProgress = tiles.enabled && media != null && media.w >= 2 && media.h >= 2 && (media.w >= 3 || media.h >= 3)
     }
 
     internal fun bindExternalDetailContent(content: View, container: View) {
@@ -628,8 +626,25 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
 
     private fun recordMediaOverlay(player: View, host: ViewGroup): View? {
         if (player.width <= 0 || player.height <= 0 || !player.isHardwareAccelerated) return null
+        // View.draw(Canvas) records the contents, but bypasses the clip normally
+        // applied by the parent when it draws the player's RenderNode.
+        val clip = Outline()
+        if (player.clipToOutline) player.outlineProvider?.getOutline(player, clip)
+        if (clip.isEmpty || !clip.canClip() || clip.radius == 0f) {
+            val face = find(player, "media_panel_bg") ?: player
+            face.outlineProvider?.getOutline(face, clip)
+            val bounds = Rect()
+            val radius = if (clip.getRect(bounds) && clip.radius > 0f) clip.radius else {
+                (face.background as? GradientDrawable)?.cornerRadius?.takeIf { it > 0f }
+                    ?: dimen(player.context, "detail_panel_background_corner_radius",
+                        (36f * player.resources.displayMetrics.density).roundToInt()).toFloat()
+            }
+            clip.setRoundRect(0, 0, player.width, player.height, radius)
+        }
         val frame = RenderNode("ControlCenterMediaReturn").apply {
             setPosition(0, 0, player.width, player.height)
+            setOutline(clip)
+            clipToOutline = true
             val canvas = beginRecording(player.width, player.height)
             try {
                 player.draw(canvas)
@@ -698,8 +713,8 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
     }
 
     private fun resetAnimatedViewStates(delegate: Any, state: PanelState, expanded: Boolean) {
-        val toTitleSize = (call(delegate, "getToTitleFontSize") as? Float) ?: 0f
-        val toSubSize = (call(delegate, "getToSubtitleFontSize") as? Float) ?: 0f
+        val toTitleSize = if (state.referenceWidth > 0) state.referenceWidth * 47f / 980f else (call(delegate, "getToTitleFontSize") as? Float) ?: 0f
+        val toSubSize = if (state.referenceWidth > 0) state.referenceWidth * 45f / 980f else (call(delegate, "getToSubtitleFontSize") as? Float) ?: 0f
         val toNoPlaySize = (call(delegate, "getToNoPlayFontSize") as? Float) ?: 0f
 
         (call(delegate, "getTitleView") as? TextView)?.let { tv ->
@@ -948,7 +963,7 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
         val toTitle = call(animValue, "getToTitle")
         val fromTitle = call(animValue, "getFromTitle")
         if (titleView != null && toTitle != null && fromTitle != null) {
-            val toFontPx = (call(delegate, "getToTitleFontSize") as? Float) ?: titleView.textSize
+            val toFontPx = if (state.referenceWidth > 0) state.referenceWidth * 47f / 980f else (call(delegate, "getToTitleFontSize") as? Float) ?: titleView.textSize
             val fromFontPx = transition?.fromTitleFontPx?.takeIf { it > 0f }
                 ?: (call(delegate, "getFromTitleFontSize") as? Float) ?: toFontPx
             morphTextView(
@@ -976,7 +991,7 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
         val toSubtitle = call(animValue, "getToSubtitle")
         val fromArtist = call(animValue, "getFromArtist")
         if (subtitleView != null && toSubtitle != null && fromArtist != null) {
-            val toFontPx = (call(delegate, "getToSubtitleFontSize") as? Float) ?: subtitleView.textSize
+            val toFontPx = if (state.referenceWidth > 0) state.referenceWidth * 45f / 980f else (call(delegate, "getToSubtitleFontSize") as? Float) ?: subtitleView.textSize
             val fromFontPx = transition?.fromArtistFontPx?.takeIf { it > 0f }
                 ?: (call(delegate, "getFromSubtitleFontSize") as? Float) ?: toFontPx
             val fallbackTop = titleView?.bottom?.toFloat() ?: (curCoverT + curCoverH)
@@ -1431,7 +1446,20 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
         val d = metricContext.resources.displayMetrics.density
         fun dp(value: Int) = (value * d).roundToInt()
 
-        val cardWidth = resolveCardWidthPx(content, header, state)
+        val container = state.containerRef?.get()
+        val cardWidth = if (referenceLayout && container != null) {
+            val display = container.resources.displayMetrics
+            minOf(display.widthPixels * 0.812f, display.heightPixels * 0.53f).roundToInt().also { width ->
+                container.layoutParams?.let { lp ->
+                    if (lp.width != width) {
+                        lp.width = width
+                        container.layoutParams = lp
+                    }
+                }
+            }
+        } else resolveCardWidthPx(content, header, state)
+        // Coordinates in the portrait reference are relative to the 980px-wide player.
+        fun reference(px: Int) = (cardWidth * px / 980f).roundToInt()
 
         // MediaPanelDelegate adds contentView to mediaContent (a horizontal LinearLayout) with
         // default WRAP_CONTENT width. Without the explicit card width, hiding RecyclerView causes
@@ -1457,11 +1485,19 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
 
         val stockMaxHeight = dimen(metricContext, "control_center_detail_max_height", dp(500))
         val maxCardHeight = computeBigCoverMaxHeight(metricContext, stockMaxHeight)
-        val basePad = dp(20)
+        val basePad = if (referenceLayout) reference(75) else dp(20)
         val tvExtra = if (tvController?.visibility == View.VISIBLE) dp(58) else 0
-        val useImmersive = immersiveCover
+        val useImmersive = immersiveCover && !referenceLayout
         val cardRadius = dimen(metricContext, "detail_panel_background_corner_radius", dp(36))
-        val bottomPad = dp(18)
+        val bottomPad = if (referenceLayout) reference(74) else dp(18)
+
+        if (!referenceLayout || state.referenceWidth != cardWidth) {
+            state.detailsSkin?.restore()
+            state.detailsSkin = null
+            state.referenceWidth = if (referenceLayout) cardWidth else 0
+            state.volumeSkin?.restore()
+            state.volumeSkin = null
+        }
 
         val coverSize: Int
         val sidePad: Int
@@ -1494,17 +1530,17 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
             state.immersiveApplied = true
         } else {
             clearImmersiveEffects(header, state)
-            val nonCoverBudget = dp(288) + tvExtra
+            val nonCoverBudget = (if (referenceLayout) reference(915) else dp(288)) + tvExtra
             val maxCoverByHeight = (maxCardHeight - nonCoverBudget).coerceAtLeast(dp(160))
             val maxCoverByWidth = (cardWidth - basePad * 2).coerceAtLeast(dp(160))
             coverSize = minOf(maxCoverByWidth, maxCoverByHeight)
             sidePad = ((cardWidth - coverSize) / 2).coerceAtLeast(dp(16))
             contentSideMargin = 0
-            val topPad = sidePad.coerceAtMost(dp(22))
+            val topPad = if (referenceLayout) basePad else sidePad.coerceAtMost(dp(22))
             header.setPaddingRelative(sidePad, topPad, sidePad, bottomPad)
 
             // Concentric rounded cover corners matching the outer card corner radius.
-            val coverRadius = (cardRadius - sidePad).coerceIn(dp(14), dp(22)).toFloat()
+            val coverRadius = if (referenceLayout) reference(30).toFloat() else (cardRadius - sidePad).coerceIn(dp(14), dp(22)).toFloat()
             call(header, "setCoverRadius", coverRadius)
             coverParent.clipToOutline = true
             cover.clipToOutline = true
@@ -1567,7 +1603,7 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
 
         val titleTopToTop = if (useImmersive) coverParent.id else UNSET
         val titleTopToBottom = if (useImmersive) UNSET else coverParent.id
-        val titleTopMargin = if (useImmersive) (coverSize * 0.78f).roundToInt() else dp(16)
+        val titleTopMargin = if (useImmersive) (coverSize * 0.78f).roundToInt() else if (referenceLayout) reference(63) else dp(16)
         val showShadow = useImmersive && immersiveTextShadow
 
         title?.let {
@@ -1673,7 +1709,7 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
 
         val actionSize = dimen(context, "miplay_detail_header_action_size", dp(44))
         val controlsAnchor = progressContainer?.id ?: progressAnchor
-        val controlsInset = contentSideMargin + dp(28)
+        val controlsInset = contentSideMargin + if (referenceLayout) (reference(216) - actionSize / 2).coerceAtLeast(0) else dp(28)
 
         audioContainer?.let {
             setConstraint(
@@ -1719,7 +1755,7 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
             (volume.layoutParams as? ViewGroup.MarginLayoutParams)?.let { lp ->
                 lp.width = ViewGroup.LayoutParams.MATCH_PARENT
                 lp.height = dimen(context, "miplay_detail_header_volume_bar_height", dp(28))
-                lp.topMargin = dp(16)
+                lp.topMargin = if (referenceLayout) reference(68) else dp(16)
                 lp.marginStart = contentSideMargin
                 lp.marginEnd = contentSideMargin
                 volume.layoutParams = lp
@@ -1728,7 +1764,8 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
 
         val pill = ensureOutputPill(content, header, state)
         (pill.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
-            lp.topMargin = dp(16)
+            lp.topMargin = if (referenceLayout) reference(32) else dp(16)
+            if (referenceLayout) lp.height = reference(98)
             pill.layoutParams = lp
         }
         pill.visibility = View.VISIBLE
@@ -1749,6 +1786,22 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
             )
         } else {
             restoreStockTextColors(header, state)
+            if (referenceLayout) {
+                title?.setTextColor(android.graphics.Color.WHITE)
+                subtitle?.setTextColor(0x99FFFFFF.toInt())
+                title?.setTextSize(TypedValue.COMPLEX_UNIT_PX, reference(47).toFloat())
+                subtitle?.setTextSize(TypedValue.COMPLEX_UNIT_PX, reference(45).toFloat())
+                if (state.detailsSkin == null) {
+                    state.detailsSkin = ReferenceMediaDetails(
+                        find(header, "media_elapsed_time") as? TextView, find(header, "media_total_time") as? TextView,
+                        find(header, "prev") as? ImageView, find(header, "next") as? ImageView, cardWidth,
+                    )
+                }
+                val slider = find(header, "volume_row_slider") as? android.widget.SeekBar
+                if (slider != null && state.volumeSkin == null) {
+                    state.volumeSkin = ReferenceVolumeSkin(slider, find(header, "volume_row_icon"), cardWidth)
+                }
+            }
         }
 
         metaInfo.requestLayout()
@@ -1804,6 +1857,11 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
 
     private fun restoreStockViewsOnly(content: View, header: ViewGroup, state: PanelState) {
         clearImmersiveEffects(header, state)
+        state.detailsSkin?.restore()
+        state.detailsSkin = null
+        state.referenceWidth = 0
+        state.volumeSkin?.restore()
+        state.volumeSkin = null
         val stock = state.stock
         val context = header.context
         header.layoutParams?.let { lp ->
@@ -2243,7 +2301,7 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
 
     private fun computeBigCoverMaxHeight(context: Context, stockMaxHeight: Int): Int {
         val metrics = context.resources.displayMetrics
-        val desired = (632f * metrics.density).roundToInt()
+        val desired = if (referenceLayout) (metrics.widthPixels * 1.49f).roundToInt() else (632f * metrics.density).roundToInt()
         val screenCap = (metrics.heightPixels * 0.80f).roundToInt()
         return maxOf(stockMaxHeight, minOf(desired, screenCap))
     }

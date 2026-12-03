@@ -30,6 +30,7 @@ import android.view.Display
 import android.view.SurfaceControl
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.view.ViewTreeObserver
 import android.widget.ImageView
 import android.widget.TextView
@@ -53,6 +54,7 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
     private val backgrounds = ControlCenterGlassBackgrounds(module)
     private var preferences: SharedPreferences? = null
     private var expanded = false
+    private var closing = false
     private var suspendCaptureUntil = 0L
 
     fun onOpeningSettings() {
@@ -118,6 +120,26 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
         }.onFailure { HookModuleLogger.log(module, Log.WARN, TAG, "Notification glass unavailable", it) }
     }
 
+    fun bindVolumeDialog(view: ViewGroup, prefs: SharedPreferences) {
+        if (!volumePanelUsesGlobalGlass(prefs)) return
+        observe(prefs)
+        val listener = object : View.OnAttachStateChangeListener {
+            var panel: PanelSession? = null
+            override fun onViewAttachedToWindow(v: View) {
+                // Embedded volume columns share the control center's captured scene.
+                if (generateSequence(v.parent as? View) { it.parent as? View }
+                        .any { it.resourceNamed("secondary_container_parent") }) return
+                panel = PanelSession(view, view, volumeDialog = true).also { it.setActive(true) }
+            }
+            override fun onViewDetachedFromWindow(v: View) {
+                panel?.dispose()
+                panel = null
+            }
+        }
+        view.addOnAttachStateChangeListener(listener)
+        if (view.isAttachedToWindow) listener.onViewAttachedToWindow(view)
+    }
+
     private fun observeWallpaperDim(loader: ClassLoader) {
         // HyperOS dimming uses the wallpaper transaction for regular wallpapers and
         // ViewRootImpl for depth wallpapers. Record either without changing its animation.
@@ -146,16 +168,18 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
         session?.onGlobalLayout()
     }
 
-    fun onPanelVisibility(controller: Any?, prefs: SharedPreferences, visible: Boolean) {
+    fun onPanelVisibility(controller: Any?, prefs: SharedPreferences, visible: Boolean, animatingOut: Boolean) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            handler.post { onPanelVisibility(controller, prefs, visible) }
+            handler.post { onPanelVisibility(controller, prefs, visible, animatingOut) }
             return
         }
         if (!visible && session?.let { it.owner !== controller } == true) return
         val samePreferences = preferences === prefs
-        if (samePreferences && expanded == visible && (!visible || session?.owner === controller)) return
+        if (samePreferences && expanded == visible && closing == animatingOut &&
+            (!visible || session?.owner === controller)) return
         observe(prefs)
         expanded = visible
+        closing = animatingOut
         if (visible && session?.owner !== controller && controller != null) {
             val root = runCatching { Xp.callMethod(controller, "getView") as? ViewGroup }.getOrNull()
             if (root?.javaClass?.name == PANEL_ROOT) {
@@ -164,6 +188,11 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
             }
         }
         updateSession()
+        session?.onPanelVisibilityChanged()
+    }
+
+    fun onPanelBlurChanged(controller: Any?) {
+        if (closing) session?.takeIf { it.owner === controller }?.invalidatePanel()
     }
 
     private fun updateSession() {
@@ -195,7 +224,7 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
     ) {
         NOTIFICATION(24f), NOTIFICATION_MEDIA(24f), SHADE_FACE(22f),
         LOCKSCREEN_FACE(Float.POSITIVE_INFINITY),
-        SECONDARY(26f), FOLDER(22f),
+        VOLUME_TRACK(24f), SECONDARY(26f), FOLDER(22f),
         CARD(26f, true),
         MEDIA(26f, true),
         SLIDER(24f),
@@ -204,7 +233,7 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
         DEVICE(22f, true),
     }
 
-    private inner class PanelSession(val owner: Any, private val root: ViewGroup, private val notifications: Boolean = false) :
+    private inner class PanelSession(val owner: Any, private val root: ViewGroup, private val notifications: Boolean = false, private val volumeDialog: Boolean = false) :
         View.OnAttachStateChangeListener, ViewTreeObserver.OnPreDrawListener,
         ViewTreeObserver.OnGlobalLayoutListener {
         private val layers = LinkedHashMap<View, GlassSurface>()
@@ -213,7 +242,9 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
         private val windowOrigin = IntArray(2)
         private val viewport = Rect()
         private val requestedCrop = Rect()
-        private val sceneBackground = if (notifications) null else ControlCenterSceneBackground(backgrounds)
+        private val controlPanel = !notifications && !volumeDialog
+        private val sceneBackground = if (controlPanel) ControlCenterSceneBackground(backgrounds) else null
+        private val detailBackground = if (controlPanel) ControlCenterSceneBackground(backgrounds) else null
         private var panelHost: ViewGroup? = null
         private var panelBackground: View? = null
         private var secondaryHost: ViewGroup? = null
@@ -239,7 +270,12 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
         private var panelBitmapCrop: Rect? = null
         private var needsPanel = false
         private var secondaryShowing = false
-        private val holdSecondaryFrame get() = !notifications && secondaryShowing && panelBitmap != null
+        private val closingPanel get() = controlPanel && closing && !secondaryShowing
+        private val holdSecondaryFrame get() = !notifications && secondaryShowing &&
+            panelBitmapCrop == viewport && panelBitmap != null &&
+            (!needsBlur || backdrop?.crop?.contains(requestedCrop) == true) &&
+            (!needsClear || sharpBackdrop?.crop?.contains(requestedCrop) == true) &&
+            Xp.tryCallNoArgMethod(owner, "getAppearance") == true
         private var warmingFromNotifications = false
         private var preparedFromNotifications = false
         private var switchingShade = false
@@ -260,6 +296,23 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
             if (active == value) return
             active = value
             if (value) listen() else stop()
+        }
+
+        fun invalidatePanel() {
+            if (active) root.postInvalidateOnAnimation()
+        }
+
+        fun onPanelVisibilityChanged() {
+            if (!active) return
+            if (closingPanel) {
+                // Keep the current frame drawable through the exit, but retire pending updates.
+                generation++
+                pending = false
+                handler.removeCallbacks(captureFrame)
+            } else if (!expanded && secondaryHost?.isShown != true && folderOverlay?.isShown != true && !switchingShade && !warmingFromNotifications) {
+                clear()
+            }
+            invalidatePanel()
         }
 
         fun dispose() {
@@ -289,9 +342,7 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
 
         override fun onPreDraw(): Boolean {
             refresh()
-            if (root.display?.state == Display.STATE_ON && root.windowVisibility == View.VISIBLE &&
-                !pending && !switchingShade && !holdSecondaryFrame && !requestedCrop.isEmpty && !hasReusableFrame() &&
-                !handler.hasCallbacks(captureFrame)) {
+            if (!pending && !hasReusableFrame() && !handler.hasCallbacks(captureFrame) && canCapture()) {
                 handler.post(captureFrame)
             }
             return true
@@ -320,15 +371,16 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
                 return
             }
             val windowRoot = root.rootView
-            if (!notifications && (panelHost == null || panelHost?.rootView !== windowRoot)) {
+            if (controlPanel && (panelHost == null || panelHost?.rootView !== windowRoot)) {
                 panelHost = generateSequence(root.parent as? ViewGroup) { it.parent as? ViewGroup }
                     .firstOrNull { it.resourceNamed("control_center_container") }
                 panelBackground = panelHost?.directShadeBackground()
                 secondaryHost = panelHost?.findNamedGroup("secondary_container_parent")
                 secondaryBackground = secondaryHost?.directShadeBackground()
             }
-            val folderVisible = !notifications && folderOverlay?.let { it.rootView === windowRoot && it.isShown } == true
-            val secondaryVisible = !notifications && secondaryHost?.isShown == true
+            val folderVisible = controlPanel && folderOverlay?.let { it.rootView === windowRoot && it.isShown } == true
+            val secondaryVisible = controlPanel && secondaryHost?.isShown == true
+            if (secondaryShowing != (folderVisible || secondaryVisible)) dirty = true
             secondaryShowing = folderVisible || secondaryVisible
             if (display.displayId != lastDisplay || display.rotation != lastRotation ||
                 locked != onLockscreen || lastWallpaperGeneration != wallpaperGeneration) {
@@ -340,9 +392,9 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
             }
             val viewportView = if (notifications && (locked || lockscreenFaces.isNotEmpty())) windowRoot
                 else if (notifications) root else panelHost ?: root
-            val notificationCover = if (!notifications) ShadeLayer.iosHorizontalWallpaperCover() else 0f
-            val switching = !notifications && ShadeLayer.isShadeSwitching()
-            val warm = !notifications && !switching && ShadeLayer.iosNotificationPanelEnabled() &&
+            val notificationCover = if (controlPanel) ShadeLayer.iosHorizontalWallpaperCover() else 0f
+            val switching = controlPanel && ShadeLayer.isShadeSwitching()
+            val warm = controlPanel && !switching && ShadeLayer.iosNotificationPanelEnabled() &&
                 ShadeLayer.iosProgress() >= .999f && ShadeLayer.iosSwitchFraction() >= .999f
             if (switchingShade != switching || warmingFromNotifications != warm) {
                 // A capture queued for one page must not publish pixels after ownership changes.
@@ -354,8 +406,9 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
                 switchingShade = switching
                 warmingFromNotifications = warm
             }
-            if (!notifications && (!(expanded && root.isShown || folderVisible || secondaryVisible ||
-                        switching || warm) || editing())) {
+            // The folder is a sibling of the main panel, which becomes INVISIBLE after its fade.
+            val panelVisible = secondaryShowing || ((expanded || closingPanel) && root.isShown)
+            if ((volumeDialog && !root.isShown) || (controlPanel && (!(panelVisible || switching || warm) || editing()))) {
                 if (hasSceneState()) clear()
                 return
             }
@@ -391,20 +444,30 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
             needsClear = false
             needsBlur = false
             needsPanel = false
-            val backgroundView = if (secondaryVisible && secondaryBackground?.isShown == true) secondaryBackground else panelBackground
-            if (backgroundView != null && backgroundView.isShown) {
+            val backgroundView = panelBackground?.takeIf { it.isShown }
+            val detailView = secondaryBackground?.takeIf { secondaryVisible && it.isShown }
+            if (backgroundView != null || detailView != null) {
                 requestedCrop.set(viewport)
                 needsPanel = true
-                val progress = if (folderVisible || secondaryVisible) 1f else {
-                    val height = Xp.tryCallNoArgMethod(owner, "getExpandHeight") as? Float
-                    val threshold = Xp.tryCallNoArgMethod(owner, "getExpandThresh") as? Float
-                    if (height == null || threshold == null || threshold <= 0f) 1f else height / threshold
+                val progress = when {
+                    // The ROM resets expandHeight before the actual compositor fade starts.
+                    closingPanel -> (Xp.tryCallNoArgMethod(owner, "getBlurRatio") as? Number)?.toFloat() ?: 0f
+                    folderVisible || secondaryVisible -> 1f
+                    else -> {
+                        val height = (Xp.tryCallNoArgMethod(owner, "getExpandHeight") as? Number)?.toFloat()
+                        val threshold = (Xp.tryCallNoArgMethod(owner, "getExpandThresh") as? Number)?.toFloat()
+                        if (height == null || threshold == null || threshold <= 0f) 1f else height / threshold
+                    }
                 }
                 try {
-                    sceneBackground?.update(backgroundView, panelBitmap?.takeIf { panelBitmapCrop == viewport },
-                        progress, notificationCover)
+                    val frame = panelBitmap?.takeIf { panelBitmapCrop == viewport }
+                    sceneBackground?.update(backgroundView, frame, progress, notificationCover)
+                    detailBackground?.update(detailView, frame, progress, notificationCover)
                 } catch (e: Exception) { onRendererFailure(e) }
-            } else sceneBackground?.update(null, null, 0f)
+            } else {
+                sceneBackground?.update(null, null, 0f)
+                detailBackground?.update(null, null, 0f)
+            }
             // Warm the notification wallpaper while the adjacent page is showing. Geometry and
             // ownership stay registered across the swipe, even at a transient zero parent alpha.
             if (notifications && expanded && image != null) {
@@ -423,6 +486,7 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
                     view.width > 0 && view.height > 0
                 if ((visible || groupBackground) && view.isAttachedToWindow && view.rootView === windowRoot) {
                     val style = styles.getValue(when {
+                        layer.surface == Surface.VOLUME_TRACK -> SoftGlassSlot.VOLUME_PANEL
                         view is FixedGlassFace -> view.slot
                         layer.surface == Surface.LOCKSCREEN_FACE -> lockscreenFaces[view] ?: SoftGlassSlot.LOCKSCREEN_SHORTCUT
                         notifications && locked -> SoftGlassSlot.LOCKSCREEN_ROWS
@@ -502,7 +566,13 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
             val targets = LinkedHashMap<View, Surface>()
             fun visit(view: View) {
                 if (view.visibility == View.GONE && (!notifications || !locked)) return
-                val surface = if (notifications) {
+                val surface = if (controlPanel && view.resourceNamed("blur_frame") &&
+                    view.javaClass.name == "com.android.systemui.miui.volume.widget.ExpandBlurFrameLayout") {
+                    Surface.SECONDARY
+                } else if (!notifications && view.resourceNamed("volume_column_view") &&
+                    view.javaClass.name == "com.android.systemui.miui.volume.RoundRectFrameLayout") {
+                    Surface.VOLUME_TRACK
+                } else if (volumeDialog) null else if (notifications) {
                     when {
                         view is FixedGlassFace && view.fixedGlassEnabled -> Surface.SHADE_FACE
                         view.javaClass.name == NOTIFICATION_BACKGROUND -> Surface.NOTIFICATION
@@ -531,7 +601,7 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
                             (view.parent as? View)?.javaClass?.name?.startsWith("miui.systemui.controlcenter.widget.") == true ->
                             Surface.SECONDARY
                         view.tag == PLUS_BACKGROUND_TAG || view.tag == POWER_BACKGROUND_TAG -> Surface.BUTTON
-                        view.resourceNamed("progress_bg") && hasSliderParent(view) -> Surface.SLIDER
+                        view.resourceNamed("toggle_slider_inner") && hasSliderParent(view) -> Surface.SLIDER
                         view is TextView && view.resourceNamed("text") &&
                             generateSequence(view.parent as? View) { it.parent as? View }
                                 .take(2).any { it.resourceNamed("qs_customize_button") } -> Surface.BUTTON
@@ -563,7 +633,7 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
                 }
             }
             if (!notifications && secondaryHost?.isShown == true) secondaryHost?.let(::visit)
-            if (!notifications) folderOverlay?.takeIf { it.rootView === root.rootView }?.let(::visit)
+            if (controlPanel) folderOverlay?.takeIf { it.rootView === root.rootView }?.let(::visit)
             val iterator = layers.entries.iterator()
             while (iterator.hasNext()) {
                 val (view, layer) = iterator.next()
@@ -595,12 +665,12 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
 
         private fun canCapture() = active && !rendererFailed && !requestedCrop.isEmpty &&
             root.display?.state == Display.STATE_ON && root.windowVisibility == View.VISIBLE &&
-            !holdSecondaryFrame && (notifications || !ShadeLayer.isShadeSwitching())
+            !closingPanel && !holdSecondaryFrame && (!controlPanel || !ShadeLayer.isShadeSwitching())
 
         private fun capture() {
             if (!canCapture() || pending || hasReusableFrame()) return
             val now = SystemClock.uptimeMillis()
-            val interactive = !notifications && !warmingFromNotifications && panelBitmap != null &&
+            val interactive = controlPanel && !warmingFromNotifications && panelBitmap != null &&
                 Xp.tryCallNoArgMethod(owner, "getAppearance") == false
             val interval = if (lastCapture == Long.MIN_VALUE) 0L else FRAME_INTERVAL_MS
             val notBefore = maxOf(suspendCaptureUntil,
@@ -631,7 +701,7 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
             pending = true
             val complete: (Bitmap?) -> Unit = complete@{ bitmap ->
                 if (requestGeneration != generation || !active || rendererFailed ||
-                    (!notifications && ShadeLayer.isShadeSwitching()) ||
+                    closingPanel || (controlPanel && ShadeLayer.isShadeSwitching()) ||
                     root.display?.rotation != lastRotation || wasLocked != (keyguard?.isKeyguardLocked == true) ||
                     (wasLocked && wallpaperGeneration != Main.wallpaperGeneration())) {
                     bitmap?.recycle()
@@ -693,6 +763,7 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
 
         private fun clear() {
             sceneBackground?.update(null, null, 0f)
+            detailBackground?.update(null, null, 0f)
             artwork = null
             artworkDrawable = null
             sourceChanged = true
@@ -768,9 +839,28 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
         val usesScene get() = solidSelection == 0f
         private var levelTop = NO_LEVEL
         private val levelView = if (surface == Surface.SLIDER) sliderPart(view, "progress") else null
+        private val sliderInput = if (surface == Surface.SLIDER)
+            sliderPart(view, "slider") as? android.widget.SeekBar else null
+        private val nativeTrackFaces = when (surface) {
+            Surface.SLIDER -> listOfNotNull(sliderPart(view, "progress_bg"), sliderPart(view, "bionics_progress_bg"))
+            Surface.VOLUME_TRACK -> (view.parent as? ViewGroup)?.let { column ->
+                (0 until column.childCount).map(column::getChildAt).filter {
+                    it.resourceNamed("volume_column_slider_bg_glass") || it.resourceNamed("volume_column_slider_bg_blend")
+                } + column
+            }.orEmpty()
+            else -> emptyList()
+        }
         private val levelScreen = IntArray(2)
         private val levelOutline = Outline()
         private val levelRect = Rect()
+        private val volumeClips = if (surface == Surface.VOLUME_TRACK) {
+            val column = view.parent as? ViewGroup
+            val seekBar = column?.let { parent ->
+                (0 until parent.childCount).asSequence().map(parent::getChildAt)
+                    .firstOrNull { it.resourceNamed("volume_column_slider") }
+            }
+            listOfNotNull(view, seekBar).map(::VolumeTrackClip)
+        } else emptyList()
         private var levelClaimed = false
         private val matrix = Matrix()
         private val points = FloatArray(6)
@@ -840,7 +930,7 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
             val density = view.resources.displayMetrics.density
             outline.setEmpty()
             runCatching { view.outlineProvider?.getOutline(view, outline) }
-            val rounded = outline.getRect(outlineRect) && !outlineRect.isEmpty && outline.radius > 0f
+            val rounded = surface != Surface.VOLUME_TRACK && outline.getRect(outlineRect) && !outlineRect.isEmpty && outline.radius > 0f
             var left = (if (rounded) outlineRect.left else 0).toFloat()
             var top = (if (rounded) outlineRect.top else 0).toFloat()
             var right = (if (rounded) outlineRect.right else width).toFloat()
@@ -860,7 +950,7 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
                 top = cy - halfShortSide
                 bottom = cy + halfShortSide
                 halfShortSide
-            } else if (surface == Surface.SLIDER || dnd) {
+            } else if (surface == Surface.SLIDER || surface == Surface.VOLUME_TRACK || dnd) {
                 halfShortSide
             } else if (surface == Surface.CARD || surface == Surface.MEDIA) {
                 // The 419 px reference card has a 97 px continuous corner. Cap the
@@ -928,10 +1018,15 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
 
         private fun measureLevelTop(): Float {
             val level = levelView ?: return NO_LEVEL
-            if (!level.isShown || level.height <= 0 || level.alpha <= 0f) return NO_LEVEL
+            fun currentInputTop(): Float {
+                val input = sliderInput ?: return NO_LEVEL
+                val range = input.max - input.min
+                return if (range > 0) view.height * (1f - (input.progress - input.min).toFloat() / range) else NO_LEVEL
+            }
+            if (!level.isShown || level.height <= 0 || level.alpha <= 0f) return currentInputTop()
             levelOutline.setEmpty()
             runCatching { level.outlineProvider?.getOutline(level, levelOutline) }
-            if (!levelOutline.getRect(levelRect) || levelRect.height() <= 0) return NO_LEVEL
+            if (!levelOutline.getRect(levelRect) || levelRect.height() <= 0) return currentInputTop()
             level.getLocationOnScreen(levelScreen)
             val scaleY = (points[5] - points[1]).coerceAtLeast(0.25f)
             return (levelScreen[1] - screen[1]) / scaleY + levelRect.top
@@ -966,6 +1061,8 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
             texture = value
             uniformsDirty = true
             if (value == null) {
+                volumeClips.forEach { it.release() }
+                nativeTrackFaces.forEach(backgrounds::release)
                 backgrounds.release(view)
                 syncCardForeground(false, false, offTint)
                 syncLevel()
@@ -974,6 +1071,8 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
             } else if (!shape.isEmpty && !rendererFailed) {
                 try {
                     backgrounds.claim(view, replaceImage, foreground, if (surface == Surface.NOTIFICATION) ::drawNotification else null, render)
+                    volumeClips.forEach { it.apply() }
+                    nativeTrackFaces.forEach { backgrounds.claim(it, false) { true } }
                     syncCardForeground(true, !usesScene, currentTint ?: offTint)
                     syncLevel()
                     view.invalidate()
@@ -1074,7 +1173,34 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
         }.getOrNull()
     }
 
+    private class VolumeTrackClip(private val view: View) {
+        private var previous: ViewOutlineProvider? = null
+        private var wasClipped = false
+
+        fun apply() {
+            if (view.outlineProvider === volumeTrackOutline) return
+            previous = view.outlineProvider
+            wasClipped = view.clipToOutline
+            view.outlineProvider = volumeTrackOutline
+            view.clipToOutline = true
+        }
+
+        fun release() {
+            if (view.outlineProvider !== volumeTrackOutline) return
+            view.outlineProvider = previous
+            view.clipToOutline = wasClipped
+            previous = null
+        }
+    }
+
     private companion object {
+        // Clip the vendor's animated progress child at the same capsule as the shader.
+        private val volumeTrackOutline = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) {
+                outline.setRoundRect(0, 0, view.width, view.height,
+                    glassTrackRadius(view.width.toFloat(), view.height.toFloat()))
+            }
+        }
         val SHADE_SURFACES = setOf(Surface.SHADE_FACE, Surface.NOTIFICATION, Surface.NOTIFICATION_MEDIA, Surface.LOCKSCREEN_FACE)
         private val CONTROL_SLOTS = arrayOf(SoftGlassSlot.CONTROL_CENTER, SoftGlassSlot.CONTROL_CENTER_TOP_BUTTONS)
         val SHADE_SLOTS = arrayOf(SoftGlassSlot.NOTIFICATION_CENTER, SoftGlassSlot.CLEAR_BUTTON)
