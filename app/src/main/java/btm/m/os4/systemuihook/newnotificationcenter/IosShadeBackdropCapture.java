@@ -37,6 +37,10 @@ public final class IosShadeBackdropCapture {
     private IosShadeBackdropCapture() {}
 
     static void request(ViewGroup root, int top, int bottom, Consumer<Bitmap> callback) {
+        request(root, top, bottom, 1f, callback);
+    }
+
+    static void request(ViewGroup root, int top, int bottom, float scale, Consumer<Bitmap> callback) {
         Rect crop;
         try {
             int[] location = new int[2];
@@ -48,7 +52,7 @@ public final class IosShadeBackdropCapture {
             callback.accept(null);
             return;
         }
-        request(root, crop, 1f, null, callback);
+        request(root, crop, scale, null, callback);
     }
 
     /** Captures a screen-space crop behind the shared notification/control-center window. */

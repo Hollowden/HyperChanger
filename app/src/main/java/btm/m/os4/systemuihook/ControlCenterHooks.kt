@@ -30,7 +30,7 @@ internal class ControlCenterHooks(
     private val controlCenterClockHook by lazy { ControlCenterClockHook(module) }
     private val connectivity by lazy { ControlCenterConnectivityWidgetHook(module, tr, liquidGlass::setFolderOverlay, liquidGlass::onOpeningSettings) }
     private val controlCenterTileLayoutHook by lazy { ControlCenterTileLayoutHook(module, connectivity::bindConnectivityCard) }
-    private val controlCenterFocusModeHook by lazy { ControlCenterFocusModeHook(module, tr) }
+    private val controlCenterFocusModeHook by lazy { ControlCenterFocusModeHook(module) }
     private val controlCenterMediaBigCoverHook by lazy { ControlCenterMediaBigCoverHook(module) }
 
     fun onLiquidGlassPanelVisibility(

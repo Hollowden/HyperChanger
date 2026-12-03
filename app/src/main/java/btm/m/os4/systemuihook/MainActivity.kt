@@ -345,7 +345,9 @@ private fun defaultModulePresetFileName(): String {
 }
 
 private enum class PageId {
-    MODULE_SAFETY, MODULE_LOGS, ENVIRONMENT_DETECTION,
+    MODULE_SAFETY,
+    MODULE_LOGS,
+    ENVIRONMENT_DETECTION,
     SHADE,
     SHADE_SOFT_GLASS,
     SHADE_CLEAR_FROST,
@@ -354,16 +356,144 @@ private enum class PageId {
     SHADE_PRESETS,
     SOFT_GLASS_PARAMETERS,
     SOFT_GLASS_PRESETS,
-    IOS_NOTIFICATION_CLOCK_GLASS, CONTROL_CENTER_TOP_BUTTONS, CONTROL_CENTER_TILE_LAYOUT, CONTROL_CENTER_TILE_LAYOUT_LANDSCAPE, CONTROL_CENTER_MULTI_PAGE, CONTROL_CENTER_FOCUS_MODE,
-    GESTURE_HANDLE_STYLE, DESKTOP, DESKTOP_MATERIAL,
-    ISLAND, ISLAND_COLLAPSED, ISLAND_EXPANDED, ISLAND_EXPANDED_BACKGROUND, IOS_NOTIFICATION_CENTER, IOS_NOTIFICATION_HEADER_SETTINGS, UNLOCK_ISLAND, NOTIFICATION_RESTRICTIONS, NOTIFICATION_MEDIA_CARD, STATUS, STATUS_ADJUSTMENT, STATUS_SIGNAL_CUSTOMIZATION, STATUS_SIGNAL_TUNING, CONTROL, LOCK, LOCKSCREEN_MUSIC, LOCKSCREEN_CAPSULE, LOCKSCREEN_SHORTCUT_BACKGROUND, LIFT_TO_WAKE_SCHEDULE, LOCKSCREEN_WIDGET_EDITOR, LOCKSCREEN_WIDGET_BACKGROUND, LYRIC_LIBRARY, RASTER_WALLPAPER, SUPER_XIAOAI, CAMERA, CAMERA_PALETTE, SYSTEM_UPDATE, SYSTEM_SETTINGS, SYSTEM_FRAMEWORK, DEVICE_PROFILE,
-    DEVICE_PROFILE_PRESETS, DEVICE_PROFILE_CLOUD_PRESETS, CUSTOM_DEPTH_WALLPAPER,
-    SETTINGS_FLOATING_SEARCH_PARAMETERS, SETTINGS_APPEARANCE_HOME, SETTINGS_APPEARANCE_DEVICE, SETTINGS_ENTRY_LABELS, SETTINGS_ENTRY_ICONS, SETTINGS_ENTRY_APPEARANCE, THEME_AND_COLOR, TUTORIAL_DEVICE_CARD, ABOUT, LICENSE, LANGUAGE, DONATE, OPEN, CONTRIBUTORS,
-    LEGAL_DISCLAIMER, LEGAL_PRIVACY, LEGAL_USER_AGREEMENT,
-    SOFTWARE_UPDATE, UPDATE_LOG,
-    REAR_SCREEN, REAR_SCREEN_GENERAL, REAR_SCREEN_AI_THEME, REAR_SCREEN_MUSIC_SECTION, REAR_SCREEN_SHELL, REAR_CUSTOM_CENTER, REAR_MUSIC_APPS, REAR_SWIPE_APP, REAR_MINI_PLAYER,
-    OTHER, OTHER_SCREEN_RECORDER, MI_SMART_CARD, MI_SMART_CARD_DISPLAY, OTHER_JOYOSE, OTHER_SYSTEM_APPS, OTHER_EXPERIMENTAL,
-    SIDEBAR, SIDEBAR_GLASS, PERSONAL_ASSISTANT, ASSISTANT_WIDGET_GLASS, WIDGETS, CONTACTS_DIALER, CONTACTS_DIALER_BACKGROUND, PORTAL, PORTAL_MATERIAL, APP_NAVIGATION, RESTART_SCOPES, DISCLAIMER, SIMULATE_MEDIA_NOTIFICATION, SIMULATE_ISLAND, MODULE_PRESET_IMPORT_PREVIEW,
+    HOME_LAUNCH_ANIMATION_PARAMETERS,
+    HOME_LAUNCH_ANIMATION_PRESETS,
+    CLEAR_FROST_PARAMETERS,
+    CLEAR_FROST_PRESETS,
+    CAMERA_MAIN,
+    CAMERA_GALLERY_EDITOR,
+    CAMERA_WATERMARKS,
+    CAMERA_SHUTTER_SOUNDS,
+    IOS_NOTIFICATION_CLOCK_GLASS,
+    CONTROL_CENTER_TOP_BUTTONS,
+    CONTROL_CENTER_TILE_LAYOUT,
+    CONTROL_CENTER_TILE_LAYOUT_LANDSCAPE,
+    CONTROL_CENTER_TILE_GROUP,
+    CONTROL_CENTER_MULTI_PAGE,
+    CONTROL_CENTER_FOCUS_MODE,
+    CONTROL_CENTER_FOCUS_MODE_EDITOR,
+    CLASSIC_CONTROL_CENTER,
+    CLASSIC_CONTROL_CENTER_PRESETS,
+    GESTURE_HANDLE_STYLE,
+    DESKTOP,
+    DESKTOP_FOLDER,
+    DESKTOP_DOCK,
+    DESKTOP_ICONS_AND_MATERIAL,
+    DESKTOP_LAUNCH_ANIMATION,
+    DESKTOP_RECENTS,
+    DESKTOP_MATERIAL,
+    DESKTOP_CUSTOM_ICONS,
+    DESKTOP_CUSTOM_ICON_PACKS,
+    ISLAND,
+    ISLAND_COLLAPSED,
+    ISLAND_EXPANDED,
+    ISLAND_EXPANDED_BACKGROUND,
+    ISLAND_NOTIFICATION,
+    ISLAND_SIMULATION,
+    IOS_NOTIFICATION_CENTER,
+    IOS_NOTIFICATION_HEADER_SETTINGS,
+    UNLOCK_ISLAND,
+    NOTIFICATION_RESTRICTIONS,
+    NOTIFICATION_MEDIA_CARD,
+    STATUS,
+    STATUS_BAR_SECTION,
+    CONTROL_CENTER_SECTION,
+    STATUS_ADJUSTMENT,
+    STATUS_BAR_LEFT_ICONS,
+    STATUS_SIGNAL_CUSTOMIZATION,
+    STATUS_SIGNAL_TUNING,
+    CONTROL,
+    LOCK,
+    LOCK_APPEARANCE,
+    LOCK_CLOCK_STATUS,
+    LOCK_NOTIFICATION_ISLAND,
+    LOCK_MEDIA,
+    LOCK_WIDGETS,
+    LOCK_BOTTOM_SHORTCUTS,
+    LOCKSCREEN_MUSIC,
+    LOCKSCREEN_CAPSULE,
+    LOCKSCREEN_SHORTCUT_BACKGROUND,
+    LIFT_TO_WAKE_SCHEDULE,
+    LOCKSCREEN_WIDGET_EDITOR,
+    LOCKSCREEN_WIDGET_BACKGROUND,
+    LYRIC_LIBRARY,
+    RASTER_WALLPAPER,
+    SUPER_XIAOAI,
+    SUPER_XIAOAI_ASSISTANT,
+    SUPER_XIAOAI_IME,
+    CAMERA,
+    CAMERA_PALETTE,
+    SYSTEM_UPDATE,
+    SYSTEM_UPDATE_APPEARANCE,
+    SYSTEM_UPDATE_CONTROL,
+    SYSTEM_UPDATE_SPOOF,
+    SYSTEM_UPDATE_UI,
+    SYSTEM_SETTINGS,
+    SETTINGS_SOUND,
+    SETTINGS_APP,
+    SETTINGS_GOOGLE,
+    SETTINGS_ENTRIES,
+    SETTINGS_DEVICE_INFO,
+    SYSTEM_FRAMEWORK,
+    FRAMEWORK_FREEFORM,
+    FRAMEWORK_VOLUME,
+    FRAMEWORK_FEATURES,
+    FRAMEWORK_SCREENSHOT,
+    DEVICE_PROFILE,
+    DEVICE_PROFILE_PRESETS,
+    DEVICE_PROFILE_CLOUD_PRESETS,
+    CUSTOM_DEPTH_WALLPAPER,
+    LOCKSCREEN_CLOCK_FONT_LIBRARY,
+    SETTINGS_FLOATING_SEARCH_PARAMETERS,
+    SETTINGS_APPEARANCE_HOME,
+    SETTINGS_APPEARANCE_DEVICE,
+    SETTINGS_ENTRY_LABELS,
+    SETTINGS_ENTRY_ICONS,
+    SETTINGS_ENTRY_APPEARANCE,
+    THEME_AND_COLOR,
+    TUTORIAL_DEVICE_CARD,
+    ABOUT,
+    LICENSE,
+    LANGUAGE,
+    DONATE,
+    OPEN,
+    CONTRIBUTORS,
+    LEGAL_DISCLAIMER,
+    LEGAL_PRIVACY,
+    LEGAL_USER_AGREEMENT,
+    SOFTWARE_UPDATE,
+    UPDATE_LOG,
+    REAR_SCREEN,
+    REAR_SCREEN_GENERAL,
+    REAR_SCREEN_AI_THEME,
+    REAR_SCREEN_MUSIC_SECTION,
+    REAR_SCREEN_SHELL,
+    REAR_CUSTOM_CENTER,
+    REAR_MUSIC_APPS,
+    REAR_SWIPE_APP,
+    REAR_MINI_PLAYER,
+    OTHER,
+    OTHER_SCREEN_RECORDER,
+    MI_SMART_CARD,
+    MI_SMART_CARD_DISPLAY,
+    OTHER_JOYOSE,
+    OTHER_SYSTEM_APPS,
+    OTHER_EXPERIMENTAL,
+    SIDEBAR,
+    SIDEBAR_GLASS,
+    PERSONAL_ASSISTANT,
+    ASSISTANT_WIDGET_GLASS,
+    WIDGETS,
+    CONTACTS_DIALER,
+    CONTACTS_DIALER_BACKGROUND,
+    PORTAL,
+    PORTAL_MATERIAL,
+    APP_NAVIGATION,
+    RESTART_SCOPES,
+    DISCLAIMER,
+    SIMULATE_MEDIA_NOTIFICATION,
+    SIMULATE_ISLAND,
+    MODULE_PRESET_IMPORT_PREVIEW,
     STATUS_MOBILE_NETWORK_TYPE_TUNING,
     CLOUD_CONTROL,
     QUICK_SEARCH_TRANSLATE,
@@ -6786,15 +6916,17 @@ private fun Detail(
         PageId.CONTROL_CENTER_TOP_BUTTONS -> ControlCenterTopButtonsPage(back)
         PageId.CONTROL_CENTER_TILE_LAYOUT -> ControlCenterTileLayoutPage(
             { openPage(PageId.CONTROL_CENTER_TILE_LAYOUT_LANDSCAPE) },
-            { openPage(PageId.CONTROL_CENTER_TILE_GROUP) },
             back,
         )
         PageId.CONTROL_CENTER_TILE_GROUP -> ControlCenterTileGroupPage(back)
         PageId.CONTROL_CENTER_TILE_LAYOUT_LANDSCAPE -> ControlCenterTileLayoutLandscapePage(back)
         PageId.CONTROL_CENTER_MULTI_PAGE -> ControlCenterMultiPagePage(back)
-        PageId.CONTROL_CENTER_FOCUS_MODE -> ControlCenterFocusModePage(back)
-        PageId.STATUS -> Status(settings, update, openPage, back)
-        PageId.STATUS_ADJUSTMENT -> StatusAdjustment(settings, update, back)
+        PageId.CONTROL_CENTER_FOCUS_MODE -> ControlCenterFocusModePage(
+            back,
+            { _ -> openPage(PageId.CONTROL_CENTER_FOCUS_MODE_EDITOR) },
+        )
+        PageId.STATUS -> Status(openPage, back)
+        PageId.STATUS_ADJUSTMENT -> StatusAdjustment(settings, update, openPage, back)
         PageId.STATUS_SIGNAL_CUSTOMIZATION -> StatusSignalCustomization(settings, update, openPage, back)
         PageId.STATUS_SIGNAL_TUNING -> StatusStackedSignalTuning(settings, update, back)
         PageId.STATUS_MOBILE_NETWORK_TYPE_TUNING -> StatusMobileNetworkTypeTuning(settings, update, back)
@@ -6912,6 +7044,14 @@ private fun Detail(
             onConfirm = onConfirmModulePresetImport,
             onCancel = onCancelModulePresetImport,
         )
+        PageId.HOME_LAUNCH_ANIMATION_PARAMETERS -> HomeLaunchAnimationParametersPage({ openPage(PageId.HOME_LAUNCH_ANIMATION_PRESETS) }, back)
+        PageId.HOME_LAUNCH_ANIMATION_PRESETS -> HomeLaunchAnimationPresetsPage(back)
+        PageId.CLEAR_FROST_PARAMETERS -> ClearFrostParametersPage({ openPage(PageId.CLEAR_FROST_PRESETS) }, back)
+        PageId.CLEAR_FROST_PRESETS -> ClearFrostPresetsPage(back)
+        PageId.CONTROL_CENTER_FOCUS_MODE_EDITOR -> ControlCenterFocusModeEditorPage(null, back)
+        PageId.CLASSIC_CONTROL_CENTER -> ClassicControlCenterPage({ openPage(PageId.CLASSIC_CONTROL_CENTER_PRESETS) }, back)
+        PageId.CLASSIC_CONTROL_CENTER_PRESETS -> ClassicControlCenterPresetsPage(back)
+        else -> back()
     }
 }
 
@@ -7842,17 +7982,6 @@ private fun IosNotificationCenterPage(
                                 stagedExpansion = expansionStore.enabled
                             },
                         )
-                        if (stagedExpansion) {
-                            SwitchPreference(
-                                title = tr("iosNotificationBottomRefraction", "底部玻璃折射"),
-                                summary = tr("iosNotificationBottomRefractionSummary", "在分段展开动画中显示底部圆角玻璃折射；关闭后保留背景模糊与细边框。"),
-                                checked = bottomRefraction,
-                                onCheckedChange = { enabled ->
-                                    refractionStore.update(service, enabled)
-                                    bottomRefraction = refractionStore.enabled
-                                },
-                            )
-                        }
                         SharedViewArrowPreference(
                             title = tr("iosNotificationHeaderSettings", "通知横条设置"),
                             summary = if (headerSettings.enabled) tr("已开启", "已开启") else tr("未开启", "未开启"),
@@ -9374,29 +9503,6 @@ private fun IslandSectionPage(
                         textColors = textColorStore.settings
                     },
                 )
-                SwitchPreference(
-                    title = tr("为通知堆叠添加模糊", "为通知堆叠添加模糊"),
-                    checked = stackBlurEnabled,
-                    onCheckedChange = { enabled ->
-                        stackBlurStore.update(service, enabled)
-                        stackBlurEnabled = stackBlurStore.enabled
-                    },
-                )
-                AnimatedVisibility(
-                    visible = stackBlurEnabled,
-                    enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = .96f),
-                    exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = .96f),
-                ) {
-                    ParameterIntSlide(
-                        tr("自定义模糊度", "自定义模糊度"), stackBlurOffset,
-                        NOTIFICATION_STACK_BLUR_OFFSET_RANGE_MIN..NOTIFICATION_STACK_BLUR_OFFSET_RANGE_MAX,
-                        " px", defaultValue = 0,
-                    ) { value ->
-                        stackBlurStore.updateOffset(service, value)
-                        stackBlurEnabled = stackBlurStore.enabled
-                        stackBlurOffset = stackBlurStore.offset
-                    }
-                }
                 SwitchPreference(
                     title = tr("notification_corner_radius_offset", "调整通知圆角大小"),
                     checked = s.notificationCornerRadiusOffsetEnabled,

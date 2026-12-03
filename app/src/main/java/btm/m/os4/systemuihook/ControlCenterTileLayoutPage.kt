@@ -111,7 +111,7 @@ internal fun ControlCenterTileLayoutPage(openLandscape: () -> Unit, back: () -> 
                 ArrowPreference(title = tr("cc_apply_reference_grid", "应用 iOS 控制中心布局"), onClick = {
                     settings = settings.copy(enabled = true, tiles = CcTileLayouts.reference, smallTileAutoFill = false)
                     store.update(service, settings)
-                    ControlCenterFocusModeSettingsStore(context).update(service, true)
+                    ControlCenterFocusModeSettingsStore(context).update(service) { it.copy(enabled = true) }
                     ControlCenterTopContentSettingsStore(context).update(service) {
                         it.copy(mode = CONTROL_CENTER_TOP_CONTENT_SIGNAL, signalIconStyle = CONTROL_CENTER_SIGNAL_ICON_DOTS,
                             batteryPercentLeft = true)

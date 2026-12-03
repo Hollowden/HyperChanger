@@ -322,7 +322,7 @@ internal fun readClassicControlCenterSettings(p: SharedPreferences): ClassicCont
         unlockClassicInSystemUi = p.getBoolean(KEY_CLASSIC_CC_UNLOCK_SYSTEMUI, d.unlockClassicInSystemUi),
         panelSurfaceMode = p.getInt("${CLASSIC_CC_PREFIX}panel_surface_mode", d.panelSurfaceMode),
         useGlobalSoftGlass = p.getBoolean("${CLASSIC_CC_PREFIX}use_global_soft_glass", d.useGlobalSoftGlass),
-        softGlass = readSoftGlassSettings(p, CLASSIC_CC_SOFT_GLASS_PREFIX),
+        softGlass = readSoftGlassSettings(p),
         useGlobalClearFrost = p.getBoolean("${CLASSIC_CC_PREFIX}use_global_clear_frost", d.useGlobalClearFrost),
         clearFrost = readScopedClearFrost(p, CLASSIC_CC_CLEAR_FROST_PREFIX),
         shadeBackgroundCustomEnabled = p.getBoolean("${CLASSIC_CC_PREFIX}shade_bg_custom", d.shadeBackgroundCustomEnabled),

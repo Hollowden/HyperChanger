@@ -182,7 +182,6 @@ class HyperSystemUiModule : XposedModule() {
             tr = ::tr,
             readContext = ::readContext,
             applicationContext = { systemUiApplicationContext },
-            showGlobalActions = ::showCachedGlobalActions,
         )
     }
     private val notificationHooks by lazy {
@@ -4245,7 +4244,7 @@ class HyperSystemUiModule : XposedModule() {
         val runtime = softGlassRuntime ?: return null
         if (!runtime.settings.enabled) return runtime.settings
         val slot = when {
-            isVolumePanelSurfaceFast(view) -> SoftGlassSlot.VOLUME_PANEL
+            view.javaClass.name.contains("Volume") -> SoftGlassSlot.VOLUME_PANEL
             isControlCenterTopButtonBackground(view) -> SoftGlassSlot.CONTROL_CENTER_TOP_BUTTONS
             view.javaClass.name.startsWith("miui.systemui.controlcenter.") -> SoftGlassSlot.CONTROL_CENTER
             else -> return runtime.settings
@@ -7838,56 +7837,17 @@ class HyperSystemUiModule : XposedModule() {
             runCatching {
                 viewClass.getMethod("setPassWindowBlurEnabled", Boolean::class.javaPrimitiveType).invoke(backdrop, false)
             }
-            SHORTCUT_BACKGROUND_ADVANCED_MATERIAL,
-            SHORTCUT_BACKGROUND_SOFT_GLASS
-            -> {
-                val source = GradientDrawable().apply { setColor(Color.argb(1, 255, 255, 255)) }
-                if (view is ImageView) {
-                    view.background = null
-                    view.setImageDrawable(source)
-                } else {
-                    view.background = source
-                }
-                if (mode == SHORTCUT_BACKGROUND_ADVANCED_MATERIAL) {
-                    applyLegacyBackdropMaterial(
-                        view = view,
-                        opacity = preferences.getInt(
-                            if (followsShortcutBackground) {
-                                KEY_SHORTCUT_ADVANCED_MATERIAL_OPACITY
-                            } else {
-                                KEY_LOCKSCREEN_WIDGET_ADVANCED_MATERIAL_OPACITY
-                            },
-                            DEFAULT_ADVANCED_MATERIAL_OPACITY,
-                        ).coerceIn(0, 100),
-                        blurRadius = preferences.getInt(
-                            if (followsShortcutBackground) {
-                                KEY_SHORTCUT_ADVANCED_MATERIAL_BLUR_RADIUS
-                            } else {
-                                KEY_LOCKSCREEN_WIDGET_ADVANCED_MATERIAL_BLUR_RADIUS
-                            },
-                            DEFAULT_ADVANCED_MATERIAL_BLUR_RADIUS,
-                        ).coerceIn(0, 40),
-                        color = preferences.getInt(
-                            if (followsShortcutBackground) {
-                                KEY_SHORTCUT_ADVANCED_MATERIAL_COLOR
-                            } else {
-                                KEY_LOCKSCREEN_WIDGET_ADVANCED_MATERIAL_COLOR
-                            },
-                            DEFAULT_ADVANCED_MATERIAL_COLOR,
-                        ),
-                        showHighlight = preferences.getBoolean(
-                            if (followsShortcutBackground) {
-                                KEY_SHORTCUT_ADVANCED_MATERIAL_HIGHLIGHT
-                            } else {
-                                KEY_LOCKSCREEN_WIDGET_ADVANCED_MATERIAL_HIGHLIGHT
-                            },
-                            false,
-                        ),
-                    )
-                } else {
-                    val slot = if (followsShortcutBackground) SoftGlassSlot.LOCKSCREEN_SHORTCUT else SoftGlassSlot.LOCKSCREEN_WIDGET
-                    applyWidgetGlass(view, classLoader, slot.read(preferences))
-                }
+            runCatching {
+                viewClass.getMethod("setMiBackgroundBlurMode", Int::class.javaPrimitiveType).invoke(backdrop, 0)
+            }
+        }
+        for (target in listOfNotNull(view, backdrop)) {
+            runCatching {
+                viewClass.getMethod("setMiGlassBlurRadius", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+                    .invoke(target, 0, 0)
+            }
+            runCatching {
+                viewClass.getMethod("setMiBackgroundBlurScaleRatio", Float::class.javaPrimitiveType).invoke(target, 0f)
             }
         }
     }
@@ -12070,7 +12030,7 @@ class HyperSystemUiModule : XposedModule() {
                     val settings = controlRadiusSettings(preferences)
                     val view = controlRadiusView(target) ?: return@intercept chain.proceed()
                     if (category == 0 && isConnectivityCardView(view)) return@intercept chain.proceed()
-                    val effectiveCategory = if (category == 0 && EnlargedTileRadiusRegistry.isEnlarged(view)) 1 else category
+                    val effectiveCategory = if (category == 0 && false) 1 else category
                     val density = view.resources.displayMetrics.density
                     if (method.parameterCount == 0) {
                         // VolumePanelController's setter is empty; its getter supplies transition geometry.

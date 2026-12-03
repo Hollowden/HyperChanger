@@ -16,7 +16,7 @@ internal data class LockscreenWidgetGlassSettings(
 
 internal fun readLockscreenWidgetGlassSettings(preferences: SharedPreferences) = LockscreenWidgetGlassSettings(
     useGlobal = preferences.getBoolean(USE_GLOBAL, false),
-    glass = readSoftGlassSettings(preferences, PREFIX),
+    glass = readSoftGlassSettings(preferences),
 )
 
 private fun LockscreenWidgetGlassSettings.parameterValues(): Map<String, Int> = buildMap {
