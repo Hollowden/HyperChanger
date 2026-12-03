@@ -1124,6 +1124,16 @@ internal class LockscreenWidgetController(
     private var hideAnimationRunning = false
     private var lastLockscreenVisible: Boolean? = null
     private var notificationStack: WeakReference<View>? = null
+    // 缓存资源名与时钟目标/反射方法，避免每帧递归扫树和传 View.NO_ID 刷爆 logd。
+    private val resNameCache = HashMap<Int, String>()
+    private val clockBottomMethodCache = WeakHashMap<Class<*>, java.lang.reflect.Method?>()
+    private val clockRectMethodCache = WeakHashMap<Class<*>, java.lang.reflect.Method?>()
+    private val clockControllerFieldCache = WeakHashMap<Class<*>, java.lang.reflect.Field?>()
+    private val clockViewFieldCache = WeakHashMap<Class<*>, java.lang.reflect.Field?>()
+    private var cachedClockTargets: List<LockscreenClockTarget> = emptyList()
+    private var cachedClockTargetsAtMs = 0L
+    private var followerStableFrames = 0
+    private var lastFollowerSig = 0L
     private val preferenceListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == KEY_LOCKSCREEN_WIDGET_ENABLED || key == KEY_LOCKSCREEN_WIDGET_HIDE_ON_AOD) {
             host.post(::refresh)
@@ -1149,7 +1159,7 @@ internal class LockscreenWidgetController(
     }
     private val clockAvoidancePreDrawListener = ViewTreeObserver.OnPreDrawListener {
         val widget = view
-        if (targetVisible && widget?.isAttachedToWindow == true && widget.visibility == View.VISIBLE) {
+        if (targetVisible && host.isShown && widget?.isAttachedToWindow == true && widget.visibility == View.VISIBLE) {
             adjustClockForWidget(widget)
         }
         true
@@ -1157,12 +1167,34 @@ internal class LockscreenWidgetController(
     private val animationFollower = object : Runnable {
         override fun run() {
             val widget = view
-            if (targetVisible && widget?.visibility == View.VISIBLE) {
-                position()
-                host.postOnAnimation(this)
-            } else {
+            if (!targetVisible || widget?.visibility != View.VISIBLE || !host.isAttachedToWindow) {
                 followerPosted = false
+                return
             }
+            val keyguard = context.getSystemService(android.app.KeyguardManager::class.java)
+            val locked = keyguard != null && (keyguard.isKeyguardLocked || keyguard.isDeviceLocked)
+            if (!locked) {
+                hideWidget(widget, immediately = true)
+                return
+            }
+            val power = context.getSystemService(android.os.PowerManager::class.java)
+            if (power != null && !power.isInteractive && !LockscreenWidgetSceneState.aodActive) {
+                followerPosted = false
+                return
+            }
+            position()
+            val sig = currentFollowerSignature(widget)
+            if (!appearanceAnimating && sig == lastFollowerSig) {
+                followerStableFrames++
+                if (followerStableFrames >= 6) {
+                    followerPosted = false
+                    return
+                }
+            } else {
+                lastFollowerSig = sig
+                followerStableFrames = 0
+            }
+            host.postOnAnimation(this)
         }
     }
 
@@ -1279,6 +1311,11 @@ internal class LockscreenWidgetController(
             (widget.parent as? ViewGroup)?.removeView(widget)
             host.addView(widget, ViewGroup.LayoutParams(dp(WIDGET_WIDTH_DP), dp(WIDGET_HEIGHT_DP)))
         }
+        val power = context.getSystemService(android.os.PowerManager::class.java)
+        if (power != null && !power.isInteractive && !LockscreenWidgetSceneState.aodActive) {
+            stopFollower()
+            return
+        }
         val shouldShow = preferences.getBoolean(KEY_LOCKSCREEN_WIDGET_ENABLED, false) &&
             isLockscreenVisible() &&
             LockscreenMediaPresentationBridge.presentation != LockscreenMediaPresentation.MUSIC_LOCKSCREEN &&
@@ -1393,6 +1430,7 @@ internal class LockscreenWidgetController(
     }
 
     private fun startFollower() {
+        followerStableFrames = 0
         if (followerPosted) return
         followerPosted = true
         host.postOnAnimation(animationFollower)
@@ -1401,6 +1439,24 @@ internal class LockscreenWidgetController(
     private fun stopFollower() {
         host.removeCallbacks(animationFollower)
         followerPosted = false
+        followerStableFrames = 0
+    }
+
+    private fun currentFollowerSignature(widget: LockscreenWidgetView): Long {
+        var h = 17L
+        h = h * 31L + leftShortcut.left
+        h = h * 31L + leftShortcut.top
+        h = h * 31L + java.lang.Float.floatToRawIntBits(leftShortcut.translationX)
+        h = h * 31L + java.lang.Float.floatToRawIntBits(leftShortcut.translationY)
+        h = h * 31L + java.lang.Float.floatToRawIntBits(leftShortcut.alpha)
+        h = h * 31L + java.lang.Float.floatToRawIntBits(leftShortcut.scaleX)
+        h = h * 31L + rightShortcut.left
+        h = h * 31L + rightShortcut.top
+        h = h * 31L + java.lang.Float.floatToRawIntBits(rightShortcut.translationY)
+        h = h * 31L + java.lang.Float.floatToRawIntBits(rightShortcut.alpha)
+        h = h * 31L + java.lang.Float.floatToRawIntBits(widget.translationX)
+        h = h * 31L + java.lang.Float.floatToRawIntBits(widget.translationY)
+        return h
     }
 
     private fun readData(): LockscreenWidgetData {
@@ -1639,11 +1695,19 @@ internal class LockscreenWidgetController(
         return null
     }
 
-    private fun viewIdName(view: View): String = runCatching {
-        view.resources.getResourceEntryName(view.id)
-    }.getOrDefault("")
+    private fun viewIdName(view: View): String {
+        val id = view.id
+        if (id == View.NO_ID || id == 0) return ""
+        resNameCache[id]?.let { return it }
+        val name = runCatching { view.resources.getResourceEntryName(id) }.getOrDefault("")
+        if (resNameCache.size < 2048) resNameCache[id] = name
+        return name
+    }
 
     private fun schedulePosition() {
+        if (targetVisible && view?.visibility == View.VISIBLE) {
+            startFollower()
+        }
         if (positionPosted) return
         positionPosted = true
         host.postOnAnimation {
@@ -1680,8 +1744,8 @@ internal class LockscreenWidgetController(
             null
         }
         val targetY = notificationTargetY?.let { minOf(normalTargetY, it) } ?: normalTargetY
-        widget.translationX = targetX
-        widget.translationY = targetY
+        if (widget.translationX != targetX) widget.translationX = targetX
+        if (widget.translationY != targetY) widget.translationY = targetY
         if (!appearanceAnimating) syncShortcutAppearance(widget)
     }
 
@@ -1697,7 +1761,20 @@ internal class LockscreenWidgetController(
         // geometry every frame, and mapping that live geometry avoids fighting or stepping over
         // its own lockscreen/AOD interpolation.
         restoreClockPosition()
-        val targets = findLockscreenClockTargets(host.rootView)
+        val now = android.os.SystemClock.uptimeMillis()
+        val rawTargets = if (
+            cachedClockTargets.isNotEmpty() &&
+            now - cachedClockTargetsAtMs < 1500L &&
+            cachedClockTargets.all { it.clock.isAttachedToWindow && it.container.isAttachedToWindow }
+        ) {
+            cachedClockTargets
+        } else {
+            findLockscreenClockTargets(host.rootView).also {
+                cachedClockTargets = it
+                cachedClockTargetsAtMs = now
+            }
+        }
+        val targets = rawTargets
             .filter { target ->
                 target.clock.isAttachedToWindow && isVisibleForNotificationAvoidance(target.clock)
             }
@@ -2065,12 +2142,8 @@ internal class LockscreenWidgetController(
     }
 
     private fun findVisibleViewByIdName(root: View, names: Set<String>): View? {
-        val entryName = if (root.id != View.NO_ID) {
-            runCatching { root.resources.getResourceEntryName(root.id) }.getOrNull()
-        } else {
-            null
-        }
-        if (entryName in names && root.visibility == View.VISIBLE && root.height > 0) return root
+        val entryName = viewIdName(root)
+        if (entryName.isNotEmpty() && entryName in names && root.visibility == View.VISIBLE && root.height > 0) return root
         if (root is ViewGroup) {
             for (index in 0 until root.childCount) {
                 findVisibleViewByIdName(root.getChildAt(index), names)?.let { return it }
@@ -2099,11 +2172,13 @@ internal class LockscreenWidgetController(
     }
 
     private fun readMiuiClockView(container: View): View? = runCatching {
-        val controllerField = container.javaClass.getDeclaredField("mMiuiClockController")
-        controllerField.isAccessible = true
+        val controllerField = clockControllerFieldCache.getOrPut(container.javaClass) {
+            runCatching { container.javaClass.getDeclaredField("mMiuiClockController").apply { isAccessible = true } }.getOrNull()
+        } ?: return@runCatching null
         val controller = controllerField.get(container) ?: return@runCatching null
-        val clockField = controller.javaClass.getDeclaredField("mClockView")
-        clockField.isAccessible = true
+        val clockField = clockViewFieldCache.getOrPut(controller.javaClass) {
+            runCatching { controller.javaClass.getDeclaredField("mClockView").apply { isAccessible = true } }.getOrNull()
+        } ?: return@runCatching null
         clockField.get(controller) as? View
     }.getOrNull()
 
@@ -2112,7 +2187,10 @@ internal class LockscreenWidgetController(
      * bottom of visible clock content, unlike mClockView.height which can span the whole screen.
      */
     private fun View.getClockBottomForNotificationAvoidance(): Float? = runCatching {
-        (javaClass.getMethod("getClockBottom").invoke(this) as? Number)
+        val m = clockBottomMethodCache.getOrPut(javaClass) {
+            runCatching { javaClass.getMethod("getClockBottom") }.getOrNull()
+        } ?: return@runCatching null
+        (m.invoke(this) as? Number)
             ?.toFloat()
             ?.takeIf { it > 0f }
     }.getOrNull()
@@ -2125,7 +2203,10 @@ internal class LockscreenWidgetController(
     }.getOrNull()
 
     private fun View.getRenderedClockContentRect(): Rect? = runCatching {
-        (javaClass.getMethod("getMClockViewRect").invoke(this) as? Rect)
+        val m = clockRectMethodCache.getOrPut(javaClass) {
+            runCatching { javaClass.getMethod("getMClockViewRect") }.getOrNull()
+        } ?: return@runCatching null
+        (m.invoke(this) as? Rect)
             ?.takeIf { !it.isEmpty }
     }.getOrNull()
 

@@ -26,8 +26,8 @@ android {
         resValue("string", "module_application_id", requireNotNull(applicationId))
         minSdk = 35
         targetSdk = 37
-        versionCode = 1020309
-        versionName = "1.2.3-kzg.8"
+        versionCode = 1020310
+        versionName = "1.2.3-kzg.9"
         buildConfigField("String", "BUILD_DATE", "\"$buildDate\"")
         ndk { abiFilters += "arm64-v8a" }
 
