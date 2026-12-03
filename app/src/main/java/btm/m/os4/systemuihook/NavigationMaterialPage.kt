@@ -50,9 +50,9 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
 import kotlin.math.roundToInt
-import top.yukonga.miuix.kmp.basic.Card
+import btm.m.os4.systemuihook.SeamlessCard as Card
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.preference.SwitchPreference
+import btm.m.os4.systemuihook.InterfaceSwitchPreference as SwitchPreference
 
 @Composable
 internal fun rememberNavigationMaterialRevision(p: SharedPreferences): Int {
@@ -118,8 +118,7 @@ internal fun NavigationMaterialPage(packageName: String?, back: () -> Unit) {
     val service by HookApplication.service.collectAsState()
     val prefs = remember(context) { context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE) }
     val revision = rememberNavigationMaterialRevision(prefs)
-    val dockedGlass = rememberHyperDockedGlassEnabled()
-    val availableStyles = NavigationMaterialSettings.styles.filter { it != NavigationStyle.HYPER_OS || dockedGlass }
+    val availableStyles = NavigationMaterialSettings.styles.filter { it != NavigationStyle.HYPER_OS }
     var tab by rememberSaveable(packageName) { mutableIntStateOf(if (packageName == null) 0 else
         availableStyles.indexOf(NavigationStyle.fromPreference(ScopedSettings.getString(prefs, packageName,
             NavigationStyle.PREFERENCE_KEY, NavigationStyle.DEFAULT_VALUE))).coerceAtLeast(0)) }
@@ -166,11 +165,11 @@ internal fun NavigationMaterialPage(packageName: String?, back: () -> Unit) {
         header = {
             SoftGlassHeaderTabs(availableStyles.map { when (it) {
                 NavigationStyle.HYPER_OS -> tr("navMaterialDocked", "贴边导航栏")
-                NavigationStyle.HYPER_OS_FLOATING -> tr("HyperOS", "HyperOS")
+                NavigationStyle.HYPER_OS_FLOATING -> tr("Hyper", "Hyper")
                 NavigationStyle.LIQUID_GLASS -> tr("液态玻璃", "液态玻璃")
-                NavigationStyle.HARMONY_OS_FLOATING -> tr("HarmonyOS", "HarmonyOS")
-            } }, activeTab, widthScale = if (dockedGlass) 1.2f else 1f,
-                finalWidthScale = if (dockedGlass) .95f else 1f) { tab = it }
+                NavigationStyle.HARMONY_OS_FLOATING -> tr("Harmony", "Harmony")
+            } }, activeTab, widthScale = 1.28f,
+                finalWidthScale = .98f) { tab = it }
         },
     ) { padding, scroll ->
         AppList(padding, scroll, 28) {
@@ -359,7 +358,6 @@ private fun BoxScope.NavigationMaterialPreview(
             accentColorOverride = Color(NavigationAccentSettings.getColor(prefs, packageName.orEmpty())),
             hyperFloatingAccentEnabled = packageName != null && HyperFloatingAccentSettings.isEnabled(prefs, packageName),
             hyperDockedAccentEnabled = packageName != null && HyperDockedNavigationSettings.accentEnabled(prefs, packageName),
-            hyperDockedLiquidGlassEnabled = rememberHyperDockedGlassEnabled(),
             applyNavigationBarInsets = false,
             backdropOverride = backdrop, onHostPreDraw = {},
             tabIconContent = { index, color ->

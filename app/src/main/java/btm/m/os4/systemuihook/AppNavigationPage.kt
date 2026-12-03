@@ -1,7 +1,5 @@
 package btm.m.os4.systemuihook
 
-import android.graphics.drawable.Drawable
-
 import android.content.SharedPreferences
 import androidx.compose.animation.*
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -64,8 +62,8 @@ import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.squircle.isSquircleEnabled
-import top.yukonga.miuix.kmp.preference.ArrowPreference
-import top.yukonga.miuix.kmp.preference.SwitchPreference
+import btm.m.os4.systemuihook.InterfaceArrowPreference as ArrowPreference
+import btm.m.os4.systemuihook.InterfaceSwitchPreference as SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -117,13 +115,13 @@ private val appNavItems = listOf(
     AppNavItem("美团", "com.sankuai.meituan"),
     AppNavItem("美团外卖", "com.sankuai.meituan.takeoutnew"),
     AppNavItem("招商银行", "cmb.pb"),
-    AppNavItem("微信", "com.tencent.mm"),
     AppNavItem("拼多多", "com.xunmeng.pinduoduo"),
     AppNavItem("Instagram", "com.instagram.android"),
     AppNavItem("Pinterest", "com.pinterest"),
     AppNavItem("X", "com.twitter.android"),
     AppNavItem("GitHub", "com.github.android"),
-    AppNavItem("网易云音乐", "com.netease.cloudmusic"),
+    AppNavItem("京东", "com.jingdong.app.mall"),
+    AppNavItem("支付宝", "com.eg.android.AlipayGphone"),
     AppNavItem("小黑盒", "com.max.xiaoheihe"),
 )
 
@@ -334,6 +332,11 @@ internal fun AppNavigationPage(back: () -> Unit) {
                 }.toSet(),
                 restartEnabled = service != null,
                 restartScrollableList = true,
+                actions = {
+                    GridListToolbarButton(gridMode) {
+                        layoutStore.update(service, !layoutStore.gridMode)
+                    }
+                },
                 floatingToolbar = {
                     NavigationAppSearchField(searchQuery, onQueryChange = { searchQuery = it })
                 },
@@ -927,6 +930,7 @@ private fun AppNavigationSettings(appItem: AppNavItem, store: AppNavigationSetti
     val accentEnabled = (hyperDocked && hyperDockedAccentEnabled) || (hyperFloating && hyperAccentEnabled) || NavigationStyle.entries.getOrNull(styleIndex) in setOf(
         NavigationStyle.LIQUID_GLASS,
         NavigationStyle.HARMONY_OS_FLOATING,
+
     )
     var walletTabs by remember(appItem.packageName, service) { mutableStateOf(ScopedSettings.getWalletVisibleTabs(prefs)) }
     var avatarRadius by remember(appItem.packageName, service) { mutableFloatStateOf(WeChatAvatarRadiusSettings.getOffset(prefs, appItem.packageName).toFloat()) }
@@ -1001,7 +1005,7 @@ private fun AppNavigationSettings(appItem: AppNavItem, store: AppNavigationSetti
                         if (appItem.packageName == "com.reddit.frontpage") {
                             RedditCreatePreferences(prefs, service, onChanged)
                         }
-                        if (appItem.packageName == "com.tencent.mobileqq" || appItem.packageName == "com.tencent.mm") {
+                        if (NavigationBadgeSettings.supports(appItem.packageName)) {
                             Group(tr("appNavigationUnreadHints", "未读提示")) {
                                 SwitchPreference(
                                     title = tr("显示小红点", "显示小红点"),

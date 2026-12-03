@@ -27,6 +27,7 @@ import java.lang.ref.WeakReference
 import java.lang.reflect.Proxy
 import java.util.Collections
 import java.util.WeakHashMap
+import kotlin.math.roundToInt
 
 /** Hooks only Settings' presentation models; no system property is written. */
 class SettingsDeviceModule : XposedModule() {
@@ -50,6 +51,7 @@ class SettingsDeviceModule : XposedModule() {
         val preferences = getRemotePreferences(DEVICE_PROFILE_PREFERENCES)
         val hookPreferences = getRemotePreferences(REMOTE_PREFERENCE_GROUP)
         val appearance = getRemotePreferences(SETTINGS_APPEARANCE_PREFERENCES)
+        SettingsAppearanceSources.attachRemotePreferences(appearance, preferences)
         runCatching {
             if (hookPreferences.getBoolean(KEY_UNLOCK_NEVER_SCREEN_TIMEOUT, false)) {
                 installNeverScreenTimeoutHooks(param.defaultClassLoader)
@@ -63,7 +65,7 @@ class SettingsDeviceModule : XposedModule() {
             if (hookPreferences.getBoolean(KEY_REMOVE_NOTIFICATION_IMPORTANCE_LIMIT, false)) {
                 installNotificationImportanceHooks(param.defaultClassLoader)
             }
-            installCardBindingHook(param.defaultClassLoader, preferences)
+            installCardBindingHook(param.defaultClassLoader, preferences, appearance)
             installDirectDetailHooks(param.defaultClassLoader, preferences)
             installCpuIconHook(param.defaultClassLoader, preferences)
             installDetailCardMarker(param.defaultClassLoader)
@@ -80,9 +82,9 @@ class SettingsDeviceModule : XposedModule() {
             val lightCards = appearance.getInt("light_card_opacity", 100) < 100
             val forcedText = appearance.getInt("home_font", 0) != 0 || appearance.getInt("device_font", 0) != 0
             if (homeAppearance || deviceAppearance) {
-                installAppearanceHooks(param.defaultClassLoader, homeAppearance, deviceAppearance)
+                installAppearanceHooks(param.defaultClassLoader, homeAppearance, deviceAppearance, preferences)
             }
-            if (logoAppearance) {
+            if (logoAppearance && !customDeviceInterface) {
                 installPersistentLogoHooks()
                 installLogoResourceHooks()
             }
@@ -1090,8 +1092,16 @@ class SettingsDeviceModule : XposedModule() {
         return strings[key].orEmpty().ifBlank { fallback }
     }
 
-    private fun installAppearanceHooks(classLoader: ClassLoader, homeEnabled: Boolean, deviceEnabled: Boolean) {
+    private fun installAppearanceHooks(classLoader: ClassLoader, homeEnabled: Boolean, deviceEnabled: Boolean, profilePreferences: SharedPreferences) {
+        val prepareSeparateCards: (Any) -> Unit = { adapter ->
+            val profile = profilePreferences.toDeviceProfileSettings()
+            if (profile.enabled) {
+                val data = adapter.javaClass.getDeclaredField("cardInfos").apply { isAccessible = true }.get(adapter)
+                applyDataListOverride(adapter, data, profile)
+            }
+        }
         installActivityAppearanceHooks(classLoader, homeEnabled, deviceEnabled)
+        if (deviceEnabled) installModelHeaderSpacingHook(classLoader)
         if (homeEnabled) runCatching {
             val home = classLoader.loadClass(MIUI_SETTINGS)
             hookLifecycle(home, "home", after = { target ->
@@ -1101,7 +1111,7 @@ class SettingsDeviceModule : XposedModule() {
             })
         }.onFailure { error -> btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.WARN, TAG, "Could not hook Settings home appearance", error) }
 
-        if (deviceEnabled) runCatching {
+        if (homeEnabled) runCatching {
             val settingsFragment = classLoader.loadClass("com.android.settings.SettingsFragment")
             settingsFragment.declaredMethods.firstOrNull {
                 it.name == "onViewCreated" && it.parameterCount == 2
@@ -1137,7 +1147,7 @@ class SettingsDeviceModule : XposedModule() {
                     .setId("settings-appearance:device-view")
                     .intercept { chain ->
                         val result = chain.proceed()
-                        SettingsAppearanceApplier.applyDevice(chain.thisObject)
+                        SettingsAppearanceApplier.applyDevice(chain.thisObject, prepareSeparateCards)
                         SettingsAppearanceApplier.applyLogo(chain.thisObject)
                         result
                     }
@@ -1148,12 +1158,12 @@ class SettingsDeviceModule : XposedModule() {
                     .setId("settings-appearance:device-background-$index")
                     .intercept { chain ->
                         val result = chain.proceed()
-                        SettingsAppearanceApplier.applyDevice(chain.thisObject)
+                        SettingsAppearanceApplier.applyDevice(chain.thisObject, prepareSeparateCards)
                         result
                     }
             }
             hookLifecycle(device, "device", after = { target ->
-                SettingsAppearanceApplier.applyDevice(target)
+                SettingsAppearanceApplier.applyDevice(target, prepareSeparateCards)
                 SettingsAppearanceApplier.applyLogo(target)
             }, stop = { target -> SettingsAppearanceApplier.stopDevice(target) }, destroy = { target ->
                 SettingsAppearanceApplier.destroyDevice(target)
@@ -1297,7 +1307,7 @@ class SettingsDeviceModule : XposedModule() {
         fragment.javaClass.getMethod("getActivity").invoke(fragment) as? Activity
     }.getOrNull()
 
-    private fun installCardBindingHook(classLoader: ClassLoader, preferences: SharedPreferences) {
+    private fun installCardBindingHook(classLoader: ClassLoader, preferences: SharedPreferences, appearance: SharedPreferences) {
         val adapter = classLoader.loadClass(DEVICE_INFO_ADAPTER)
         val setDataList = adapter.declaredMethods.firstOrNull {
             it.name == "setDataList" && it.parameterCount == 1
@@ -1314,7 +1324,7 @@ class SettingsDeviceModule : XposedModule() {
                 result
             }
         val bind = adapter.declaredMethods.firstOrNull {
-            it.name == "onBindViewHolder" && it.parameterCount == 2
+            it.name == "onBindViewHolder" && it.parameterCount == 2 && !it.isBridge
         } ?: error("DeviceInfoAdapter.onBindViewHolder not found")
         hook(bind)
             .setExceptionMode(ExceptionMode.PROTECTIVE)
@@ -1328,8 +1338,86 @@ class SettingsDeviceModule : XposedModule() {
                 if (profile.enabled) {
                     applyCardOverride(chain.thisObject, chain.getArg(1) as? Int ?: -1, profile)
                 }
-                chain.proceed()
+                val result = chain.proceed()
+                bindStyleThreeModelHeader(chain.thisObject, chain.getArg(0), chain.getArg(1) as? Int ?: -1,
+                    appearance.getInt("device_interface_style", DEVICE_INTERFACE_STYLE_SYSTEM) == DEVICE_INTERFACE_STYLE_THREE)
+                result
             }
+    }
+
+    private fun installModelHeaderSpacingHook(classLoader: ClassLoader) {
+        runCatching {
+            val decoration = classLoader.loadClass("com.android.settings.device.DeviceBasicInfoPresenter\$SpaceItemDecoration")
+            val method = decoration.declaredMethods.single { it.name == "getItemOffsets" && it.parameterCount == 4 }
+            hook(method).setExceptionMode(ExceptionMode.PROTECTIVE)
+                .setId("settings-style3:model-header-spacing").intercept { chain ->
+                    val result = chain.proceed()
+                    val child = chain.getArg(1) as? View
+                    val header = child?.findViewWithTag<View>("hyperchanger_model_build_header")
+                    if (header?.visibility == View.VISIBLE && SettingsAppearanceSources.deviceInterfaceStyle(header.context) == DEVICE_INTERFACE_STYLE_THREE) {
+                        // The stock header contributes another 20dp below our divider block.
+                        // Keep the native processor row intact; tighten only the header's trailing gap.
+                        (chain.getArg(0) as? android.graphics.Rect)?.let { it.bottom = (it.bottom * .60f).roundToInt() }
+                    }
+                    result
+                }
+        }.onFailure { error -> HookModuleLogger.log(this, Log.WARN, TAG, "Could not adjust model-header spacing", error) }
+    }
+
+    /** Extend the existing model header (adapter type 2/index 6), keeping every parameter row intact. */
+    private fun bindStyleThreeModelHeader(adapter: Any, holder: Any?, position: Int, enabled: Boolean) {
+        runCatching {
+            val card = holder?.javaClass?.getDeclaredField("card")?.apply { isAccessible = true }?.get(holder) as? ViewGroup ?: return
+            val tag = "hyperchanger_model_build_header"
+            val old = card.findViewWithTag<View>(tag)
+            val data = adapter.javaClass.getDeclaredField("cardInfos").apply { isAccessible = true }.get(adapter) as? Array<*> ?: return
+            val item = data.getOrNull(position) ?: return
+            val modelHeader = adapterType(adapter) == 2 && item.javaClass.getMethod("getIndex").invoke(item) == 6
+            if (!enabled || !modelHeader) {
+                old?.visibility = View.GONE
+                return
+            }
+            val titleId = card.resources.getIdentifier("card_big_title", "id", SETTINGS_PACKAGE)
+            val title = card.findViewById<TextView>(titleId) ?: return
+            val version = Class.forName("android.os.SystemProperties").getMethod("get", String::class.java, String::class.java)
+                .invoke(null, "ro.mi.os.version.incremental", "") as String
+            if (old != null) {
+                old.visibility = View.VISIBLE
+                (old as? ViewGroup)?.getChildAt(0)?.let { (it as? TextView)?.text = version }
+                return
+            }
+            val parent = title.parent as? ViewGroup ?: return
+            val density = card.resources.displayMetrics.density
+            fun dp(value: Int) = (value * density).toInt()
+            val night = card.resources.configuration.uiMode and 0x30 == 0x20
+            val block = android.widget.LinearLayout(card.context).apply {
+                this.tag = tag
+                orientation = android.widget.LinearLayout.VERTICAL
+                addView(TextView(context).apply {
+                    text = version
+                    textSize = 14f
+                    includeFontPadding = false
+                    setTextColor(if (night) 0xFFAAAAAA.toInt() else 0xFF999999.toInt())
+                }, android.widget.LinearLayout.LayoutParams(-1, -2).apply { topMargin = (6 * density * .86f).roundToInt() })
+                addView(DeviceStyleDividerView(context),
+                    android.widget.LinearLayout.LayoutParams(-1, dp(1).coerceAtLeast(1)).apply { topMargin = (20 * density * .86f).roundToInt(); bottomMargin = dp(4) })
+            }
+            if (parent is android.widget.LinearLayout && parent.orientation == android.widget.LinearLayout.VERTICAL) {
+                parent.addView(block, parent.indexOfChild(title) + 1, android.widget.LinearLayout.LayoutParams(-1, -2))
+            } else {
+                val index = parent.indexOfChild(title)
+                val params = title.layoutParams
+                parent.removeView(title)
+                val column = android.widget.LinearLayout(card.context).apply {
+                    orientation = android.widget.LinearLayout.VERTICAL
+                    addView(title, android.widget.LinearLayout.LayoutParams(-1, -2))
+                    addView(block, android.widget.LinearLayout.LayoutParams(-1, -2))
+                }
+                parent.addView(column, index, params)
+            }
+        }.onFailure { error ->
+            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.WARN, TAG, "Could not bind style 3 model header", error)
+        }
     }
 
     private fun installCpuIconHook(classLoader: ClassLoader, preferences: SharedPreferences) {
@@ -1384,14 +1472,15 @@ class SettingsDeviceModule : XposedModule() {
     private fun installProcessorIconHooks(classLoader: ClassLoader, preferences: SharedPreferences) {
         runCatching {
             val presenter = classLoader.loadClass(DEVICE_BASIC_INFO_PRESENTER)
+            var cachedCpuIcon: Int? = null
             hook(ImageView::class.java.getMethod("setImageResource", Int::class.javaPrimitiveType))
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("settings-device-profile:processor-icon")
                 .intercept { chain ->
                     val view = chain.thisObject as? ImageView
                     val resId = chain.getArg(0) as? Int
-                    val drawable = if (view != null && resId != null) {
-                        processorIconDrawable(view, presenter, resId, preferences)
+                    val drawable = if (view != null && resId != null && (cachedCpuIcon == null || resId == cachedCpuIcon)) {
+                        processorIconDrawable(view, presenter, resId, cachedCpuIcon, { cachedCpuIcon = it }, preferences)
                     } else null
                     if (drawable == null || view == null) {
                         chain.proceed()
@@ -1408,10 +1497,13 @@ class SettingsDeviceModule : XposedModule() {
         view: ImageView,
         presenter: Class<*>,
         resId: Int,
+        cachedCpuIcon: Int?,
+        onCpuIconResolved: (Int) -> Unit,
         preferences: SharedPreferences,
     ): Drawable? {
         val profile = preferences.toDeviceProfileSettings()
         if (!profile.enabled) return null
+        val isCustom = profile.processorIcon == PROCESSOR_ICON_CUSTOM
         val moduleRes = when (profile.processorIcon) {
             PROCESSOR_ICON_XRING -> R.drawable.ic_cpu_vendor_xring
             PROCESSOR_ICON_DIMENSITY -> R.drawable.ic_cpu_vendor_mediatek
@@ -1419,27 +1511,30 @@ class SettingsDeviceModule : XposedModule() {
             PROCESSOR_ICON_INTEL -> R.drawable.ic_cpu_vendor_intel
             PROCESSOR_ICON_NVIDIA -> R.drawable.ic_cpu_vendor_nvidia
             PROCESSOR_ICON_AMD -> R.drawable.ic_cpu_vendor_amd
-            PROCESSOR_ICON_CUSTOM -> {
-                // Imported through the picker into its own appearance slot. The provider hands the
-                // file over by slot, and LogoDrawableLoader already knows how to turn a PNG/JPEG or
-                // XML/SVG payload into a Drawable.
-                val source = SettingsAppearanceSources.query(view.context, APPEARANCE_SLOT_CPU_ICON)
-                if (!source.exists) return null
-                val custom = LogoDrawableLoader.load(view.context, source) ?: return null
-                val night = view.resources.configuration.uiMode and
-                    android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES
-                return custom.mutate().apply {
-                    setTint(if (night) 0x99FFFFFF.toInt() else 0x99000000.toInt())
-                }
-            }
+            PROCESSOR_ICON_CUSTOM -> 0
             else -> return null
         }
         // Only rows currently showing the processor icon may be retinted.
-        val cpuIcon = runCatching {
+        // Resolve ICON_MAP lazily after Application initialization so we never trigger
+        // DeviceBasicInfoPresenter.<clinit> during onPackageLoaded.
+        val cpuIcon = cachedCpuIcon ?: runCatching {
             @Suppress("UNCHECKED_CAST")
             (presenter.getField("ICON_MAP").get(null) as Map<Any, Any>)[0] as? Int
-        }.getOrNull() ?: return null
+        }.getOrNull()?.also(onCpuIconResolved) ?: return null
         if (resId != cpuIcon) return null
+        if (isCustom) {
+            // Imported through the picker into its own appearance slot. The provider hands the
+            // file over by slot, and LogoDrawableLoader already knows how to turn a PNG/JPEG or
+            // XML/SVG payload into a Drawable.
+            val source = SettingsAppearanceSources.query(view.context, APPEARANCE_SLOT_CPU_ICON)
+            if (!source.exists) return null
+            val custom = LogoDrawableLoader.load(view.context, source) ?: return null
+            val night = view.resources.configuration.uiMode and
+                android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES
+            return custom.mutate().apply {
+                if (!source.deviceStyleCustomization.logoKeepsColors(source.slot)) setTint(if (night) 0x99FFFFFF.toInt() else 0x99000000.toInt())
+            }
+        }
         val moduleContext = runCatching {
             view.context.createPackageContext(BuildConfig.APPLICATION_ID, Context.CONTEXT_IGNORE_SECURITY)
         }.getOrNull() ?: return null

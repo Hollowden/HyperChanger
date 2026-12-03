@@ -14,12 +14,14 @@ Apache-2.0 text is in app/src/main/assets/licenses/Apache-2.0.txt.
 Native source attribution is recorded in the file headers and in
 app/src/main/cpp/nativehook/THIRD_PARTY_NOTICES.md.
 
-MIUIX 0.9.4 (https://github.com/compose-miuix-ui/miuix)
+MIUIX 0.9.5-rc03 (https://github.com/compose-miuix-ui/miuix)
 Licensed under the Apache License, Version 2.0.
-HyperChanger's settings interface uses MIUIX's HyperOS-style UI components,
-preferences, icons, and blur effects through miuix-ui, miuix-preference,
-miuix-icons, and miuix-blur. Thanks to the MIUIX authors and contributors
-for the UI foundation. Individual components retain their upstream notices.
+HyperChanger's settings interface and HyperOS Glass surfaces use MIUIX's
+HyperOS-style UI components, preferences, variable symbol icons, blur,
+material, and glass components through miuix-ui, miuix-preference,
+miuix-icons-symbol, miuix-blur, miuix-material, and miuix-glass. Thanks to the
+MIUIX authors and contributors for the UI foundation. Individual components
+retain their upstream notices.
 Documentation: https://compose-miuix-ui.github.io/miuix/
 License text: app/src/main/assets/licenses/Apache-2.0.txt.
 
@@ -96,9 +98,20 @@ It is mirrored without changes from tesseract-ocr/tessdata_fast revision
 87416418657359cb625c412a48b6e1d6d41c29bd, licensed under Apache-2.0.
 The model is not bundled in the application APK.
 
+HyperBackground 1.4.5-beta2 (https://github.com/Solomonstery/HyperBackground)
+Copyright (c) 2026 HyperBackground contributors
+Licensed under the MIT License. The Settings title bar gradient background blur
+is adapted from dynamic/topbar/DynamicActionBarHook.kt at upstream tag
+v1.4.5-beta2 (d6ebe38db8da070d32ae6580bcf64623368d66fd).
+Modifications by btm_m for HyperChanger, 2026-11-08: com.android.settings-only
+installation; independent opt-in preference, remote synchronization and module
+presets; host hook API/DexKit integration; 114% blur height and failure recovery.
+Button materials, bottom gradients and other application scopes are excluded.
+Full copyright and permission notice: app/src/main/assets/licenses/HyperBackground-MIT.txt.
+
 HyperModifier widget compatibility implementation (user-supplied HyperModifier-master source)
 Copyright (c) HyperModifier contributors.
-Licensed under GNU GPL version 3; full text: app/src/main/assets/licenses/HyperModifier-GPL-3.0.txt.
+Licensed under GNU GPL version 3; full text: licenses/HyperModifier-GPL-3.0.txt.
 Adapted on 2026-11-17 for HyperChanger: Assistant local-provider catalogue merging,
 native schema ABI verification and provider capability lifetime tracking. Host package
 dispatch, independent preferences, native configuration transport and Dart patch ownership

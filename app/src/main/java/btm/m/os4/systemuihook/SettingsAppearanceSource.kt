@@ -3,6 +3,7 @@
 package btm.m.os4.systemuihook
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.net.Uri
 import android.os.SystemClock
 import java.util.concurrent.ConcurrentHashMap
@@ -66,10 +67,17 @@ data class SettingsAppearanceSource(
     val style2BackgroundVerticalOffset: Int,
     val style2BackgroundHorizontalOffset: Int,
     val style2BackgroundScale: Int,
+    val style3BackgroundMime: String,
+    val style3BackgroundVersion: Long,
+    val style3LogoMime: String,
+    val style3LogoVersion: Long,
+    val style3UpdateStatusVisible: Boolean = true,
+    val deviceStyleCustomization: DeviceStyleCustomization = DeviceStyleCustomization(),
+    val processorIconReplacement: Int = PROCESSOR_ICON_SYSTEM,
 ) {
     val exists: Boolean get() = enabled && size >= 0L
     val isVideo: Boolean get() = mime.startsWith("video/")
-    fun cacheKey(): String = "$slot:$mime:$size:$modified:$enabled:$opacity:$blur:$fontMode:$scale:$logoMode:$lightCardOpacity:$tutorialCardEnabled:$tutorialCardTitle:$tutorialCardSlogan:$tutorialCardAuthor:$tutorialCardImageScale:$tutorialCardLogoScale:$tutorialCardLogoVerticalOffset:$tutorialCardImageLogoSpacing:$tutorialCardTextSpacing:$tutorialCardInfoCardsEnabled:$tutorialCardBackgroundBlur:$tutorialCardBackgroundVerticalOffset:$tutorialCardBackgroundHorizontalOffset:$tutorialCardBackgroundScale:$deviceInterfaceStyle:$style2ImageScale:$style2LogoVerticalOffset:$style2ImageLogoSpacing:$style2LogoHorizontalOffset:$style2LogoAlignment:$style2LogoVersionSpacing:$style2TextEnabled:$style2Text:$style2TextIndependent:$style2TextScale:$style2TextPosition:$style2TextSpacingAbove:$style2TextSpacingBelow:$style2TextAlignment:$style2TextHorizontalOffset:$style2TextHorizontalOffsetLeft:$style2TextHorizontalOffsetCenter:$style2TextHorizontalOffsetRight:$style2TextVerticalOffset:$style2TextVerticalOffsetLeft:$style2TextVerticalOffsetCenter:$style2TextVerticalOffsetRight:$style2LogoColorMode:$style2VersionColorMode:$style2TextColorMode:$style2BackgroundBlur:$style2BackgroundVerticalOffset:$style2BackgroundHorizontalOffset:$style2BackgroundScale"
+    fun cacheKey(): String = "$slot:$mime:$size:$modified:$enabled:$opacity:$blur:$fontMode:$scale:$logoMode:$lightCardOpacity:$tutorialCardEnabled:$tutorialCardTitle:$tutorialCardSlogan:$tutorialCardAuthor:$tutorialCardImageScale:$tutorialCardLogoScale:$tutorialCardLogoVerticalOffset:$tutorialCardImageLogoSpacing:$tutorialCardTextSpacing:$tutorialCardInfoCardsEnabled:$tutorialCardBackgroundBlur:$tutorialCardBackgroundVerticalOffset:$tutorialCardBackgroundHorizontalOffset:$tutorialCardBackgroundScale:$deviceInterfaceStyle:$style2ImageScale:$style2LogoVerticalOffset:$style2ImageLogoSpacing:$style2LogoHorizontalOffset:$style2LogoAlignment:$style2LogoVersionSpacing:$style2TextEnabled:$style2Text:$style2TextIndependent:$style2TextScale:$style2TextPosition:$style2TextSpacingAbove:$style2TextSpacingBelow:$style2TextAlignment:$style2TextHorizontalOffset:$style2TextHorizontalOffsetLeft:$style2TextHorizontalOffsetCenter:$style2TextHorizontalOffsetRight:$style2TextVerticalOffset:$style2TextVerticalOffsetLeft:$style2TextVerticalOffsetCenter:$style2TextVerticalOffsetRight:$style2LogoColorMode:$style2VersionColorMode:$style2TextColorMode:$style2BackgroundBlur:$style2BackgroundVerticalOffset:$style2BackgroundHorizontalOffset:$style2BackgroundScale:$style3UpdateStatusVisible:${deviceStyleCustomization.encode()}"
 }
 
 fun SettingsAppearanceSource.style2TextHorizontalOffsetForAlignment(): Int = when (style2TextAlignment.coerceIn(0, 2)) {
@@ -92,6 +100,36 @@ object SettingsAppearanceSources {
     // visible shortly after the module settings are changed.
     private const val CACHE_TTL_MS = 750L
     private val cache = ConcurrentHashMap<String, CacheEntry>()
+    @Volatile private var remoteAppearance: SharedPreferences? = null
+    @Volatile private var remoteProfile: SharedPreferences? = null
+
+    fun attachRemotePreferences(appearance: SharedPreferences, profile: SharedPreferences) {
+        remoteAppearance = appearance
+        remoteProfile = profile
+    }
+
+    private fun populatedRemoteAppearance(): SharedPreferences? =
+        remoteAppearance?.takeIf { runCatching { it.all.isNotEmpty() }.getOrDefault(false) }
+
+    /** Fast in-memory read from remote preferences; avoids waking the module ContentProvider. */
+    fun deviceInterfaceStyle(context: Context): Int {
+        val prefs = populatedRemoteAppearance()
+        if (prefs != null) {
+            val fallback = if (prefs.getBoolean("tutorial_card_enabled", false)) DEVICE_INTERFACE_STYLE_ONE else DEVICE_INTERFACE_STYLE_SYSTEM
+            return prefs.getInt("device_interface_style", fallback)
+                .coerceIn(DEVICE_INTERFACE_STYLE_SYSTEM, DEVICE_INTERFACE_STYLE_FOUR)
+        }
+        return query(context, APPEARANCE_SLOT_DEVICE_IMAGE).deviceInterfaceStyle
+    }
+
+    /** Fast in-memory read from remote preferences; avoids waking the module ContentProvider. */
+    fun lightCardOpacity(context: Context): Int {
+        val prefs = populatedRemoteAppearance()
+        if (prefs != null) {
+            return prefs.getInt("light_card_opacity", 100).coerceIn(0, 100)
+        }
+        return query(context, APPEARANCE_SLOT_HOME).lightCardOpacity.coerceIn(0, 100)
+    }
 
     fun uri(slot: String) = Uri.Builder()
         .scheme("content")
@@ -108,6 +146,13 @@ object SettingsAppearanceSources {
             if (now - entry.loadedAt < CACHE_TTL_MS) return entry.source
         }
         val uri = uri(slot)
+        populatedRemoteAppearance()?.let { prefs ->
+            if (isDisabledSlotInRemote(prefs, slot)) {
+                val localSource = fromDisabledRemote(prefs, slot, uri)
+                cache[key] = CacheEntry(localSource, now)
+                return localSource
+            }
+        }
         val source = runCatching {
             context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
                 if (!cursor.moveToFirst()) return@use null
@@ -132,8 +177,8 @@ object SettingsAppearanceSources {
                     tutorialCardTitle = cursor.string(SettingsAppearanceProvider.COLUMN_TUTORIAL_CARD_TITLE),
                     tutorialCardSlogan = cursor.string(SettingsAppearanceProvider.COLUMN_TUTORIAL_CARD_SLOGAN),
                     tutorialCardAuthor = cursor.string(SettingsAppearanceProvider.COLUMN_TUTORIAL_CARD_AUTHOR),
-                    tutorialCardImageScale = cursor.int(SettingsAppearanceProvider.COLUMN_TUTORIAL_CARD_IMAGE_SCALE).coerceIn(40, 200),
-                    tutorialCardLogoScale = cursor.int(SettingsAppearanceProvider.COLUMN_TUTORIAL_CARD_LOGO_SCALE).coerceIn(40, 200),
+                    tutorialCardImageScale = cursor.int(SettingsAppearanceProvider.COLUMN_TUTORIAL_CARD_IMAGE_SCALE).coerceIn(0, 200),
+                    tutorialCardLogoScale = cursor.int(SettingsAppearanceProvider.COLUMN_TUTORIAL_CARD_LOGO_SCALE).coerceIn(0, 200),
                     tutorialCardLogoVerticalOffset = cursor.int(SettingsAppearanceProvider.COLUMN_TUTORIAL_CARD_LOGO_VERTICAL_OFFSET).coerceIn(-120, 120),
                     tutorialCardImageLogoSpacing = cursor.int(SettingsAppearanceProvider.COLUMN_TUTORIAL_CARD_IMAGE_LOGO_SPACING).coerceIn(-120, 120),
                     tutorialCardTextSpacing = cursor.int(SettingsAppearanceProvider.COLUMN_TUTORIAL_CARD_TEXT_SPACING).coerceIn(-120, 120),
@@ -141,9 +186,9 @@ object SettingsAppearanceSources {
                     tutorialCardBackgroundBlur = cursor.float(SettingsAppearanceProvider.COLUMN_STYLE1_BACKGROUND_BLUR).coerceIn(0f, 25f),
                     tutorialCardBackgroundVerticalOffset = cursor.int(SettingsAppearanceProvider.COLUMN_STYLE1_BACKGROUND_VERTICAL_OFFSET).coerceIn(-120, 120),
                     tutorialCardBackgroundHorizontalOffset = cursor.int(SettingsAppearanceProvider.COLUMN_STYLE1_BACKGROUND_HORIZONTAL_OFFSET).coerceIn(-120, 120),
-                    tutorialCardBackgroundScale = cursor.int(SettingsAppearanceProvider.COLUMN_STYLE1_BACKGROUND_SCALE).coerceIn(40, 200),
-                    deviceInterfaceStyle = cursor.int(SettingsAppearanceProvider.COLUMN_DEVICE_INTERFACE_STYLE).coerceIn(DEVICE_INTERFACE_STYLE_SYSTEM, DEVICE_INTERFACE_STYLE_TWO),
-                    style2ImageScale = cursor.int(SettingsAppearanceProvider.COLUMN_STYLE2_IMAGE_SCALE).coerceIn(40, 200),
+                    tutorialCardBackgroundScale = cursor.int(SettingsAppearanceProvider.COLUMN_STYLE1_BACKGROUND_SCALE).coerceIn(0, 200),
+                    deviceInterfaceStyle = cursor.int(SettingsAppearanceProvider.COLUMN_DEVICE_INTERFACE_STYLE).coerceIn(DEVICE_INTERFACE_STYLE_SYSTEM, DEVICE_INTERFACE_STYLE_FOUR),
+                    style2ImageScale = cursor.int(SettingsAppearanceProvider.COLUMN_STYLE2_IMAGE_SCALE).coerceIn(0, 200),
                     style2LogoVerticalOffset = cursor.int(SettingsAppearanceProvider.COLUMN_STYLE2_LOGO_VERTICAL_OFFSET).coerceIn(-120, 120),
                     style2ImageLogoSpacing = cursor.int(SettingsAppearanceProvider.COLUMN_STYLE2_IMAGE_LOGO_SPACING).coerceIn(-50, 50),
                     style2LogoHorizontalOffset = cursor.int(SettingsAppearanceProvider.COLUMN_STYLE2_LOGO_HORIZONTAL_OFFSET).coerceIn(-120, 120),
@@ -152,7 +197,7 @@ object SettingsAppearanceSources {
                     style2TextEnabled = cursor.int(SettingsAppearanceProvider.COLUMN_STYLE2_TEXT_ENABLED) != 0,
                     style2Text = cursor.string(SettingsAppearanceProvider.COLUMN_STYLE2_TEXT),
                     style2TextIndependent = cursor.int(SettingsAppearanceProvider.COLUMN_STYLE2_TEXT_INDEPENDENT) != 0,
-                    style2TextScale = cursor.int(SettingsAppearanceProvider.COLUMN_STYLE2_TEXT_SCALE).coerceIn(40, 200),
+                    style2TextScale = cursor.int(SettingsAppearanceProvider.COLUMN_STYLE2_TEXT_SCALE).coerceIn(0, 200),
                     style2TextPosition = cursor.int(SettingsAppearanceProvider.COLUMN_STYLE2_TEXT_POSITION).coerceIn(0, 1),
                     style2TextSpacingAbove = cursor.int(SettingsAppearanceProvider.COLUMN_STYLE2_TEXT_SPACING_ABOVE).coerceIn(-120, 120),
                     style2TextSpacingBelow = cursor.int(SettingsAppearanceProvider.COLUMN_STYLE2_TEXT_SPACING_BELOW).coerceIn(-120, 120),
@@ -171,7 +216,11 @@ object SettingsAppearanceSources {
                     style2BackgroundBlur = cursor.float(SettingsAppearanceProvider.COLUMN_STYLE2_BACKGROUND_BLUR).coerceIn(0f, 25f),
                     style2BackgroundVerticalOffset = cursor.int(SettingsAppearanceProvider.COLUMN_STYLE2_BACKGROUND_VERTICAL_OFFSET).coerceIn(-120, 120),
                     style2BackgroundHorizontalOffset = cursor.int(SettingsAppearanceProvider.COLUMN_STYLE2_BACKGROUND_HORIZONTAL_OFFSET).coerceIn(-120, 120),
-                    style2BackgroundScale = cursor.int(SettingsAppearanceProvider.COLUMN_STYLE2_BACKGROUND_SCALE).coerceIn(40, 200),
+                    style2BackgroundScale = cursor.int(SettingsAppearanceProvider.COLUMN_STYLE2_BACKGROUND_SCALE).coerceIn(0, 200),
+                    style3BackgroundMime = "", style3BackgroundVersion = 0L, style3LogoMime = "", style3LogoVersion = 0L,
+                    processorIconReplacement = cursor.int(SettingsAppearanceProvider.COLUMN_PROCESSOR_ICON).coerceIn(0, PROCESSOR_ICON_MAX),
+                    deviceStyleCustomization = DeviceStyleCustomization.decode(cursor.string(SettingsAppearanceProvider.COLUMN_DEVICE_STYLE_CONTROLS)),
+                    style3UpdateStatusVisible = cursor.int(SettingsAppearanceProvider.COLUMN_STYLE3_UPDATE_STATUS_VISIBLE) != 0,
                 )
             } ?: missing(slot, uri)
         }.getOrElse { missing(slot, uri) }
@@ -186,6 +235,39 @@ object SettingsAppearanceSources {
             context != null -> cache.keys.removeIf { it.startsWith("${context.packageName}:") }
             slot != null -> cache.keys.removeIf { it.endsWith(":$slot") }
         }
+    }
+
+    private fun isDisabledSlotInRemote(prefs: SharedPreferences, slot: String): Boolean = when (slot) {
+        APPEARANCE_SLOT_HOME -> !prefs.getBoolean("home_enabled", false)
+        APPEARANCE_SLOT_DEVICE -> !prefs.getBoolean("device_enabled", false)
+        APPEARANCE_SLOT_LOGO -> prefs.getInt("logo_mode", LOGO_MODE_SYSTEM) == LOGO_MODE_SYSTEM
+        else -> false
+    }
+
+    private fun fromDisabledRemote(prefs: SharedPreferences, slot: String, uri: Uri): SettingsAppearanceSource {
+        val font = when (slot) {
+            APPEARANCE_SLOT_HOME -> prefs.getInt("home_font", 0)
+            APPEARANCE_SLOT_DEVICE -> prefs.getInt("device_font", 0)
+            else -> 0
+        }.coerceIn(0, 2)
+        val fallbackStyle = if (prefs.getBoolean("tutorial_card_enabled", false)) DEVICE_INTERFACE_STYLE_ONE else DEVICE_INTERFACE_STYLE_SYSTEM
+        val processorIcon = remoteProfile?.let { profilePrefs ->
+            runCatching {
+                val p = profilePrefs.toDeviceProfileSettings()
+                if (p.enabled) p.processorIcon else PROCESSOR_ICON_SYSTEM
+            }.getOrDefault(PROCESSOR_ICON_SYSTEM)
+        } ?: PROCESSOR_ICON_SYSTEM
+        return missing(slot, uri).copy(
+            fontMode = font,
+            scale = prefs.getInt("logo_scale", 100).coerceIn(50, 200),
+            logoMode = prefs.getInt("logo_mode", LOGO_MODE_SYSTEM).coerceIn(LOGO_MODE_SYSTEM, LOGO_MODE_KEEP_ADVANCED_MATERIAL),
+            lightCardOpacity = prefs.getInt("light_card_opacity", 100).coerceIn(0, 100),
+            tutorialCardEnabled = prefs.getBoolean("tutorial_card_enabled", false),
+            deviceInterfaceStyle = prefs.getInt("device_interface_style", fallbackStyle)
+                .coerceIn(DEVICE_INTERFACE_STYLE_SYSTEM, DEVICE_INTERFACE_STYLE_FOUR),
+            style3UpdateStatusVisible = prefs.getBoolean("style3_update_status_visible", true),
+            processorIconReplacement = processorIcon.coerceIn(0, PROCESSOR_ICON_MAX),
+        )
     }
 
     private fun missing(slot: String, uri: Uri) = SettingsAppearanceSource(
@@ -210,6 +292,8 @@ object SettingsAppearanceSources {
         style2LogoColorMode = 0, style2VersionColorMode = 0, style2TextColorMode = 0,
         style2BackgroundVerticalOffset = 0, style2BackgroundHorizontalOffset = 0,
         style2BackgroundScale = 100,
+        style3BackgroundMime = "", style3BackgroundVersion = 0L,
+        style3LogoMime = "", style3LogoVersion = 0L,
     )
 
     private fun android.database.Cursor.index(name: String) = getColumnIndex(name)

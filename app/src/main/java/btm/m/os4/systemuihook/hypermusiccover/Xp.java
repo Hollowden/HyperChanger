@@ -360,4 +360,13 @@ public final class Xp {
         if (primitive == double.class) return Double.class;
         return primitive;
     }
+
+    public static Object tryCallMethod(Object obj, String name, Object... args) {
+        if (obj == null) return null;
+        try {
+            return callMethod(obj, name, args);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
 }

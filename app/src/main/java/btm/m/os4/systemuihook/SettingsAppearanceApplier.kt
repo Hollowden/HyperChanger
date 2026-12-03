@@ -31,14 +31,18 @@ object SettingsAppearanceApplier {
     private val fallbackTextModes = Collections.synchronizedMap(WeakHashMap<TextView, Int>())
     private val logoSessions = Collections.synchronizedMap(WeakHashMap<Any, LogoSession>())
     private val cardSessions = Collections.synchronizedMap(WeakHashMap<Activity, CardAlphaSession>())
-    private val deviceCardOpacitySessions = WeakHashMap<Any, DeviceCardOpacitySession>()
-    private val preferenceCardOpacitySessions = WeakHashMap<Any, SettingsPreferenceCardOpacitySession>()
     private val tutorialCards = Collections.synchronizedMap(WeakHashMap<Any, TutorialCardSession>())
     private val deviceInfoCards = Collections.synchronizedMap(WeakHashMap<Any, DeviceInfoCardsSession>())
     private val harmonyCards = Collections.synchronizedMap(WeakHashMap<Any, HarmonyCardSession>())
     private val harmonyInfoCards = Collections.synchronizedMap(WeakHashMap<Any, HarmonyInfoCardsSession>())
+    private val colorOsCards = Collections.synchronizedMap(WeakHashMap<Any, ColorOsCardSession>())
+    private val colorOsInfoCards = Collections.synchronizedMap(WeakHashMap<Any, ColorOsInfoCardsSession>())
+    private val separateDeviceDetails = Collections.synchronizedMap(WeakHashMap<Any, SeparateDeviceDetailsSession>())
+    private val styleFourSessions = Collections.synchronizedMap(WeakHashMap<Any, DeviceStyleFourSession>())
+    private val deviceCardSpacing = Collections.synchronizedMap(WeakHashMap<Any, DeviceCardSpacingSession>())
     private val cardLikeViews = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
     private val cardColorResources = Collections.synchronizedMap(WeakHashMap<Resources, MutableMap<Int, Boolean>>())
+    private val logoResources = Collections.synchronizedMap(WeakHashMap<Resources, MutableMap<Int, String>>())
     private val internalTextColor = ThreadLocal<Boolean>()
     private val internalLogo = ThreadLocal<Boolean>()
 
@@ -48,14 +52,11 @@ object SettingsAppearanceApplier {
         SettingsAppearanceSources.query(context, APPEARANCE_SLOT_DEVICE).exists
     }.getOrDefault(false)
 
-    fun applyDevice(fragment: Any) {
+    fun applyDevice(fragment: Any, prepareSeparateCards: (Any) -> Unit = {}) {
         runCatching {
             val context = fragment.javaClass.getMethod("getContext").invoke(fragment) as? android.content.Context ?: return
             val source = SettingsAppearanceSources.query(context, APPEARANCE_SLOT_DEVICE)
             fragmentActivity(fragment)?.let { applyCardOpacity(it, source.lightCardOpacity) }
-            val root = fragment.javaClass.getMethod("getView").invoke(fragment) as? View
-            applyDeviceCardOpacity(fragment, root, source)
-            applyPreferenceCardOpacity(fragment, root, source, devicePage = true)
             val old = deviceLayers[fragment]
             Log.i(TAG, "device apply class=${fragment.javaClass.name} exists=${source.exists} enabled=${source.enabled} mime=${source.mime} size=${source.size}")
             if (!source.exists) {
@@ -66,7 +67,7 @@ object SettingsAppearanceApplier {
                 // selected, even if the stock device background is disabled.
                 if (old != null || source.deviceInterfaceStyle != DEVICE_INTERFACE_STYLE_SYSTEM || source.tutorialCardEnabled) {
                     fragmentActivity(fragment)?.let { applyFontMode(it, source.fontMode) }
-                    applyTutorialCard(fragment)
+                    applyTutorialCard(fragment, prepareSeparateCards)
                 }
                 return
             }
@@ -76,12 +77,12 @@ object SettingsAppearanceApplier {
                 old.view.onHostResume()
                 old.refresh(context)
                 fragmentActivity(fragment)?.let { applyFontMode(it, source.fontMode) }
-                applyTutorialCard(fragment)
+                applyTutorialCard(fragment, prepareSeparateCards)
                 return
             }
             val background = findDeviceBackground(fragment, context) ?: run {
                 Log.w(TAG, "device fragment has no mBgEffectView class=${fragment.javaClass.name}")
-                applyTutorialCard(fragment)
+                applyTutorialCard(fragment, prepareSeparateCards)
                 return
             }
             val parent = background.parent as? ViewGroup ?: return
@@ -96,7 +97,7 @@ object SettingsAppearanceApplier {
             deviceLayers[fragment] = session
             Log.i(TAG, "device attached media=${media.javaClass.name} parent=${media.parent?.javaClass?.name}")
             fragmentActivity(fragment)?.let { applyFontMode(it, source.fontMode) }
-            applyTutorialCard(fragment)
+            applyTutorialCard(fragment, prepareSeparateCards)
         }.onFailure { error -> Log.e(TAG, "device apply failed", error) }
     }
 
@@ -133,54 +134,27 @@ object SettingsAppearanceApplier {
         }
     }
 
-    private fun applyDeviceCardOpacity(owner: Any, root: View?, source: SettingsAppearanceSource) {
-        val current = deviceCardOpacitySessions[owner]
-        if (root == null || !source.exists || source.deviceCardOpacity == 100 ||
-            root.findViewById<View>(root.resources.getIdentifier("device_params", "id", root.context.packageName)) == null
-        ) {
-            deviceCardOpacitySessions.remove(owner)?.remove()
-            return
-        }
-        val session = if (current?.root === root) current else {
-            current?.remove()
-            DeviceCardOpacitySession(root).also { deviceCardOpacitySessions[owner] = it }
-        }
-        session.update(source.deviceCardOpacity)
-    }
-
-    private fun applyPreferenceCardOpacity(owner: Any, root: View?, source: SettingsAppearanceSource, devicePage: Boolean) {
-        val opacity = if (devicePage) source.deviceCardOpacity else source.homeCardOpacity
-        if (root == null || !source.exists || opacity == 100) {
-            preferenceCardOpacitySessions.remove(owner)?.remove()
-            return
-        }
-        val current = preferenceCardOpacitySessions[owner]
-        val session = if (current?.root === root) current else {
-            current?.remove()
-            SettingsPreferenceCardOpacitySession(root, devicePage).also { preferenceCardOpacitySessions[owner] = it }
-        }
-        session.update(opacity)
-    }
-
     fun stopDevice(fragment: Any?) {
         fragment?.let { deviceLayers[it]?.view?.onHostStop() }
     }
     fun destroyDevice(fragment: Any?) {
         if (fragment == null) return
-        deviceCardOpacitySessions.remove(fragment)?.remove()
-        preferenceCardOpacitySessions.remove(fragment)?.remove()
         deviceLayers.remove(fragment)?.remove()
         tutorialCards.remove(fragment)?.remove()
         deviceInfoCards.remove(fragment)?.remove()
         harmonyCards.remove(fragment)?.remove()
         harmonyInfoCards.remove(fragment)?.remove()
+        colorOsCards.remove(fragment)?.remove()
+        colorOsInfoCards.remove(fragment)?.remove()
+        separateDeviceDetails.remove(fragment)?.remove()
+        deviceCardSpacing.remove(fragment)?.remove()
+        styleFourSessions.remove(fragment)?.remove()
     }
     fun stop(activity: Activity?) { activity?.let { layers[it]?.view?.onHostStop() } }
     fun destroy(activity: Activity?) {
         if (activity == null) return
         layers.remove(activity)?.remove()
         cardSessions.remove(activity)?.remove()
-        preferenceCardOpacitySessions.remove(activity)?.remove()
         restoreTextColors(activity.window?.decorView)
     }
 
@@ -189,7 +163,7 @@ object SettingsAppearanceApplier {
         logoSessions.remove(fragment)?.restore()
     }
 
-    fun applyTutorialCard(fragment: Any) {
+    fun applyTutorialCard(fragment: Any, prepareSeparateCards: (Any) -> Unit = {}) {
         runCatching {
             val context = fragment.javaClass.getMethod("getContext").invoke(fragment) as? android.content.Context ?: return
             val root = fragment.javaClass.getMethod("getView").invoke(fragment) as? View ?: return
@@ -205,15 +179,32 @@ object SettingsAppearanceApplier {
             // before adding our independent replacement card.
             val animationSource = target.findViewById<View>(animationLayoutId)
             val style = SettingsAppearanceSources.query(context, APPEARANCE_SLOT_DEVICE_IMAGE).deviceInterfaceStyle
+            if (style != DEVICE_INTERFACE_STYLE_FOUR) styleFourSessions.remove(fragment)?.remove()
+            if (style != DEVICE_INTERFACE_STYLE_THREE) {
+                colorOsCards.remove(fragment)?.remove()
+                colorOsInfoCards.remove(fragment)?.remove()
+                separateDeviceDetails.remove(fragment)?.remove()
+            }
+            val nameCard = root.findViewById<View>(context.resources.getIdentifier("device_name_card_view", "id", context.packageName))
+            val infoContainer = nameCard?.parent as? View
+            val detailContainer = root.findViewById<View>(context.resources.getIdentifier("device_params", "id", context.packageName))
+            if (style in DEVICE_INTERFACE_STYLE_ONE..DEVICE_INTERFACE_STYLE_THREE && infoContainer != null && detailContainer != null) {
+                val oldSpacing = deviceCardSpacing[fragment]
+                if (oldSpacing == null || !oldSpacing.matches(infoContainer, detailContainer)) {
+                    oldSpacing?.remove()
+                    deviceCardSpacing[fragment] = DeviceCardSpacingSession(infoContainer, detailContainer)
+                }
+                deviceCardSpacing[fragment]?.enforce()
+            } else deviceCardSpacing.remove(fragment)?.remove()
             when (style) {
                 DEVICE_INTERFACE_STYLE_ONE -> {
                     harmonyCards.remove(fragment)?.remove()
                     harmonyInfoCards.remove(fragment)?.remove()
                     val source = SettingsAppearanceSources.query(context, APPEARANCE_SLOT_DEVICE_IMAGE)
                     val logo = SettingsAppearanceSources.query(context, APPEARANCE_SLOT_CUSTOM_DEVICE_LOGO)
-                    applyDeviceInfoCards(fragment, context, root, source.copy(tutorialCardInfoCardsEnabled = true))
                     val old = tutorialCards[fragment]
                     val background = SettingsAppearanceSources.query(context, APPEARANCE_SLOT_STYLE1_UPDATE_BACKGROUND)
+                    applyDeviceInfoCards(fragment, context, root, source.copy(tutorialCardInfoCardsEnabled = true), background)
                     val key = source.cacheKey() + logo.cacheKey() + background.cacheKey()
                     if (old != null && old.matches(target, spacer) && old.key == key) {
                         old.enforceTutorialLayout(context)
@@ -256,21 +247,132 @@ object SettingsAppearanceApplier {
                         harmonyCards[fragment] = session
                         card.refresh(image)
                     }
-                    applyHarmonyInfoCards(fragment, context, root, image)
+                    applyHarmonyInfoCards(fragment, context, root, image, background)
+                }
+                DEVICE_INTERFACE_STYLE_FOUR -> {
+                    tutorialCards.remove(fragment)?.remove()
+                    deviceInfoCards.remove(fragment)?.remove()
+                    harmonyCards.remove(fragment)?.remove()
+                    harmonyInfoCards.remove(fragment)?.remove()
+                    val storage = root.findViewById<View>(context.resources.getIdentifier("device_memory_card_view", "id", context.packageName))
+                    val parent = nameCard?.parent as? LinearLayout
+                    val recycler = detailContainer?.findViewById<View>(context.resources.getIdentifier("description_grid", "id", context.packageName))
+                    if (nameCard != null && storage != null && parent != null && storage.parent === parent && detailContainer != null && recycler != null) {
+                        val background = SettingsAppearanceSources.query(context, APPEARANCE_SLOT_STYLE4_BACKGROUND)
+                        val logo = SettingsAppearanceSources.query(context, APPEARANCE_SLOT_STYLE4_LOGO)
+                        val key = background.cacheKey() + logo.cacheKey() + context.resources.configuration.uiMode
+                        val old = styleFourSessions[fragment]
+                        if (old != null && old.matches(target, parent, recycler, key)) old.enforce()
+                        else {
+                            old?.remove()
+                            styleFourSessions[fragment] = DeviceStyleFourSession(
+                                target, spacer, animationSource, parent, detailContainer, recycler, nameCard, storage,
+                                root.findViewById<View>(context.resources.getIdentifier("miui_version_text", "id", context.packageName)),
+                                background, logo, prepareSeparateCards, key,
+                            )
+                        }
+                    }
+                }
+                DEVICE_INTERFACE_STYLE_THREE -> {
+                    tutorialCards.remove(fragment)?.remove()
+                    deviceInfoCards.remove(fragment)?.remove()
+                    harmonyCards.remove(fragment)?.remove()
+                    harmonyInfoCards.remove(fragment)?.remove()
+                    val background = SettingsAppearanceSources.query(context, APPEARANCE_SLOT_STYLE3_BACKGROUND)
+                    val logo = SettingsAppearanceSources.query(context, APPEARANCE_SLOT_STYLE3_LOGO)
+                    val old = colorOsCards[fragment]
+                    val key = background.cacheKey() + logo.cacheKey()
+                    val updateSource = root.findViewById<View>(context.resources.getIdentifier("miui_version_text", "id", context.packageName))
+                    if (old != null && old.matches(target, spacer) && old.key == key) {
+                        old.enforce(context)
+                        old.view.refresh(background, logo)
+                    } else {
+                        old?.remove()
+                        val card = ColorOsUpdateCardView(context, background, logo, updateSource, spacer ?: target)
+                        target.addView(card, colorOsCardLayoutParams(context))
+                        val session = ColorOsCardSession(target, spacer, spacer?.layoutParams, animationSource, card, key)
+                        session.enforce(context)
+                        colorOsCards[fragment] = session
+                    }
+                    val name = root.findViewById<View>(context.resources.getIdentifier("device_name_card_view", "id", context.packageName))
+                    val storage = root.findViewById<View>(context.resources.getIdentifier("device_memory_card_view", "id", context.packageName))
+                    if (name != null && storage != null && name.parent === storage.parent && name.parent is LinearLayout) {
+                        val parent = name.parent as LinearLayout
+                        val oldInfo = colorOsInfoCards[fragment]
+                        if (oldInfo == null || !oldInfo.matches(parent, name, storage)) {
+                            oldInfo?.remove()
+                            val row = ColorOsInfoCardsView(context, name, storage, background)
+                            parent.addView(row, parent.indexOfChild(name), LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
+                            val info = ColorOsInfoCardsSession(parent, name, storage, row)
+                            info.enforce()
+                            colorOsInfoCards[fragment] = info
+                        } else {
+                            oldInfo.enforce()
+                            oldInfo.view.refresh(background)
+                        }
+                    }
+                    applySeparateDeviceDetails(
+                        fragment,
+                        context,
+                        detailContainer,
+                        SettingsAppearanceSources.query(context, APPEARANCE_SLOT_DEVICE_IMAGE),
+                        prepareSeparateCards,
+                    )
                 }
                 else -> {
                     tutorialCards.remove(fragment)?.remove()
                     deviceInfoCards.remove(fragment)?.remove()
                     harmonyCards.remove(fragment)?.remove()
                     harmonyInfoCards.remove(fragment)?.remove()
+                    separateDeviceDetails.remove(fragment)?.remove()
                 }
             }
         }.onFailure { error -> Log.e(TAG, "tutorial card apply failed", error) }
     }
 
-    private fun applyHarmonyInfoCards(fragment: Any, context: android.content.Context, root: View, image: SettingsAppearanceSource) {
-        val pageBackground = SettingsAppearanceSources.query(context, APPEARANCE_SLOT_DEVICE)
-        val opacity = if (pageBackground.exists) pageBackground.deviceCardOpacity else 100
+    private fun applySeparateDeviceDetails(
+        fragment: Any,
+        context: android.content.Context,
+        detailContainer: View?,
+        source: SettingsAppearanceSource,
+        prepareSeparateCards: (Any) -> Unit,
+    ) {
+        val enabled = source.deviceStyleCustomization.separateDetailsEnabled
+        val host = detailContainer as? ViewGroup
+        val recycler = host?.findViewById<View>(context.resources.getIdentifier("description_grid", "id", context.packageName))
+        if (!enabled || host == null || recycler == null) {
+            separateDeviceDetails.remove(fragment)?.remove()
+            return
+        }
+        val old = separateDeviceDetails[fragment]
+        val iconStyle = source.deviceStyleCustomization.separateDetailsIconStyle
+        val follows = source.deviceStyleCustomization.separateProcessorIcon == 1
+        val processorIconStyle = if (follows) {
+            if (source.processorIconReplacement == PROCESSOR_ICON_SYSTEM) 0 else source.processorIconReplacement + 1
+        } else source.deviceStyleCustomization.separateProcessorIcon
+        val iconSlot = if (follows) APPEARANCE_SLOT_CPU_ICON else APPEARANCE_SLOT_STYLE3_CPU_ICON
+        val assetKey = if (processorIconStyle == 9) SettingsAppearanceSources.query(context, iconSlot).cacheKey() else ""
+        val cameraAssetKey = if (source.deviceStyleCustomization.cameraBrand == 10) {
+            SettingsAppearanceSources.query(context, APPEARANCE_SLOT_STYLE3_CAMERA_BRAND).cacheKey()
+        } else ""
+        val key = "$iconStyle:$processorIconStyle:$iconSlot:$assetKey:$cameraAssetKey:${source.deviceStyleCustomization.encode()}"
+        if (old != null && old.matches(host, recycler, key)) {
+            old.refresh()
+            return
+        }
+        old?.remove()
+        val replacement = SeparateDeviceDetailsView(
+            context,
+            iconStyle,
+            processorIconStyle,
+            prepareSeparateCards,
+            iconSlot,
+            source.deviceStyleCustomization,
+        )
+        separateDeviceDetails[fragment] = SeparateDeviceDetailsSession(host, recycler, replacement, key)
+    }
+
+    private fun applyHarmonyInfoCards(fragment: Any, context: android.content.Context, root: View, image: SettingsAppearanceSource, background: SettingsAppearanceSource) {
         val old = harmonyInfoCards[fragment]
         val nameId = context.resources.getIdentifier("device_name_card_view", "id", context.packageName)
         val storageId = context.resources.getIdentifier("device_memory_card_view", "id", context.packageName)
@@ -280,17 +382,14 @@ object SettingsAppearanceApplier {
         if (parent !== storage.parent) return
         if (old != null && old.matches(parent, name, storage, image.cacheKey())) {
             old.enforce()
-            old.view.refresh(image.style2ImageScale, opacity)
+            old.view.refreshBackground(background)
+            old.view.refresh(image.style2ImageScale)
             return
         }
         old?.remove()
-        val row = HarmonyInfoCardsView(context, name, storage, image)
-        row.refresh(image.style2ImageScale, opacity)
+        val row = HarmonyInfoCardsView(context, name, storage, image, background)
         val index = parent.indexOfChild(name).coerceAtLeast(0)
-        // The stock parameter card adds a 12dp top margin. Reduce this
-        // replacement row's contribution from 10dp to 5dp so the combined
-        // gap is approximately 75% of the previous spacing.
-        parent.addView(row, index, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, tutorialDp(context, 182)).apply { bottomMargin = tutorialDp(context, 4.88f) })
+        parent.addView(row, index, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, tutorialDp(context, 182)))
         val session = HarmonyInfoCardsSession(parent, name, storage, row, image.cacheKey())
         session.enforce()
         harmonyInfoCards[fragment] = session
@@ -301,6 +400,7 @@ object SettingsAppearanceApplier {
         context: android.content.Context,
         root: View,
         source: SettingsAppearanceSource,
+        background: SettingsAppearanceSource,
     ) {
         val old = deviceInfoCards[fragment]
         if (!source.tutorialCardInfoCardsEnabled) {
@@ -316,17 +416,16 @@ object SettingsAppearanceApplier {
         if (parent !== storage.parent) return
         if (old != null && old.matches(parent, name, storage)) {
             old.enforce()
+            old.view.refreshBackground(background)
             return
         }
         old?.remove()
-        val row = DeviceInfoCardsView(context, name, storage)
+        val row = DeviceInfoCardsView(context, name, storage, background)
         val index = parent.indexOfChild(name).coerceAtLeast(0)
         parent.addView(row, index, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             tutorialDp(context, 148),
-        ).apply {
-            bottomMargin = tutorialDp(context, 6)
-        })
+        ))
         val session = DeviceInfoCardsSession(parent, name, storage, row)
         session.enforce()
         deviceInfoCards[fragment] = session
@@ -390,7 +489,8 @@ object SettingsAppearanceApplier {
                 return
             }
             applyLogoDrawable(target, drawable)
-            session.applyMaterialPolicy(source.logoMode == LOGO_MODE_NO_ADVANCED_MATERIAL)
+            session.applyRecognitionPolicy(source.deviceStyleCustomization.logoKeepsColors(source.slot))
+            session.applyMaterialPolicy(source.logoMode == LOGO_MODE_NO_ADVANCED_MATERIAL || source.deviceStyleCustomization.logoKeepsColors(source.slot))
         }.onFailure { error -> Log.e(TAG, "logo apply failed", error) }
     }
 
@@ -413,7 +513,8 @@ object SettingsAppearanceApplier {
             val session = existing ?: LogoSession(target).also { logoSessions[activity] = it }
             val drawable = LogoDrawableLoader.load(activity, source) ?: return
             applyLogoDrawable(target, drawable)
-            session.applyMaterialPolicy(source.logoMode == LOGO_MODE_NO_ADVANCED_MATERIAL)
+            session.applyRecognitionPolicy(source.deviceStyleCustomization.logoKeepsColors(source.slot))
+            session.applyMaterialPolicy(source.logoMode == LOGO_MODE_NO_ADVANCED_MATERIAL || source.deviceStyleCustomization.logoKeepsColors(source.slot))
         }
     }
 
@@ -422,10 +523,10 @@ object SettingsAppearanceApplier {
     }
 
     fun logoReplacement(view: ImageView): Drawable? {
-        if (internalLogo.get() == true || view.context.packageName != "com.android.settings") return null
-        if (isCustomDeviceCardEnabled(view.context)) return null
+        if (internalLogo.get() == true || view.id == View.NO_ID || view.context.packageName != "com.android.settings") return null
         val idName = runCatching { view.resources.getResourceEntryName(view.id).lowercase() }.getOrDefault("")
         if (idName != "miui_logo_view" && !idName.contains("logo")) return null
+        if (isCustomDeviceCardEnabled(view.context)) return null
         val source = SettingsAppearanceSources.query(view.context, APPEARANCE_SLOT_LOGO)
         if (!source.exists || source.logoMode == LOGO_MODE_SYSTEM) return null
         return LogoDrawableLoader.load(view.context, source)
@@ -449,10 +550,23 @@ object SettingsAppearanceApplier {
         resources: Resources,
         resourceId: Int,
     ): Drawable? {
-        if (internalLogo.get() == true || context.packageName != "com.android.settings" || isCustomDeviceCardEnabled(context)) return null
-        val packageName = runCatching { resources.getResourcePackageName(resourceId) }.getOrNull()
-        if (packageName != null && packageName != "com.android.settings") return null
-        val name = runCatching { resources.getResourceEntryName(resourceId).lowercase() }.getOrNull() ?: return null
+        if (internalLogo.get() == true || context.packageName != "com.android.settings") return null
+        val cachedName = synchronized(logoResources) { logoResources[resources]?.get(resourceId) }
+        val name = cachedName ?: run {
+            val packageName = runCatching { resources.getResourcePackageName(resourceId) }.getOrNull()
+            val entry = if (packageName == null || packageName == "com.android.settings") {
+                runCatching { resources.getResourceEntryName(resourceId).lowercase() }.getOrNull()
+                    ?.takeIf(::isAnyLogoResource)
+                    .orEmpty()
+            } else {
+                ""
+            }
+            synchronized(logoResources) {
+                logoResources.getOrPut(resources) { HashMap() }[resourceId] = entry
+            }
+            entry
+        }
+        if (name.isEmpty() || isCustomDeviceCardEnabled(context)) return null
         val source = SettingsAppearanceSources.query(context, APPEARANCE_SLOT_LOGO)
         if (!source.exists || source.logoMode == LOGO_MODE_SYSTEM || !isLogoResource(name, source.logoMode)) return null
         val drawable = LogoDrawableLoader.load(context, source) ?: run {
@@ -461,6 +575,11 @@ object SettingsAppearanceApplier {
         }
         return LogoDrawableLoader.forBackground(drawable, source.scale / 100f)
     }
+
+    private fun isAnyLogoResource(name: String): Boolean =
+        name == "xiaomi_os_logo" || name == "xiaomi_os_logo_new" || name == "xiaomi_os_logo_new_lite" ||
+            name == "provision_os_logo" || name == "provision_os_logo_big" ||
+            name == "provision_os_logo_lite" || name == "provision_os_logo_small"
 
     private fun isLogoResource(name: String, mode: Int): Boolean {
         val xiaomi = name == "xiaomi_os_logo" || name == "xiaomi_os_logo_new" || name == "xiaomi_os_logo_new_lite"
@@ -474,7 +593,7 @@ object SettingsAppearanceApplier {
     }
 
     private fun isCustomDeviceCardEnabled(context: android.content.Context): Boolean =
-        SettingsAppearanceSources.query(context, APPEARANCE_SLOT_DEVICE_IMAGE).deviceInterfaceStyle != DEVICE_INTERFACE_STYLE_SYSTEM
+        SettingsAppearanceSources.deviceInterfaceStyle(context) != DEVICE_INTERFACE_STYLE_SYSTEM
 
     fun cardColorResourceReplacement(
         context: android.content.Context,
@@ -483,10 +602,7 @@ object SettingsAppearanceApplier {
         resolvedColor: Int,
     ): Int? {
         if (context.packageName != "com.android.settings" || !isLightMode(resources)) return null
-        val opacity = SettingsAppearanceSources.query(context, APPEARANCE_SLOT_HOME)
-            .lightCardOpacity.coerceIn(0, 100)
-        if (opacity >= 100) return null
-        val matches = cardColorResources[resources]?.get(resourceId) ?: run {
+        val matches = synchronized(cardColorResources) { cardColorResources[resources]?.get(resourceId) } ?: run {
             val packageName = runCatching { resources.getResourcePackageName(resourceId) }.getOrNull()
             val name = runCatching { resources.getResourceEntryName(resourceId).lowercase() }.getOrNull()
             // Fail closed. The previous default treated an unresolvable id as a card colour, so
@@ -494,10 +610,14 @@ object SettingsAppearanceApplier {
             // it belonged to lost its background. Only a positively identified Settings card colour
             // may be replaced.
             val result = packageName == "com.android.settings" && name != null && name in LIGHT_CARD_COLOR_RESOURCES
-            cardColorResources.getOrPut(resources) { HashMap() }[resourceId] = result
+            synchronized(cardColorResources) {
+                cardColorResources.getOrPut(resources) { HashMap() }[resourceId] = result
+            }
             result
         }
         if (!matches) return null
+        val opacity = lightCardOpacity(context)
+        if (opacity >= 100) return null
         val alpha = opacity * 255 / 100
         val replacement = (alpha shl 24) or 0x00FFFFFF
         return replacement
@@ -544,7 +664,7 @@ object SettingsAppearanceApplier {
     }
 
     private fun lightCardOpacity(context: android.content.Context): Int =
-        SettingsAppearanceSources.query(context, APPEARANCE_SLOT_HOME).lightCardOpacity.coerceIn(0, 100)
+        SettingsAppearanceSources.lightCardOpacity(context)
 
     private fun cardColor(opacity: Int): Int = (opacity * 255 / 100 shl 24) or 0x00FFFFFF
 
@@ -579,6 +699,16 @@ object SettingsAppearanceApplier {
         topMargin = tutorialDp(context, 18)
     }
 
+    private fun colorOsCardLayoutParams(context: android.content.Context) = FrameLayout.LayoutParams(
+        ViewGroup.LayoutParams.MATCH_PARENT,
+        tutorialDp(context, 320),
+        Gravity.TOP,
+    ).apply {
+        leftMargin = tutorialDp(context, 12)
+        rightMargin = tutorialDp(context, 12)
+        topMargin = tutorialDp(context, 18)
+    }
+
     fun applyLogoDrawable(view: ImageView, drawable: Drawable) {
         internalLogo.set(true)
         try {
@@ -587,7 +717,12 @@ object SettingsAppearanceApplier {
             view.scaleX = 1f
             view.scaleY = 1f
             view.setImageDrawable(drawable)
-            view.scaleX = SettingsAppearanceSources.query(view.context, APPEARANCE_SLOT_LOGO).scale / 100f
+            val source = SettingsAppearanceSources.query(view.context, APPEARANCE_SLOT_LOGO)
+            if (source.deviceStyleCustomization.logoKeepsColors(source.slot)) {
+                view.imageTintList = null
+                view.clearColorFilter()
+            }
+            view.scaleX = source.scale / 100f
             view.scaleY = view.scaleX
         } finally {
             internalLogo.remove()
@@ -595,18 +730,15 @@ object SettingsAppearanceApplier {
     }
 
     fun cardBlurAlpha(view: View): Float? {
-        if (view.context.packageName != "com.android.settings") return null
-        val source = SettingsAppearanceSources.query(view.context, APPEARANCE_SLOT_DEVICE)
-        if (!isLightMode(view) || source.lightCardOpacity >= 100 || !isCardLike(view)) return null
-        return source.lightCardOpacity.coerceIn(0, 100) / 100f
+        if (view.context.packageName != "com.android.settings" || !isLightMode(view) || !isCardLike(view)) return null
+        val opacity = lightCardOpacity(view.context)
+        if (opacity >= 100) return null
+        return opacity / 100f
     }
 
     private fun applyActivity(activity: Activity, slot: String) {
         runCatching {
             val source = SettingsAppearanceSources.query(activity, slot)
-            if (slot == APPEARANCE_SLOT_HOME) {
-                applyPreferenceCardOpacity(activity, activity.findViewById(android.R.id.content), source, devicePage = false)
-            }
             applyCardOpacity(activity, source.lightCardOpacity)
             val old = layers[activity]
             if (!source.exists) {
@@ -761,8 +893,15 @@ object SettingsAppearanceApplier {
         private val originalDrawable = view.drawable
         private val originalScaleX = view.scaleX
         private val originalScaleY = view.scaleY
+        private val originalTint = view.imageTintList
+        private val originalFilter = view.colorFilter
         private val materialViews = ArrayList<Pair<View, Drawable?>>()
         private var materialCleared = false
+
+        fun applyRecognitionPolicy(keepColors: Boolean) {
+            view.imageTintList = if (keepColors) null else originalTint
+            view.colorFilter = if (keepColors) null else originalFilter
+        }
 
         fun applyMaterialPolicy(removeMaterial: Boolean) {
             if (!removeMaterial) {
@@ -792,6 +931,8 @@ object SettingsAppearanceApplier {
             view.setImageDrawable(originalDrawable)
             view.scaleX = originalScaleX
             view.scaleY = originalScaleY
+            view.imageTintList = originalTint
+            view.colorFilter = originalFilter
             restoreMaterial()
         }
     }
@@ -804,6 +945,7 @@ object SettingsAppearanceApplier {
         val view: TutorialDeviceCardView,
         val key: String,
     ) {
+        private val scrollTransition = DeviceCardScrollTransition(view, host)
         private val originalHostBackground = host.background
         private val originalChildVisibility = List(host.childCount) { index ->
             host.getChildAt(index)
@@ -822,13 +964,6 @@ object SettingsAppearanceApplier {
             // Only its stock children are hidden, so the imported logo and card are
             // the sole visible content while all presenter references stay valid.
             host.background = null
-            host.clipChildren = false
-            host.clipToPadding = false
-            (host.parent as? ViewGroup)?.let { p ->
-                p.clipChildren = false
-                p.clipToPadding = false
-            }
-            host.minimumHeight = SettingsAppearanceApplier.tutorialDp(context, 211)
             view.visibility = View.VISIBLE
             originalChildVisibility.forEach { (child, _) -> child.visibility = View.INVISIBLE }
             spacer?.setOnLongClickListener { view.toggleBackgroundByLongPress() }
@@ -837,11 +972,12 @@ object SettingsAppearanceApplier {
             val original = spacerLayoutParams ?: return
             spacer?.layoutParams = SettingsAppearanceApplier.compactVersionCardSpacer(
                 original,
-                SettingsAppearanceApplier.tutorialDp(context, 211),
+                SettingsAppearanceApplier.tutorialDp(context, 210),
             )
         }
 
         fun remove() {
+            scrollTransition.clear()
             if (animationListenerAttached) {
                 runCatching { host.viewTreeObserver.removeOnPreDrawListener(animationSync) }
                 animationListenerAttached = false
@@ -863,12 +999,7 @@ object SettingsAppearanceApplier {
         }
 
         private fun syncCardAnimation() {
-            val source = animationSource ?: return
-            view.translationX = source.translationX
-            view.translationY = source.translationY
-            view.scaleX = source.scaleX
-            view.scaleY = source.scaleY
-            view.alpha = source.alpha
+            scrollTransition.apply(animationSource)
         }
     }
 
@@ -880,6 +1011,7 @@ object SettingsAppearanceApplier {
         val view: HarmonyUpdateCardView,
         val key: String,
     ) {
+        private val scrollTransition = DeviceCardScrollTransition(view, host)
         private val originalHostBackground = host.background
         private val originalChildVisibility = List(host.childCount) { index -> host.getChildAt(index) }
             .filter { it !== view }
@@ -891,14 +1023,6 @@ object SettingsAppearanceApplier {
 
         fun enforce(context: android.content.Context) {
             host.background = null
-            // 关闭宿主及父级裁剪并保障最小高度，防止顶部圆角版本卡片在首次测量或滚动回弹时顶边被切掉一块
-            host.clipChildren = false
-            host.clipToPadding = false
-            (host.parent as? ViewGroup)?.let { p ->
-                p.clipChildren = false
-                p.clipToPadding = false
-            }
-            host.minimumHeight = SettingsAppearanceApplier.tutorialDp(context, 274)
             view.visibility = View.VISIBLE
             view.attach()
             originalChildVisibility.forEach { (child, _) -> child.visibility = View.INVISIBLE }
@@ -907,12 +1031,12 @@ object SettingsAppearanceApplier {
                 attached = true
             }
             sync()
-            view.invalidateOutline()
             val original = spacerLayoutParams ?: return
-            spacer?.layoutParams = SettingsAppearanceApplier.compactVersionCardSpacer(original, SettingsAppearanceApplier.tutorialDp(context, 274))
+            spacer?.layoutParams = SettingsAppearanceApplier.compactVersionCardSpacer(original, SettingsAppearanceApplier.tutorialDp(context, 273))
         }
 
         fun remove() {
+            scrollTransition.clear()
             view.dispose()
             if (attached) runCatching { host.viewTreeObserver.removeOnPreDrawListener(animationSync) }
             attached = false
@@ -923,12 +1047,7 @@ object SettingsAppearanceApplier {
         }
 
         private fun sync() {
-            val source = animationSource ?: return
-            view.translationX = source.translationX
-            view.translationY = source.translationY
-            view.scaleX = source.scaleX
-            view.scaleY = source.scaleY
-            view.alpha = source.alpha
+            scrollTransition.apply(animationSource)
         }
     }
 
@@ -936,7 +1055,7 @@ object SettingsAppearanceApplier {
         private val parent: LinearLayout,
         private val name: View,
         private val storage: View,
-        private val view: DeviceInfoCardsView,
+        val view: DeviceInfoCardsView,
     ) {
         private val originalBackground = parent.background
         private val originalChildVisibility = List(parent.childCount) { index ->

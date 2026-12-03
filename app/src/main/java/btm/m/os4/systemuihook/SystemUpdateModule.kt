@@ -13,20 +13,67 @@ import io.github.libxposed.api.XposedModuleInterface.PackageLoadedParam
 
 /** Hooks are constrained to the updater process so version values never escape to other apps. */
 class SystemUpdateModule : XposedModule() {
+    private val titleBarBlurHooks by lazy { SystemUpdateTitleBarBlurHooks(this, ::hookDeoptimized) }
+
     override fun onPackageLoaded(param: PackageLoadedParam) {
         if (!HookModuleSafety.enter(this, param.packageName)) return
         if (!OsCompatibility.areHooksAllowed()) return
         if (param.packageName != UPDATER_PACKAGE) return
         val preferences = getRemotePreferences(REMOTE_PREFERENCE_GROUP)
-        runCatching {
-            installVersionSpoofHooks(param.defaultClassLoader, preferences)
-            installUpdateDisableHooks(param.defaultClassLoader, preferences)
-            installOtaValidationBypassHook(param.defaultClassLoader, preferences)
-            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.INFO, TAG, "Installed System Updater hooks")
-        }.onFailure { error ->
-            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install System Updater hooks", error)
+        val spoofEnabled = preferences.getBoolean(KEY_SYSTEM_UPDATE_VERSION_SPOOF_ENABLED, false)
+        val disableEnabled = preferences.getBoolean(KEY_SYSTEM_UPDATE_DISABLED, false)
+        val otaBypassEnabled = preferences.getBoolean(KEY_SYSTEM_UPDATE_OTA_LIMIT_REMOVED, false)
+        val customUiEnabled = readSystemUpdateUiSettings(preferences).isActive
+        val titleBarBlurEnabled = readSystemUpdateTitleBarBlurSettings(preferences).enabled
+
+        if (spoofEnabled) {
+            runCatching {
+                installVersionSpoofHooks(param.defaultClassLoader, preferences)
+            }.onFailure { error ->
+                btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install version spoof hooks", error)
+            }
+        }
+        if (disableEnabled) {
+            runCatching {
+                installUpdateDisableHooks(param.defaultClassLoader, preferences)
+            }.onFailure { error ->
+                btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install update disable hooks", error)
+            }
+        }
+        if (otaBypassEnabled) {
+            runCatching {
+                installOtaValidationBypassHook(param.defaultClassLoader, preferences)
+            }.onFailure { error ->
+                btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install OTA validation bypass hook", error)
+            }
+        }
+        if (titleBarBlurEnabled || customUiEnabled) {
+            runCatching {
+                titleBarBlurHooks.install(param, preferences)
+            }.onFailure { error ->
+                btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install System Updater title bar blur hooks", error)
+            }
+        }
+        if (customUiEnabled) {
+            runCatching {
+                SystemUpdateUiHook(this, titleBarBlurHooks, TAG).install(param.defaultClassLoader, preferences)
+            }.onFailure { error ->
+                btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install System Updater UI hooks", error)
+            }
+        }
+        if (spoofEnabled || disableEnabled || otaBypassEnabled || customUiEnabled || titleBarBlurEnabled) {
+            btm.m.os4.systemuihook.HookModuleLogger.log(
+                this,
+                Log.INFO,
+                TAG,
+                "Installed System Updater hooks (spoof=$spoofEnabled, disable=$disableEnabled, otaBypass=$otaBypassEnabled, customUi=$customUiEnabled, titleBarBlur=$titleBarBlurEnabled)",
+            )
         }
     }
+
+    private fun hookDeoptimized(member: java.lang.reflect.Executable) = runCatching {
+        deoptimize(member)
+    }.let { hook(member) }
 
     private fun installVersionSpoofHooks(classLoader: ClassLoader, preferences: SharedPreferences) {
         val systemProperties = Class.forName("android.os.SystemProperties")
@@ -56,7 +103,9 @@ class SystemUpdateModule : XposedModule() {
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("system-update:incremental")
                 .intercept { chain ->
-                    preferences.spoofedVersion()?.let(::setBuildIncremental)
+                    if (preferences.getBoolean(KEY_SYSTEM_UPDATE_VERSION_SPOOF_ENABLED, false)) {
+                        preferences.spoofedVersion()?.let(::setBuildIncremental)
+                    }
                     chain.proceed()
                 }
         }.onFailure { error ->

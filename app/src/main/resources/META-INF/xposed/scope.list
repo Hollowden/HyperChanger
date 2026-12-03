@@ -18,6 +18,7 @@ com.miui.personalassistant
 com.android.thememanager
 com.xiaomi.shop
 com.mipay.wallet
+com.miui.tsmclient
 com.mi.health
 com.apple.android.music
 com.netease.cloudmusic
@@ -36,7 +37,6 @@ com.ss.android.ugc.lifeservices
 com.sankuai.meituan
 com.sankuai.meituan.takeoutnew
 cmb.pb
-com.tencent.mm
 com.tencent.mobileqq
 com.xunmeng.pinduoduo
 com.xiaomi.trustservice
@@ -47,6 +47,8 @@ com.android.contacts
 com.miui.contentextension
 com.twitter.android
 com.github.android
+com.jingdong.app.mall
+com.eg.android.AlipayGphone
 com.android.htmlviewer
 com.xiaomi.joyose
 com.reddit.frontpage

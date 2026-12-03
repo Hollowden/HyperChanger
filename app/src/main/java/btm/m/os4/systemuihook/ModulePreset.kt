@@ -4,6 +4,7 @@ package btm.m.os4.systemuihook
 
 import android.content.Context
 import btm.m.os4.systemuihook.newnotificationcenter.completeIosNotificationExpansionPreset
+import btm.m.os4.systemuihook.newnotificationcenter.completeIosNotificationWidgetPreset
 import btm.m.os4.systemuihook.newnotificationcenter.completeIosNotificationRefractionPreset
 import io.github.libxposed.service.XposedService
 import org.json.JSONArray
@@ -56,6 +57,10 @@ private val MODULE_PRESET_IMAGE_KEYS = setOf(
     "style2_logo_version",
     "style2_background_mime",
     "style2_background_version",
+    "style3_background_mime",
+    "style3_background_version",
+    "style3_logo_mime",
+    "style3_logo_version",
 )
 
 private fun isExcludedFromModulePreset(key: String): Boolean =
@@ -88,14 +93,22 @@ object ModulePresetCodec {
                 completeSharedViewAnimationPreset(values)
                 completeAppNavigationLayoutPreset(values)
                 completeModuleSearchPreset(values)
+                completeAppInterfaceStylePreset(values)
+                ModuleHomeIconStyleSettings.completePreset(values)
+                completeAppGlassMaterialPreset(values)
                 completeStackedMobileCornerPreset(values)
+                completeStatusBarSecondsPreset(values)
+                ScreenshotSettings.completePreset(values)
+                MiSmartCardSettings.completePreset(values)
+                completeStatusBarLeftIconsPreset(values)
                 completeCcTileLayoutPreset(values)
                 completeCcTileLayoutLandscapePreset(values)
-                completeControlCenterTileSmoothingPreset(values)
                 completeControlCenterConnectivityWidgetPreset(values)
-                completeLockscreenIslandTransitionPreset(values)
-                completeClassicControlCenterPreset(values)
-                completeClearFrostPreset(values)
+                completeControlCenterTileGroupPreset(values)
+                completeSystemUpdateUiPreset(values)
+                completeSystemUpdateTitleBarBlurPreset(values)
+                completeControlCenterTileSmoothingPreset(values)
+                completeControlCenterSmallTileRadiusPreset(values)
                 completeControlCenterMultiPagePreset(values)
                 completeControlCenterMediaBigCoverPreset(values)
                 completeControlCenterFocusModePreset(values)
@@ -105,9 +118,17 @@ object ModulePresetCodec {
                 completeCapsuleNotificationPreset(values)
                 completeLockscreenCapsuleBehaviorPreset(values)
                 completeLockscreenBottomPreset(values)
+                completeMusicLockscreenVinylPreset(values)
+                completeMusicLockscreenWallpaperPreset(values)
+                completeMusicLockscreenCompactLyricsPreset(values)
                 completeIosNotificationExpansionPreset(values)
+                completeIosNotificationWidgetPreset(values)
                 completeIosNotificationRefractionPreset(values)
                 completeDockRevealPreset(values)
+                completeHomeFolderBackgroundPreset(values)
+                completeHomeFolderViewportPreset(values)
+                completeHomeCustomIconPreset(values)
+                completeHomeLaunchAnimationPreset(values)
                 completeSidebarPreset(values)
                 completeSidebarAppearancePreset(values)
                 completeSidebarColumnSpacingPreset(values)
@@ -117,19 +138,30 @@ object ModulePresetCodec {
                 completePersonalAssistantPreset(values)
                 completeWidgetGlassPreset(values)
                 completeWidgetPreset(values)
-                completeHomeFolderBackgroundPreset(values)
                 completePowerBatteryPreset(values)
                 completeGmsUnlockPreset(values)
                 completeGmsQuickShareIslandPreset(values)
+                completeSettingsTitleBarBlurPreset(values)
+                completeSettingsFloatingSearchPreset(values)
+                completeSettingsLayoutPreset(values)
+                completeClearFrostPreset(values)
+                completeClassicControlCenterPreset(values)
+                completeLockscreenClockCustomPreset(values)
+                completeLockscreenWidgetExtendedPreset(values)
+                completeLockscreenWidgetGlassPreset(values)
+                completeLockscreenWidgetBackgroundShapePreset(values)
+            }
+            if (groupName == SETTINGS_APPEARANCE_PREFERENCES) {
+                val legacy = values.optJSONObject("color_mode_assets_enabled")?.optBoolean("value", false) ?: false
+                // Normalize legacy scales and include dedicated style-3/4 controls and per-logo recognition modes.
+                val controls = DeviceStyleCustomization.decode(values.optJSONObject(DEVICE_STYLE_CUSTOMIZATION_KEY)?.optString("value"), legacy)
+                values.put(DEVICE_STYLE_CUSTOMIZATION_KEY, typed("string", controls.encode()))
+                if (!values.has("style3_update_status_visible")) values.put("style3_update_status_visible", typed("boolean", true))
             }
             if (groupName == "settings") {
-                completeGalleryWatermarkPreset(values)
                 completeCameraFeaturePreset(values)
                 completeCameraWatermarkPreset(values)
                 completeCameraShutterPreset(values)
-            }
-            if (groupName == SETTINGS_APPEARANCE_PREFERENCES) {
-                completeSettingsCardOpacityPreset(values)
             }
             groups.put(groupName, values)
         }
@@ -142,13 +174,30 @@ object ModulePresetCodec {
 
     fun exportZip(context: Context): ByteArray {
         val output = ByteArrayOutputStream()
+        // JSON-only presets preserve the current artwork. ZIP presets carry both the files and
+        // their MIME metadata so the restored style 3 assets can actually be decoded.
+        val appearance = SettingsAppearanceStore(context).settings
+        val assets = JSONObject()
+        val slots = listOf(APPEARANCE_SLOT_AUDIO_LOGO, APPEARANCE_SLOT_CPU_ICON, APPEARANCE_SLOT_STYLE3_CPU_ICON, APPEARANCE_SLOT_STYLE3_CAMERA_BRAND) + COLOR_MODE_ASSET_SLOTS + COLOR_MODE_ASSET_SLOTS.flatMap { slot ->
+            listOf(colorModeAssetKey(slot, false), colorModeAssetKey(slot, true))
+        }
+        slots.forEach { slot ->
+            val file = appearanceFile(context, slot)
+            if (file.isFile && appearance.assetMime(slot).isNotBlank()) assets.put(slot, appearance.assetMime(slot))
+        }
+        val payload = JSONObject(exportJson(context)).put("appearanceAssets", assets).toString(2)
         ZipOutputStream(output).use { zip ->
             zip.putNextEntry(ZipEntry(MODULE_PRESET_JSON))
-            zip.write(exportJson(context).toByteArray(Charsets.UTF_8))
+            zip.write(payload.toByteArray(Charsets.UTF_8))
             zip.closeEntry()
             resourceFiles(context).forEach { file ->
                 zip.putNextEntry(ZipEntry(MODULE_PRESET_RESOURCE_ROOT + file.name))
                 zip.write(file.bytes)
+                zip.closeEntry()
+            }
+            MiSmartCardSettings(context).backup()?.let { backup ->
+                zip.putNextEntry(ZipEntry(MODULE_PRESET_RESOURCE_ROOT + MI_SMART_CARD_BACKUP))
+                zip.write(backup)
                 zip.closeEntry()
             }
         }
@@ -179,14 +228,22 @@ object ModulePresetCodec {
                 completeSharedViewAnimationPreset(values)
                 completeAppNavigationLayoutPreset(values)
                 completeModuleSearchPreset(values)
+                completeAppInterfaceStylePreset(values)
+                ModuleHomeIconStyleSettings.completePreset(values)
+                completeAppGlassMaterialPreset(values)
                 completeStackedMobileCornerPreset(values)
+                completeStatusBarSecondsPreset(values)
+                ScreenshotSettings.completePreset(values)
+                MiSmartCardSettings.completePreset(values)
+                completeStatusBarLeftIconsPreset(values)
                 completeCcTileLayoutPreset(values)
                 completeCcTileLayoutLandscapePreset(values)
-                completeControlCenterTileSmoothingPreset(values)
                 completeControlCenterConnectivityWidgetPreset(values)
-                completeLockscreenIslandTransitionPreset(values)
-                completeClassicControlCenterPreset(values)
-                completeClearFrostPreset(values)
+                completeControlCenterTileGroupPreset(values)
+                completeSystemUpdateUiPreset(values)
+                completeSystemUpdateTitleBarBlurPreset(values)
+                completeControlCenterTileSmoothingPreset(values)
+                completeControlCenterSmallTileRadiusPreset(values)
                 completeControlCenterMultiPagePreset(values)
                 completeControlCenterMediaBigCoverPreset(values)
                 completeControlCenterFocusModePreset(values)
@@ -196,9 +253,17 @@ object ModulePresetCodec {
                 completeCapsuleNotificationPreset(values)
                 completeLockscreenCapsuleBehaviorPreset(values)
                 completeLockscreenBottomPreset(values)
+                completeMusicLockscreenVinylPreset(values)
+                completeMusicLockscreenWallpaperPreset(values)
+                completeMusicLockscreenCompactLyricsPreset(values)
                 completeIosNotificationExpansionPreset(values)
+                completeIosNotificationWidgetPreset(values)
                 completeIosNotificationRefractionPreset(values)
                 completeDockRevealPreset(values)
+                completeHomeFolderBackgroundPreset(values)
+                completeHomeFolderViewportPreset(values)
+                completeHomeCustomIconPreset(values)
+                completeHomeLaunchAnimationPreset(values)
                 completeSidebarPreset(values)
                 completeSidebarAppearancePreset(values)
                 completeSidebarColumnSpacingPreset(values)
@@ -208,19 +273,30 @@ object ModulePresetCodec {
                 completePersonalAssistantPreset(values)
                 completeWidgetGlassPreset(values)
                 completeWidgetPreset(values)
-                completeHomeFolderBackgroundPreset(values)
                 completePowerBatteryPreset(values)
                 completeGmsUnlockPreset(values)
                 completeGmsQuickShareIslandPreset(values)
+                completeSettingsTitleBarBlurPreset(values)
+                completeSettingsFloatingSearchPreset(values)
+                completeSettingsLayoutPreset(values)
+                completeClearFrostPreset(values)
+                completeClassicControlCenterPreset(values)
+                completeLockscreenClockCustomPreset(values)
+                completeLockscreenWidgetExtendedPreset(values)
+                completeLockscreenWidgetGlassPreset(values)
+                completeLockscreenWidgetBackgroundShapePreset(values)
+            }
+            if (groupName == SETTINGS_APPEARANCE_PREFERENCES) {
+                val legacy = values.optJSONObject("color_mode_assets_enabled")?.optBoolean("value", false) ?: false
+                // Normalize legacy scales and include dedicated style-3/4 controls and per-logo recognition modes.
+                val controls = DeviceStyleCustomization.decode(values.optJSONObject(DEVICE_STYLE_CUSTOMIZATION_KEY)?.optString("value"), legacy)
+                values.put(DEVICE_STYLE_CUSTOMIZATION_KEY, typed("string", controls.encode()))
+                if (!values.has("style3_update_status_visible")) values.put("style3_update_status_visible", typed("boolean", true))
             }
             if (groupName == "settings") {
-                completeGalleryWatermarkPreset(values)
                 completeCameraFeaturePreset(values)
                 completeCameraWatermarkPreset(values)
                 completeCameraShutterPreset(values)
-            }
-            if (groupName == SETTINGS_APPEARANCE_PREFERENCES) {
-                completeSettingsCardOpacityPreset(values)
             }
             PreviewGroup(
                 groupName,
@@ -248,18 +324,32 @@ object ModulePresetCodec {
         val entries = readZip(bytes)
         val preset = entries[MODULE_PRESET_JSON] ?: error("预设压缩包缺少配置文件")
         import(context, service, preset.toString(Charsets.UTF_8))
-        entries.filterKeys { it.startsWith(MODULE_PRESET_RESOURCE_ROOT) }
+        val cardBackupPath = MODULE_PRESET_RESOURCE_ROOT + MI_SMART_CARD_BACKUP
+        entries.filterKeys { it.startsWith(MODULE_PRESET_RESOURCE_ROOT) && it != cardBackupPath }
             .forEach { (path, value) -> restoreResource(context, path.removePrefix(MODULE_PRESET_RESOURCE_ROOT), value) }
-        service?.let { CameraWatermarkRemote.publish(context, it); CameraShutterRemote.publish(context, it) }
+        entries[cardBackupPath]?.let { MiSmartCardSettings(context).restore(it, service) }
+        JSONObject(preset.toString(Charsets.UTF_8)).optJSONObject("appearanceAssets")?.let { assets ->
+            val allowed = (listOf(APPEARANCE_SLOT_AUDIO_LOGO, APPEARANCE_SLOT_CPU_ICON, APPEARANCE_SLOT_STYLE3_CPU_ICON, APPEARANCE_SLOT_STYLE3_CAMERA_BRAND) + COLOR_MODE_ASSET_SLOTS + COLOR_MODE_ASSET_SLOTS.flatMap { slot ->
+                listOf(colorModeAssetKey(slot, false), colorModeAssetKey(slot, true))
+            }).toSet()
+            SettingsAppearanceStore(context).update(service) { current ->
+                assets.keys().asSequence().filter { it in allowed }.fold(current) { value, slot ->
+                    val file = appearanceFile(context, slot)
+                    if (file.isFile) value.withAsset(slot, assets.getString(slot), file.lastModified()) else value
+                }
+            }
+        }
+        service?.let { CameraWatermarkRemote.publish(context, it); CameraShutterRemote.publish(context, it); LockscreenClockFontRemote.publish(context, it) }
     }
 
     fun reset(context: Context, service: XposedService?) {
+        MiSmartCardSettings(context).reset(service)
         MODULE_PRESET_GROUPS.forEach { group ->
             context.getSharedPreferences(group, Context.MODE_PRIVATE).edit().clear().apply()
             service?.getRemotePreferences(group)?.edit()?.clear()?.apply()
         }
         resourceRoots(context).forEach { it.deleteRecursively() }
-        service?.let { CameraWatermarkRemote.publish(context, it); CameraShutterRemote.publish(context, it) }
+        service?.let { CameraWatermarkRemote.publish(context, it); CameraShutterRemote.publish(context, it); LockscreenClockFontRemote.publish(context, it) }
     }
 
     fun import(
@@ -278,13 +368,22 @@ object ModulePresetCodec {
                 completeSharedViewAnimationPreset(values)
                 completeAppNavigationLayoutPreset(values)
                 completeModuleSearchPreset(values)
+                completeAppInterfaceStylePreset(values)
+                ModuleHomeIconStyleSettings.completePreset(values)
+                completeAppGlassMaterialPreset(values)
                 completeStackedMobileCornerPreset(values)
+                completeStatusBarSecondsPreset(values)
+                ScreenshotSettings.completePreset(values)
+                MiSmartCardSettings.completePreset(values)
+                completeStatusBarLeftIconsPreset(values)
                 completeCcTileLayoutPreset(values)
                 completeCcTileLayoutLandscapePreset(values)
-                completeControlCenterTileSmoothingPreset(values)
                 completeControlCenterConnectivityWidgetPreset(values)
-                completeClassicControlCenterPreset(values)
-                completeClearFrostPreset(values)
+                completeControlCenterTileGroupPreset(values)
+                completeSystemUpdateUiPreset(values)
+                completeSystemUpdateTitleBarBlurPreset(values)
+                completeControlCenterTileSmoothingPreset(values)
+                completeControlCenterSmallTileRadiusPreset(values)
                 completeControlCenterMultiPagePreset(values)
                 completeControlCenterMediaBigCoverPreset(values)
                 completeControlCenterFocusModePreset(values)
@@ -294,9 +393,17 @@ object ModulePresetCodec {
                 completeCapsuleNotificationPreset(values)
                 completeLockscreenCapsuleBehaviorPreset(values)
                 completeLockscreenBottomPreset(values)
+                completeMusicLockscreenVinylPreset(values)
+                completeMusicLockscreenWallpaperPreset(values)
+                completeMusicLockscreenCompactLyricsPreset(values)
                 completeIosNotificationExpansionPreset(values)
+                completeIosNotificationWidgetPreset(values)
                 completeIosNotificationRefractionPreset(values)
                 completeDockRevealPreset(values)
+                completeHomeFolderBackgroundPreset(values)
+                completeHomeFolderViewportPreset(values)
+                completeHomeCustomIconPreset(values)
+                completeHomeLaunchAnimationPreset(values)
                 completeSidebarPreset(values)
                 completeSidebarAppearancePreset(values)
                 completeSidebarColumnSpacingPreset(values)
@@ -306,19 +413,30 @@ object ModulePresetCodec {
                 completePersonalAssistantPreset(values)
                 completeWidgetGlassPreset(values)
                 completeWidgetPreset(values)
-                completeHomeFolderBackgroundPreset(values)
                 completePowerBatteryPreset(values)
                 completeGmsUnlockPreset(values)
                 completeGmsQuickShareIslandPreset(values)
+                completeSettingsTitleBarBlurPreset(values)
+                completeSettingsFloatingSearchPreset(values)
+                completeSettingsLayoutPreset(values)
+                completeClearFrostPreset(values)
+                completeClassicControlCenterPreset(values)
+                completeLockscreenClockCustomPreset(values)
+                completeLockscreenWidgetExtendedPreset(values)
+                completeLockscreenWidgetGlassPreset(values)
+                completeLockscreenWidgetBackgroundShapePreset(values)
+            }
+            if (groupName == SETTINGS_APPEARANCE_PREFERENCES) {
+                val legacy = values.optJSONObject("color_mode_assets_enabled")?.optBoolean("value", false) ?: false
+                // Normalize legacy scales and include dedicated style-3/4 controls and per-logo recognition modes.
+                val controls = DeviceStyleCustomization.decode(values.optJSONObject(DEVICE_STYLE_CUSTOMIZATION_KEY)?.optString("value"), legacy)
+                values.put(DEVICE_STYLE_CUSTOMIZATION_KEY, typed("string", controls.encode()))
+                if (!values.has("style3_update_status_visible")) values.put("style3_update_status_visible", typed("boolean", true))
             }
             if (groupName == "settings") {
-                completeGalleryWatermarkPreset(values)
                 completeCameraFeaturePreset(values)
                 completeCameraWatermarkPreset(values)
                 completeCameraShutterPreset(values)
-            }
-            if (groupName == SETTINGS_APPEARANCE_PREFERENCES) {
-                completeSettingsCardOpacityPreset(values)
             }
             val preserveMissingNavigation = groupName == REMOTE_PREFERENCE_GROUP
             applyValues(context.getSharedPreferences(groupName, Context.MODE_PRIVATE), values, replace = true,
@@ -342,15 +460,6 @@ object ModulePresetCodec {
             JSONArray(value.filterIsInstance<String>().sorted()),
         )
         else -> error("不支持的设置类型: ${value::class.java.name}")
-    }
-
-    private fun completeSettingsCardOpacityPreset(values: JSONObject) {
-        if (!values.has(DEVICE_CARD_OPACITY_KEY)) {
-            values.put(DEVICE_CARD_OPACITY_KEY, typed("int", DEFAULT_DEVICE_CARD_OPACITY))
-        }
-        if (!values.has(HOME_CARD_OPACITY_KEY)) {
-            values.put(HOME_CARD_OPACITY_KEY, typed("int", DEFAULT_HOME_CARD_OPACITY))
-        }
     }
 
     private fun typed(type: String, value: Any): JSONObject = JSONObject()
@@ -405,10 +514,13 @@ object ModulePresetCodec {
             File(root, "media_notification_cover.webp"),
         ) + listOf(
             File(root, "settings_appearance"),
+            File(root, "rear_screenshot_shells"),
             File(root, "lyric_library"),
             File(root, ASSISTANT_BACKGROUND_DIRECTORY),
             File(root, CAMERA_WATERMARK_DIRECTORY),
             File(root, CAMERA_SHUTTER_DIRECTORY),
+            File(root, LOCKSCREEN_CLOCK_FONT_DIRECTORY),
+            File(root, HOME_CUSTOM_ICONS_DIRECTORY),
         )
         return candidates.flatMap { file ->
             if (!file.exists()) emptyList() else if (file.isDirectory) {
@@ -458,9 +570,12 @@ object ModulePresetCodec {
         File(context.filesDir, "normal_notification_image.webp"),
         File(context.filesDir, "media_notification_cover.webp"),
         File(context.filesDir, "settings_appearance"),
+        File(context.filesDir, "rear_screenshot_shells"),
         File(context.filesDir, "lyric_library"),
         File(context.filesDir, ASSISTANT_BACKGROUND_DIRECTORY),
         File(context.filesDir, CAMERA_WATERMARK_DIRECTORY),
         File(context.filesDir, CAMERA_SHUTTER_DIRECTORY),
+        File(context.filesDir, LOCKSCREEN_CLOCK_FONT_DIRECTORY),
+        File(context.filesDir, HOME_CUSTOM_ICONS_DIRECTORY),
     )
 }

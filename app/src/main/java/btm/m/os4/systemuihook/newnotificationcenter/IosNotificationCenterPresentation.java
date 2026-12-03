@@ -2245,4 +2245,15 @@ public final class IosNotificationCenterPresentation {
         @Override public boolean dispatchTouchEvent(MotionEvent event) { return false; }
     }
 
+
+    public static void configureLockscreenWidgets(
+            java.util.function.BooleanSupplier enabled,
+            java.util.function.Function<android.view.ViewGroup, btm.m.os4.systemuihook.LockscreenWidgetController> factory) {
+        // Bridge stub for v1.2.3 lockscreen widget shade integration on kzg iOS 18 shade presentation
+    }
+
+    public static void invalidateLockscreenWidgets() {
+    }
+
+    public static void onHostedClockDepthChanged(Object clock) {}
 }

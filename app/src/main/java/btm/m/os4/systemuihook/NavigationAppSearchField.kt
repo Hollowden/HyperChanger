@@ -38,13 +38,19 @@ import com.kyant.backdrop.shadow.Shadow
 import com.kyant.shapes.Capsule
 import com.kyant.shapes.RoundedCornerStyle
 import btm.m.liquidglass.hook.InteractiveHighlight
+import androidx.compose.foundation.shape.CornerSize
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.glass.GlassFloatingToolbarDefaults
+import top.yukonga.miuix.kmp.glass.glassPanel
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Close
-import top.yukonga.miuix.kmp.icon.extended.Search
-import top.yukonga.miuix.kmp.shader.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Search
+import top.yukonga.miuix.kmp.material.GlassShadows
+import top.yukonga.miuix.kmp.material.GlassShape
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** Lives in AppPage's floating slot, outside the content layer it samples. */
@@ -60,22 +66,37 @@ internal fun NavigationAppSearchField(
     enabled: Boolean = true,
 ) {
     val backdrop = LocalToolbarBackdrop.current
+    val colorStyle = LocalAppInterfaceStyle.current == AppInterfaceStyle.COLOR
     val shape = remember { Capsule(RoundedCornerStyle.Continuous) }
     val surface = MiuixTheme.colorScheme.surfaceContainer
     val light = surface.luminance() > .5f
     val glassAvailable = backdrop != null && isRuntimeShaderSupported()
     val tint = (if (light) Color(0xFFF8F8F8) else surface)
-        .copy(alpha = if (glassAvailable) .30f else .90f)
-    val glass = if (!drawSurface) Modifier else if (glassAvailable) {
+        .copy(alpha = if (glassAvailable && colorStyle) .62f else if (glassAvailable) .30f else .90f)
+    val hyperOsGlass = isHyperOsGlassEnabled()
+    val miuixBackdrop = LocalMiuixBackdrop.current
+    val glass = if (!drawSurface) Modifier else if (hyperOsGlass) {
+        val glassShape = remember { GlassShape(CornerSize(50), CornerSize(50), CornerSize(50), CornerSize(50)) }
+        val fallbackFill = GlassFloatingToolbarDefaults.fill()
+        Modifier.glassPanel(
+            backdrop = miuixBackdrop,
+            shape = glassShape,
+            material = GlassFloatingToolbarDefaults.material().translucentHyperGlass(),
+            stroke = GlassFloatingToolbarDefaults.stroke(),
+            shadow = GlassShadows.Float,
+            shading = false,
+            fallback = Modifier.clip(glassShape).background(fallbackFill, glassShape),
+        )
+    } else if (glassAvailable) {
         Modifier.drawBackdrop(
             backdrop = requireNotNull(backdrop),
             shape = { shape },
             effects = {
                 vibrancy()
-                blur(SEARCH_GLASS_BLUR.toPx())
-                lens(18.dp.toPx(), SEARCH_GLASS_REFRACTION.toPx(), depthEffect = true, chromaticAberration = false)
+                blur((if (colorStyle) 14.dp else SEARCH_GLASS_BLUR).toPx())
+                lens(18.dp.toPx(), if (colorStyle) 0f else SEARCH_GLASS_REFRACTION.toPx(), depthEffect = true, chromaticAberration = false)
             },
-            highlight = { Highlight.Default.copy(alpha = .25f) },
+            highlight = { Highlight.Default.copy(alpha = if (colorStyle) .82f else .25f) },
             shadow = {
                 Shadow.Default.copy(radius = 12.dp, color = if (light) Color.Gray else Color.Black, alpha = .25f)
             },
@@ -123,7 +144,7 @@ internal fun NavigationAppSearchField(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
-                MiuixIcons.Regular.Search, contentDescription = null, modifier = Modifier.size(22.dp),
+                rememberSymbolPainter(MiuixIcons.Symbol.Search), contentDescription = null, modifier = Modifier.size(22.dp),
                 tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             )
             Spacer(Modifier.width(12.dp))
@@ -157,7 +178,7 @@ internal fun NavigationAppSearchField(
             if (query.isNotEmpty()) {
                 IconButton(onClick = { if (enabled) onQueryChange("") }, modifier = Modifier.size(40.dp)) {
                     Icon(
-                        MiuixIcons.Regular.Close, tr("category_search_clear", "清除"), Modifier.size(20.dp),
+                        rememberSymbolPainter(MiuixIcons.Symbol.Close1), tr("category_search_clear", "清除"), Modifier.size(20.dp),
                         tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     )
                 }

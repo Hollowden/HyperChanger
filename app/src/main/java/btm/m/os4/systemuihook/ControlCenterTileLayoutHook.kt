@@ -32,6 +32,14 @@ import java.util.Collections
 import java.util.WeakHashMap
 import kotlin.math.roundToInt
 
+internal object EnlargedTileRadiusRegistry {
+    private val enlarged = Collections.synchronizedMap(WeakHashMap<View, Boolean>())
+    fun setEnlarged(view: View, value: Boolean) {
+        if (value) enlarged[view] = true else enlarged.remove(view)
+    }
+    fun isEnlarged(view: View): Boolean = enlarged[view] == true
+}
+
 /**
  * HyperiOS-style real 2D layoutChunk for the upper controls and optional small-tile backfill.
  * All RecyclerView objects belong to the plugin loader; only Android View crosses loaders.
@@ -39,7 +47,7 @@ import kotlin.math.roundToInt
  */
 internal class ControlCenterTileLayoutHook(
     private val module: XposedModule,
-    private val onConnectivityCardReady: (ViewGroup, Any?) -> Unit = { _, _ -> },
+    private val onConnectivityCardReady: (ViewGroup, Any?, String, Int, Int) -> Unit = { _, _, _, _, _ -> },
 ) {
     private val scheduled = Collections.newSetFromMap(WeakHashMap<Class<*>, Boolean>())
     private val installed = Collections.newSetFromMap(WeakHashMap<Class<*>, Boolean>())
@@ -47,6 +55,8 @@ internal class ControlCenterTileLayoutHook(
     private val managers = WeakHashMap<Any, WeakReference<Any>>()
     private val panels = WeakHashMap<Any, WeakReference<ViewGroup>>()
     private val adapted = WeakHashMap<View, CcTile>()
+    private val enlargedOriginalOutlines = WeakHashMap<View, Pair<ViewOutlineProvider?, Boolean>>()
+    private val enlargedAppliedRadii = WeakHashMap<View, Float>()
     private data class BlockExtent(val start: Int, val end: Int, val total: Int)
     private val blockExtents = WeakHashMap<View, BlockExtent>()
     private val sliderSizes = WeakHashMap<View, Pair<Int, Int>>()
@@ -95,7 +105,11 @@ internal class ControlCenterTileLayoutHook(
     }
 
     private fun activeTiles(style: String?): List<CcTile> =
-        if (style == "HORIZONTAL") resolveCcLandscapeTiles(settings.tiles, landscapeSettings) else settings.tiles
+        groupSettings.availableTiles(
+            if (style == "HORIZONTAL") resolveCcLandscapeTiles(settings.tiles, landscapeSettings) else settings.tiles,
+        )
+
+    @Volatile private var groupSettings = ControlCenterTileGroupSettings()
 
     fun install(loader: ClassLoader, p: SharedPreferences) {
         if (!p.getBoolean(KEY_CC_TILE_LAYOUT_ENABLED, false)) return
@@ -117,6 +131,7 @@ internal class ControlCenterTileLayoutHook(
         if (!installed.add(clazz)) return
         settings = readCcTileLayoutSettings(p)
         landscapeSettings = readCcTileLayoutLandscapeSettings(p)
+        groupSettings = readControlCenterTileGroupSettings(p)
         selectionPreferences = p
         installTileSelection(clazz.classLoader!!, p)
         installDistributor(clazz.classLoader!!)
@@ -131,10 +146,13 @@ internal class ControlCenterTileLayoutHook(
             preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
                 if (key == null || key in setOf(KEY_CC_TILE_LAYOUT, KEY_CC_TILE_LAYOUT_ENABLED, KEY_CC_MEDIA_SOURCE_ICON_HIDDEN,
                         KEY_CC_SMALL_TILE_AUTO_FILL, KEY_CC_TILE_LAYOUT_LANDSCAPE_ADAPTIVE, KEY_CC_TILE_LAYOUT_LANDSCAPE,
-                        KEY_CONTROL_CENTER_5G_TILE_MODE, KEY_CONTROL_CENTER_GMS_TILE_ENABLED)) {
+                        KEY_CONTROL_CENTER_5G_TILE_MODE, KEY_CONTROL_CENTER_GMS_TILE_ENABLED, KEY_CC_TILE_GROUP)) {
                     handler.post {
                         settings = readCcTileLayoutSettings(p)
                         landscapeSettings = readCcTileLayoutLandscapeSettings(p)
+                        val previousIds = groupSettings.presets.map { it.id }.toSet()
+                        groupSettings = readControlCenterTileGroupSettings(p)
+                        if (key == KEY_CC_TILE_GROUP && previousIds == groupSettings.presets.map { it.id }.toSet()) return@post
                         if (!settings.enabled) adapted.entries.toList().filter { it.value.id == "media" }
                             .forEach { clearMedia(it.key) }
                         panels.entries.toList().forEach { (adapter, reference) ->
@@ -228,10 +246,7 @@ internal class ControlCenterTileLayoutHook(
                 val style = activeStyleForContext(context)
                 if (!settings.enabled || context == null || !isSupportedStyle(style)) original else {
                     selectedSpecs = CcTileCatalog.specs(context, p, activeTiles(style))
-                    val specs = selectedSpecs.values.toList()
-                    if (ControlCenterConnectivityWidgetHook.creatingDetailFakeTiles) {
-                        (specs + listOf("wifi", "cell")).distinct()
-                    } else specs
+                    selectedSpecs.values.toList()
                 }
             }
         }
@@ -250,6 +265,11 @@ internal class ControlCenterTileLayoutHook(
                     if ("wifi" !in list) list.add("wifi")
                     if ("cell" !in list) list.add("cell")
                     if (CC_CONNECTIVITY_TILE_SPEC !in list) list.add(CC_CONNECTIVITY_TILE_SPEC)
+                    if (CC_TILE_GROUP_SPEC !in list) list.add(CC_TILE_GROUP_SPEC)
+                    groupSettings.presets.forEach { preset ->
+                        val spec = "custom_${preset.id}"
+                        if (spec !in list) list.add(spec)
+                    }
                 }
                 original
             }
@@ -326,7 +346,8 @@ internal class ControlCenterTileLayoutHook(
                 val plan = if (adapter != null && manager != null) block(adapter, manager) else null
                 val id = plan?.ids?.get(position)
                 val tile = plan?.tiles?.get(position)
-                if (id != null && id != "media" && tile != null && !tile.slider && tile.w == 1 && tile.h == 1) 8453 else original
+                if (id != null && id != "media" && tile != null && !tile.slider && !tile.connectivity &&
+                    tile.w == 1 && tile.h == 1) 8453 else original
             }
         }
     }
@@ -443,184 +464,87 @@ internal class ControlCenterTileLayoutHook(
         }
     }
 
-    private data class TransitionFrameCache(
-        val snapshotRef: WeakReference<Any>,
-        val rootRef: WeakReference<View>,
-        val buttons: List<Triple<RectF, RectF, Pair<View, Boolean>>>,
-        val progressStart: RectF?,
-        val progressEnd: RectF?,
-        val expandedProgress: View?,
-        val deviceStart: RectF?,
-        val deviceView: View?,
-        val deviceVisible: Boolean,
-        var progressSynced: Boolean = false,
-    )
-
-    private val transitionCaches = WeakHashMap<Any, TransitionFrameCache>()
-
-    private fun layoutIfChanged(view: View, l: Int, t: Int, r: Int, b: Int) {
-        if (view.left != l || view.top != t || view.right != r || view.bottom != b) {
-            view.layout(l, t, r, b)
-        }
-    }
-
     /** The stock animator owns the clock and snapshots; only correct its custom-card endpoints. */
     private fun installMediaTransition(clazz: Class<*>) {
         val frame = clazz.getDeclaredMethod("frameCallback")
         runCatching { module.deoptimize(frame) }
         module.hook(frame).setExceptionMode(ExceptionMode.PROTECTIVE).setId("cc-tiles:media-transition").intercept { chain ->
             val result = chain.proceed()
-            val animator = chain.thisObject ?: return@intercept result
-            val snapshot = field(animator, "animValue") ?: return@intercept result
-            val fraction = field(animator, "size") as? Float ?: return@intercept result
-            val clamped = fraction.coerceIn(0f, 1f)
-
-            var cached = transitionCaches[animator]?.takeIf { it.snapshotRef.get() === snapshot }
-            if (cached == null) {
-                val root = mediaRoot(field(animator, "fromView"))
-                val delegate = field(animator, "contentController")
-                if (root == null || !customMedia(root) || delegate == null) return@intercept result
-                val audioVisible = find(root, "audio_container")?.visibility == View.VISIBLE
-                val buttons = buildList {
-                    listOf("Prev", "Play", "Next").forEach { name ->
-                        val start = call(snapshot, "getFromAudio$name")
-                        val end = call(snapshot, "getToAudio$name")
-                        val button = call(delegate, "getAv${name}View") as? View
-                        if (start != null && end != null && button != null) {
-                            val id = name.lowercase(java.util.Locale.ROOT)
-                            val sourceVisible = audioVisible && find(root, id)?.visibility == View.VISIBLE
-                            add(Triple(snapshotRect(start), snapshotRect(end), button to sourceVisible))
-                        }
+            val animator = chain.thisObject
+            val root = mediaRoot(field(animator, "fromView"))
+            val snapshot = field(animator, "animValue")
+            val fraction = field(animator, "size") as? Float
+            val delegate = field(animator, "contentController")
+            if (root != null && customMedia(root) && snapshot != null && fraction != null && delegate != null) {
+                // No second ValueAnimator and no scaling around a different pivot at hand-off.
+                listOf("Prev", "Play", "Next").forEach { name ->
+                    val start = call(snapshot, "getFromAudio$name")
+                    val end = call(snapshot, "getToAudio$name")
+                    val button = call(delegate, "getAv${name}View") as? View
+                    if (start != null && end != null && button != null) {
+                        val a = snapshotRect(start); val b = snapshotRect(end)
+                        val rect = interpolate(a, b, fraction)
+                        button.layout(rect.left.roundToInt(), rect.top.roundToInt(), rect.right.roundToInt(), rect.bottom.roundToInt())
+                        val id = name.lowercase(java.util.Locale.ROOT)
+                        button.alpha = if (find(root, "audio_container")?.visibility != View.VISIBLE || find(root, id)?.visibility != View.VISIBLE)
+                            fraction.coerceIn(0f, 1f) else 1f
                     }
                 }
-                val fromContent = call(snapshot, "getFromContent")
-                val toContent = call(snapshot, "getToContent")
-                val toMetaInfo = call(snapshot, "getToMetaInfo")
-                val metaLeft = if (toMetaInfo != null && toContent != null) {
-                    val locDiff = (call(toMetaInfo, "getLocLeft") as Number).toFloat() -
-                        (call(toContent, "getLocLeft") as Number).toFloat()
-                    val leftVal = (call(toMetaInfo, "getLeft") as Number).toFloat()
-                    if (locDiff != 0f || leftVal == 0f) locDiff else leftVal
-                } else 0f
-                val metaTop = if (toMetaInfo != null && toContent != null) {
-                    val locDiff = (call(toMetaInfo, "getLocTop") as Number).toFloat() -
-                        (call(toContent, "getLocTop") as Number).toFloat()
-                    val topVal = (call(toMetaInfo, "getTop") as Number).toFloat()
-                    if (locDiff != 0f || topVal == 0f) locDiff else topVal
-                } else 0f
-
-                // 计算子 View 相对 root（fromContent）的恒定局部矩形，再换算到 meta_data_info 坐标系；
-                // 彻底避免展开态调用 mapRect(..., progParent) 时把展开卡片与主控制中心的窗口高度差算进去导致收起错位。
-                fun localRectInMeta(child: View?): RectF? {
-                    if (child == null || child.width <= 0 || child.height <= 0) return null
-                    val r = android.graphics.Rect(0, 0, child.width, child.height)
-                    val mapped = (root as? ViewGroup)?.let { rootGroup ->
-                        runCatching {
-                            rootGroup.offsetDescendantRectToMyCoords(child, r)
-                            true
-                        }.getOrDefault(false)
-                    } ?: false
-                    if (mapped) {
-                        return RectF(
-                            r.left - metaLeft,
-                            r.top - metaTop,
-                            r.right - metaLeft,
-                            r.bottom - metaTop,
-                        )
-                    }
-                    if (fromContent != null) {
-                        val loc = IntArray(2)
-                        child.getLocationInWindow(loc)
-                        val fcL = (call(fromContent, "getLocLeft") as Number).toFloat()
-                        val fcT = (call(fromContent, "getLocTop") as Number).toFloat()
-                        val l = (loc[0] - fcL) - metaLeft
-                        val t = (loc[1] - fcT) - metaTop
-                        return RectF(l, t, l + child.width, t + child.height)
-                    }
-                    return null
-                }
-
                 val progress = mediaProgress[root]?.get()
                 val expanded = call(delegate, "getProgressContainerView") as? View
-                val endProg = call(snapshot, "getToProgressContainer")
-                val progStart = localRectInMeta(progress)
-                val progEnd = endProg?.let(::snapshotRect)
-
-                val device = call(delegate, "getDeviceIconView") as? View
-                val sourceDev = find(root, "device_icon")
-                val devVisible = !settings.mediaSourceIconHidden && sourceDev?.visibility == View.VISIBLE
-                val devStart = if (devVisible) localRectInMeta(sourceDev) else null
-
-                cached = TransitionFrameCache(
-                    snapshotRef = WeakReference(snapshot),
-                    rootRef = WeakReference(root),
-                    buttons = buttons,
-                    progressStart = progStart,
-                    progressEnd = progEnd,
-                    expandedProgress = expanded,
-                    deviceStart = devStart,
-                    deviceView = device,
-                    deviceVisible = devVisible,
-                )
-                transitionCaches[animator] = cached
-            }
-
-            // 每帧仅做纯算术插值，零反射扫描、零 View 树递归查找、零冗余 setText 重排。
-            cached.buttons.forEach { (a, b, pair) ->
-                val (button, sourceVisible) = pair
-                val l = (a.left + (b.left - a.left) * fraction).roundToInt()
-                val t = (a.top + (b.top - a.top) * fraction).roundToInt()
-                val r = (a.right + (b.right - a.right) * fraction).roundToInt()
-                val bt = (a.bottom + (b.bottom - a.bottom) * fraction).roundToInt()
-                layoutIfChanged(button, l, t, r, bt)
-                val targetAlpha = if (!sourceVisible) clamped else 1f
-                if (button.alpha != targetAlpha) button.alpha = targetAlpha
-            }
-            val expanded = cached.expandedProgress
-            val pStart = cached.progressStart
-            val pEnd = cached.progressEnd
-            if (expanded != null && pStart != null && pEnd != null) {
-                val left = pStart.left + (pEnd.left - pStart.left) * fraction
-                val top = pStart.top + (pEnd.top - pStart.top) * fraction
-                val w = (pStart.width() + (pEnd.width() - pStart.width()) * clamped).coerceAtLeast(1f)
-                val h = (pStart.height() + (pEnd.height() - pStart.height()) * clamped).coerceAtLeast(1f)
-                val targetW = pEnd.width().coerceAtLeast(1f)
-                val targetH = pEnd.height().coerceAtLeast(1f)
-                expanded.pivotX = 0f; expanded.pivotY = 0f
-                expanded.scaleX = (w / targetW).coerceAtLeast(0.01f)
-                expanded.scaleY = (h / targetH).coerceAtLeast(0.01f)
-                val x = left.roundToInt(); val y = top.roundToInt()
-                layoutIfChanged(expanded, x, y, x + targetW.roundToInt(), y + targetH.roundToInt())
-                if (expanded.alpha != 1f) expanded.alpha = 1f
-                if (!cached.progressSynced) {
-                    cached.progressSynced = true
-                    val root = cached.rootRef.get()
-                    if (root != null) {
-                        val state = if (mediaEmpty(root)) Triple(0f, 0L, 0L) else readMediaProgress(root)
-                        state?.let {
-                            (find(expanded, "media_progress_bar") as? SeekBar)?.let { bar ->
-                                if (!bar.isPressed) {
-                                    val maxVal = bar.max.coerceAtLeast(1)
-                                    bar.progress = (state.first * maxVal).roundToInt()
+                val end = call(snapshot, "getToProgressContainer")
+                if (progress != null && expanded != null && end != null) {
+                    val parent = expanded.parent as? View
+                    if (parent != null) {
+                        // Map the small row into the animated parent's current coordinate space.
+                        // Re-measure & re-layout at the live width instead of non-uniform scaleX/Y
+                        // so the SeekBar thumb and time labels never stretch or squish horizontally.
+                        val start = mapRect(root, RectF(progress.left.toFloat(), progress.top.toFloat(), progress.right.toFloat(), progress.bottom.toFloat()), parent)
+                        if (start != null) {
+                            val target = snapshotRect(end)
+                            val rect = interpolate(start, target, fraction)
+                            val curW = rect.width().roundToInt().coerceAtLeast(1)
+                            val curH = rect.height().roundToInt().coerceAtLeast(1)
+                            expanded.pivotX = 0f; expanded.pivotY = 0f
+                            expanded.scaleX = 1f
+                            expanded.scaleY = 1f
+                            expanded.measure(
+                                View.MeasureSpec.makeMeasureSpec(curW, View.MeasureSpec.EXACTLY),
+                                View.MeasureSpec.makeMeasureSpec(curH, View.MeasureSpec.EXACTLY),
+                            )
+                            val x = rect.left.roundToInt(); val y = rect.top.roundToInt()
+                            expanded.layout(x, y, x + curW, y + curH)
+                            expanded.alpha = 1f
+                            val empty = mediaEmpty(root)
+                            val state = if (empty) Triple(0f, 0L, 0L) else readMediaProgress(root)
+                            state?.let {
+                                (find(expanded, "media_progress_bar") as? SeekBar)?.let { bar ->
+                                    if (!bar.isPressed) {
+                                        val maxVal = bar.max.coerceAtLeast(1)
+                                        bar.progress = (state.first * maxVal).roundToInt()
+                                    }
+                                }
+                                (find(expanded, "media_elapsed_time") as? TextView)?.let { tv ->
+                                    applyMediaTime(tv, state.second)
+                                }
+                                (find(expanded, "media_total_time") as? TextView)?.let { tv ->
+                                    applyMediaTime(tv, state.third)
                                 }
                             }
-                            (find(expanded, "media_elapsed_time") as? TextView)?.let { tv ->
-                                applyMediaTime(tv, state.second)
-                            }
-                            (find(expanded, "media_total_time") as? TextView)?.let { tv ->
-                                applyMediaTime(tv, state.third)
-                            }
+                            progress.syncNow()
                         }
                     }
                 }
-            }
-            val device = cached.deviceView
-            if (device != null) {
-                val alpha = if (!cached.deviceVisible) 0f else 1f - clamped
-                if (device.alpha != alpha) device.alpha = alpha
-                if (alpha > 0f) {
-                    cached.deviceStart?.let { rect ->
-                        layoutIfChanged(device, rect.left.roundToInt(), rect.top.roundToInt(), rect.right.roundToInt(), rect.bottom.roundToInt())
+                val device = call(delegate, "getDeviceIconView") as? View
+                val source = find(root, "device_icon")
+                if (device != null && source != null) {
+                    // This icon is hidden at the expanded endpoint by OEM; interpolate its alpha.
+                    val alpha = if (settings.mediaSourceIconHidden || source.visibility != View.VISIBLE) 0f else 1f - fraction.coerceIn(0f, 1f)
+                    device.alpha = alpha
+                    if (alpha > 0f) {
+                        val parent = device.parent as? View
+                        val rect = parent?.let { mapRect(root, RectF(source.left.toFloat(), source.top.toFloat(), source.right.toFloat(), source.bottom.toFloat()), it) }
+                        if (rect != null) device.layout(rect.left.roundToInt(), rect.top.roundToInt(), rect.right.roundToInt(), rect.bottom.roundToInt())
                     }
                 }
             }
@@ -882,7 +806,8 @@ internal class ControlCenterTileLayoutHook(
     private fun prepareChild(view: View, tile: CcTile, width: Int, height: Int) {
         adapted[view] = tile
         if (tile.connectivity && view is ViewGroup) {
-            onConnectivityCardReady(view, qsControllerRef?.get())
+            val spec = if (tile.id == "connectivity") CC_CONNECTIVITY_TILE_SPEC else "custom_${tile.id}"
+            onConnectivityCardReady(view, qsControllerRef?.get(), spec, tile.w, tile.h)
         }
         if (tile.id == "media") (view.parent as? ViewGroup)?.let { parent ->
             call(parent, "getChildViewHolder", view)?.let { mediaHolders[view] = WeakReference(it) }
@@ -911,6 +836,81 @@ internal class ControlCenterTileLayoutHook(
         }
     }
 
+    private fun resolveEnlargedCardCornerRadius(root: View): Float {
+        val d = root.resources.displayMetrics.density
+        val maxRadius = (minOf(root.width, root.height) / 2f).coerceAtLeast(0f)
+        val liveMediaRadius = mediaHolders.entries.firstOrNull { (mediaView, _) ->
+            mediaView.parent === root.parent && mediaView.width > 0 && mediaView.height > 0
+        }?.value?.get()?.let { holder ->
+            (call(holder, "getCornerRadius") as? Float)?.takeIf { it > 0f }
+        }
+        val target = if (liveMediaRadius != null) {
+            liveMediaRadius
+        } else {
+            val base = dimenPx(root.context, "control_center_universal_corner_radius", (24 * d).roundToInt()).toFloat()
+            val radiusSettings = selectionPreferences?.let { ControlCenterRadiusPreferences.read(it) }
+            if (radiusSettings != null) {
+                adjustedControlCenterRadius(base, radiusSettings.mediaCard, d, radiusSettings.enabled)
+            } else {
+                base
+            }
+        }
+        return target.coerceIn(0f, maxRadius)
+    }
+
+    private fun updateDrawableRadius(drawable: android.graphics.drawable.Drawable?, radius: Float) {
+        when (drawable) {
+            is GradientDrawable -> drawable.cornerRadius = radius
+            is android.graphics.drawable.LayerDrawable -> {
+                for (i in 0 until drawable.numberOfLayers) {
+                    updateDrawableRadius(drawable.getDrawable(i), radius)
+                }
+            }
+        }
+    }
+
+    private fun applyEnlargedCardCornerRadius(root: View) {
+        if (root.width <= 0 || root.height <= 0) return
+        EnlargedTileRadiusRegistry.setEnlarged(root, true)
+        val targetRadius = resolveEnlargedCardCornerRadius(root)
+        val previous = enlargedAppliedRadii[root]
+        if (previous != null && kotlin.math.abs(previous - targetRadius) < 0.25f &&
+            root.outlineProvider is EnlargedCardOutline
+        ) {
+            return
+        }
+        enlargedOriginalOutlines.putIfAbsent(root, root.outlineProvider to root.clipToOutline)
+        enlargedAppliedRadii[root] = targetRadius
+        runCatching {
+            set(root, "_cornerRadius", targetRadius)
+            updateDrawableRadius(root.background, targetRadius)
+            updateDrawableRadius(field(root, "enabledBg") as? android.graphics.drawable.Drawable, targetRadius)
+            updateDrawableRadius(field(root, "disabledBg") as? android.graphics.drawable.Drawable, targetRadius)
+            root.clipToOutline = true
+            root.outlineProvider = EnlargedCardOutline(targetRadius)
+            root.invalidateOutline()
+        }
+    }
+
+    private fun restoreEnlargedCardCornerRadius(root: View) {
+        if (!EnlargedTileRadiusRegistry.isEnlarged(root) && !enlargedOriginalOutlines.containsKey(root)) return
+        EnlargedTileRadiusRegistry.setEnlarged(root, false)
+        enlargedAppliedRadii.remove(root)
+        enlargedOriginalOutlines.remove(root)?.let { (provider, clip) ->
+            root.outlineProvider = provider
+            root.clipToOutline = clip
+            root.invalidateOutline()
+        }
+        runCatching { call(root, "updateCornerRadius") }
+    }
+
+    private class EnlargedCardOutline(private val radius: Float) : ViewOutlineProvider() {
+        override fun getOutline(view: View, outline: Outline) {
+            val clamped = radius.coerceIn(0f, minOf(view.width, view.height) / 2f)
+            outline.setRoundRect(0, 0, view.width, view.height, clamped)
+        }
+    }
+
     /** Keep the OEM children/listeners; resize their actual boxes instead of scaling touch targets. */
     private fun layoutCard(root: View, t: CcTile) {
         // Native 1×1 tiles own their icon frame, text mode, background and touch geometry;
@@ -920,6 +920,30 @@ internal class ControlCenterTileLayoutHook(
         val label = find(root, "label_container") ?: return
         val icon = (0 until content.childCount).map(content::getChildAt).firstOrNull { it !== label } ?: return
         val d = root.resources.displayMetrics.density
+        if (t.h >= 2) {
+            applyEnlargedCardCornerRadius(root)
+            val rtl = root.layoutDirection == View.LAYOUT_DIRECTION_RTL
+            val padX = ((if (t.w == 1) 14 else 18) * d).roundToInt().coerceAtMost(root.width / 5)
+            val padY = (18 * d).roundToInt().coerceAtMost(root.height / 5)
+            val iconBox = minOf((44 * d).roundToInt(), (minOf(root.width, root.height) * .36f).roundToInt()).coerceAtLeast(1)
+            val iconInsetOffset = (5 * d).roundToInt()
+            val iconLeftLtr = (padX - iconInsetOffset).coerceAtLeast((8 * d).roundToInt())
+            val iconX = if (rtl) (root.width - iconLeftLtr - iconBox).coerceAtLeast(0) else iconLeftLtr
+            val iconY = (padY - iconInsetOffset).coerceAtLeast((8 * d).roundToInt())
+            box(icon, iconX, iconY, iconBox, iconBox)
+
+            val labelW = (root.width - 2 * padX).coerceAtLeast(1)
+            val maxLabelH = (root.height - (iconY + iconBox) - padY - (6 * d).roundToInt()).coerceAtLeast((24 * d).roundToInt())
+            label.measure(
+                View.MeasureSpec.makeMeasureSpec(labelW, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(maxLabelH, View.MeasureSpec.AT_MOST),
+            )
+            val labelH = label.measuredHeight.coerceIn(1, maxLabelH)
+            val labelY = (root.height - padY - labelH).coerceAtLeast(iconY + iconBox + (4 * d).roundToInt())
+            label.layout(padX, labelY, padX + labelW, labelY + labelH)
+            return
+        }
+        restoreEnlargedCardCornerRadius(root)
         if (t.w == 1) {
             val size = minOf((32 * d).roundToInt(), (root.width * .42f).roundToInt())
             val inset = (12 * d).roundToInt()
@@ -929,7 +953,7 @@ internal class ControlCenterTileLayoutHook(
             box(label, inset / 2, y + size + (6*d).roundToInt(), root.width-inset, labelHeight)
             return
         }
-        // Wide cards (2×1, 3×1, 4×1, 2×2, ...) are already laid out natively by QSCardItemView's
+        // Wide 1-row cards (2×1, 3×1, 4×1) are already laid out natively by QSCardItemView's
         // horizontal scale_content LinearLayout with qs_tile_item_icon_size (68dp) and native
         // icon/label margins. Only intervene if an unusually short row cannot fit the native icon.
         val nativeIconSize = dimenPx(root.context, "qs_tile_item_icon_size", (68 * d).roundToInt())
@@ -1318,17 +1342,8 @@ internal class ControlCenterTileLayoutHook(
         private fun applySeekBarColors(bar: SeekBar, active: Boolean) {
             val fg = if (active) seekBarFgActiveColor else Color.TRANSPARENT
             val fgDisable = if (active) seekBarFgDisableColor else Color.TRANSPARENT
-            val bgTrack = 0x4D1E1E1E
             runCatching { call(bar, "setForegroundPrimaryColor", fg) }
             runCatching { call(bar, "setForegroundPrimaryDisableColor", fgDisable) }
-            bar.javaClass.methods.firstOrNull { it.name == "setBackgroundPrimaryColor" }?.let { m ->
-                runCatching {
-                    when (m.parameterCount) {
-                        1 -> m.invoke(bar, bgTrack)
-                        2 -> m.invoke(bar, bgTrack, bgTrack)
-                    }
-                }
-            }
         }
 
         fun preferredHeightPx(): Int {
@@ -1397,7 +1412,7 @@ internal class ControlCenterTileLayoutHook(
             val state = cachedState ?: Triple(0f, 0L, 0L)
             val barH = 4f * density
             val barTop = 1f * density
-            paint.color = 0x4D1E1E1E
+            paint.color = 0x33ffffff
             canvas.drawRoundRect(RectF(0f, barTop, width.toFloat(), barTop + barH), barH, barH, paint)
             paint.color = 0xe6ffffff.toInt()
             canvas.drawRoundRect(RectF(0f, barTop, width * state.first, barTop + barH), barH, barH, paint)

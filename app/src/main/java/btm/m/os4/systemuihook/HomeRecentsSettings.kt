@@ -93,14 +93,19 @@ internal fun syncHomeRecentsNativeConfig(
     fullGlass: HomeGlassNativeSettings = HomeGlassNativeSettings(),
     widgets: WidgetSettings = WidgetSettings(),
     folderBackground: HomeFolderBackgroundSettings = HomeFolderBackgroundSettings(false, 0),
+    folderViewport: HomeFolderViewportSettings = HomeFolderViewportSettings(),
+    launchAnimation: HomeLaunchAnimationSettings = HomeLaunchAnimationSettings(),
 ) {
     val dataDir = param.applicationInfo.dataDir ?: return
     val target = File(dataDir, "files/hyperpatch.bin")
+    val desktopAllowed = ModuleSafetyRuntime.allows(SafetySection.DESKTOP)
     val glassAllowed = ModuleSafetyRuntime.allows(SafetySection.GLASS)
     val blob = buildHomeLauncherBlob(settings.clearMode.value, folderSettings.effectiveColumns, folderSettings.rowSpacing, folderSettings.rowSpacingEnabled,
         if (glassAllowed) materialSettings else HomeMaterialSettings(), nativeDock, multiSplitSettings.enabled,
         if (glassAllowed) fullGlass else HomeGlassNativeSettings(),
-        widgets.copy(androidGlass = glassAllowed && widgets.androidGlass), folderBackground.enabled, folderBackground.radius)
+        widgets.copy(androidGlass = glassAllowed && widgets.androidGlass),
+        folderBackground.enabled, folderBackground.radius, folderBackground.scale, folderBackground.fullscreenBlur,
+        folderViewport)
     runCatching {
         target.parentFile?.mkdirs()
         val temp = File(target.parentFile, "${target.name}.tmp")
@@ -111,6 +116,13 @@ internal fun syncHomeRecentsNativeConfig(
         }
         target.setReadable(true, false)
         target.parentFile?.setExecutable(true, false)
+        val tiltFlag = File(dataDir, "files/hyperchanger-launch-tilt")
+        if (desktopAllowed && launchAnimation.enabled) {
+            tiltFlag.writeText(launchAnimation.toNativeConfigPayload())
+            tiltFlag.setReadable(true, false)
+        } else if (tiltFlag.exists()) {
+            tiltFlag.delete()
+        }
     }.onFailure { error ->
         btm.m.os4.systemuihook.ModuleLog.w("HyperChangerHomeRecents", "Could not write native launcher config", error)
     }
@@ -140,7 +152,8 @@ internal fun stageHomeRecentsNativeConfig(
         if (glassAllowed) materialSettings else HomeMaterialSettings(), nativeDock, multiSplitSettings.enabled,
         if (glassAllowed) resolveHomeGlassNativeSettings(local) else HomeGlassNativeSettings(),
         readWidgetSettings(local).let { it.copy(androidGlass = glassAllowed && it.androidGlass) },
-        folderBackground.enabled, folderBackground.radius)
+        folderBackground.enabled, folderBackground.radius, folderBackground.scale, folderBackground.fullscreenBlur,
+        readHomeFolderViewport(local))
     // The Rust launcher cannot reliably read /data/adb, and its native startup
     // can precede Java package callbacks. Stage the complete config directly in
     // its own data directory with the launcher's UID and SELinux file context.
@@ -150,7 +163,16 @@ internal fun stageHomeRecentsNativeConfig(
     val reveal = DockRevealConfig(
         enabled = desktopAllowed && nativeDock.enabled && nativeDock.glass && local.getBoolean(KEY_DOCK_ENTRY_ANIMATION, true),
     )
-    val command = buildHomeLauncherStageCommand(launcherDataDir, blob.size, if (desktopAllowed && multiSplitSettings.enabled) 6 else 3, moduleSafetyNativeFlags(local), reveal)
+    val launchAnim = readHomeLaunchAnimationSettings(local)
+    val bounds = runCatching {
+        context.getSystemService(android.view.WindowManager::class.java)?.maximumWindowMetrics?.bounds
+    }.getOrNull()
+    val dispW = if (bounds != null) minOf(bounds.width(), bounds.height()) else 0
+    val dispH = if (bounds != null) maxOf(bounds.width(), bounds.height()) else 0
+    val launchMotionPayload = if (desktopAllowed && launchAnim.enabled) {
+        launchAnim.toNativeConfigPayload(dispW, dispH)
+    } else ""
+    val command = buildHomeLauncherStageCommand(launcherDataDir, blob.size, if (desktopAllowed && multiSplitSettings.enabled) 6 else 3, moduleSafetyNativeFlags(local), reveal, launchMotionPayload)
     // Android app-data isolation hides other apps' directories in our mount
     // namespace, even after gaining UID 0. Magisk/KernelSU -M uses the global one.
     val process = ProcessBuilder("su", "-M", "-c", command).redirectErrorStream(true).start()

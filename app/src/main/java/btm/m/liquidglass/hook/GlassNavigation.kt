@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.tappableElement
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,6 +34,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.border
@@ -75,6 +78,8 @@ import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
@@ -96,6 +101,7 @@ import btm.m.liquidglass.LabelMode
 import btm.m.liquidglass.NavigationStyle
 import btm.m.liquidglass.NavigationScaleSettings
 import btm.m.liquidglass.NavigationCornerSettings
+import btm.m.os4.systemuihook.translucentHyperGlass
 import com.kyant.shapes.RoundedRectangularShape
 import btm.m.liquidglass.AppColorMode
 import com.kyant.backdrop.Backdrop
@@ -110,17 +116,29 @@ import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.InnerShadow
 import com.kyant.backdrop.shadow.Shadow
 import com.kyant.shapes.Capsule
+import com.itos.coui.effect.CouiFloatingRenderer
+import com.itos.coui.navigation.CouiNavigationItem as CoubNavigationItem
+import com.itos.coui.navigation.NavigationBar as CouiNavigationBar
+import com.itos.coui.backdrop.rememberCouiBackdrop
+import com.itos.coui.backdrop.couiBackdrop
+import com.itos.coui.theme.CouiTheme
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
 import top.yukonga.miuix.kmp.basic.NavigationBar
 import top.yukonga.miuix.kmp.basic.NavigationBarDisplayMode
 import top.yukonga.miuix.kmp.basic.NavigationBarItem
 import top.yukonga.miuix.kmp.blur.Backdrop as MiuixBackdrop
 import top.yukonga.miuix.kmp.blur.drawBackdrop as drawMiuixBackdrop
 import top.yukonga.miuix.kmp.blur.textureBlurEffect
-import top.yukonga.miuix.kmp.shader.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.glass.GlassIconButton
+import top.yukonga.miuix.kmp.glass.GlassNavigationBar
+import top.yukonga.miuix.kmp.glass.GlassNavigationBarDefaults
+import top.yukonga.miuix.kmp.glass.GlassNavigationItem
+import top.yukonga.miuix.kmp.material.GlassShadows
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeController
@@ -166,7 +184,7 @@ private class NativeViewMiuixBackdrop(
         density: androidx.compose.ui.unit.Density,
         coordinates: LayoutCoordinates?,
         layerBlock: (GraphicsLayerScope.() -> Unit)?,
-        downscaleFactor: Int
+        downscaleFactor: Float
     ) {
         val surfacePosition = coordinates?.positionInWindow() ?: return
         if (!sourceView.isAttachedToWindow || sourceView.width <= 0 || sourceView.height <= 0) return
@@ -174,7 +192,7 @@ private class NativeViewMiuixBackdrop(
         val canvas = drawContext.canvas.nativeCanvas
         canvas.save()
         try {
-            val scale = 1f / downscaleFactor.coerceAtLeast(1)
+            val scale = 1f / downscaleFactor.coerceAtLeast(1f)
             canvas.scale(scale, scale)
             canvas.translate(
                 sourcePosition[0] - surfacePosition.x,
@@ -227,7 +245,6 @@ internal fun CustomNavigation(
     accentColorOverride: Color? = null,
     hyperFloatingAccentEnabled: Boolean = false,
     hyperDockedAccentEnabled: Boolean = false,
-    hyperDockedLiquidGlassEnabled: Boolean = false,
     applyNavigationBarInsets: Boolean = true,
     material: btm.m.liquidglass.NavigationMaterial = btm.m.liquidglass.NavigationMaterialSettings.defaults(NavigationStyle.fromPreference(navigationStyle)),
     dimensionScale: NavigationScaleSettings.Settings = NavigationScaleSettings.Settings(),
@@ -235,10 +252,14 @@ internal fun CustomNavigation(
     redrawNativeText: Boolean = false,
     onHostPreDraw: () -> Unit,
     backdropOverride: Backdrop? = null,
+    miuixBackdropOverride: MiuixBackdrop? = null,
     recordBackdropChildren: Boolean = false,
     tabImageVector: ((Int) -> ImageVector)? = null,
     tabIconContent: (@Composable (Int, Color) -> Unit)? = null,
     trailingAction: HostTab? = null,
+    onColorSearchPositioned: ((androidx.compose.ui.geometry.Rect) -> Unit)? = null,
+    hideColorTrailingAction: Boolean = false,
+    colorSearchProgress: Float = 0f,
     suppressFloatingShadow: Boolean = false,
     floatingShadow: Shadow = Shadow.Default,
     softBackdropShadow: Boolean = false
@@ -275,7 +296,7 @@ internal fun CustomNavigation(
     if (scale.widthFactor == 0f || scale.heightFactor == 0f) return@CompositionLocalProvider
     if (style != NavigationStyle.LIQUID_GLASS) {
         Box(Modifier.fillMaxSize()) {
-            if (concealHostBottomBar) {
+            if (concealHostBottomBar && style != NavigationStyle.HYPER_OS_FLOATING && style != NavigationStyle.HYPER_OS) {
                 HostBottomBarConcealment(backdrop, hostIsDarkTheme, density)
             }
             HyperNavigation(
@@ -286,6 +307,7 @@ internal fun CustomNavigation(
                 floating = style == NavigationStyle.HYPER_OS_FLOATING || style == NavigationStyle.HARMONY_OS_FLOATING || forceFloatingGlass,
                 harmonyFloating = style == NavigationStyle.HARMONY_OS_FLOATING,
                 backdrop = backdrop,
+                miuixBackdropOverride = miuixBackdropOverride,
                 blurRadius = blurRadius,
                 showIcons = effectiveMode != LabelMode.TEXT_ONLY,
                 showLabels = effectiveMode != LabelMode.ICON_ONLY,
@@ -294,13 +316,14 @@ internal fun CustomNavigation(
                 hostIsDarkTheme = hostIsDarkTheme,
                 accentColorOverride = if ((style == NavigationStyle.HYPER_OS_FLOATING && !hyperFloatingAccentEnabled) ||
                     (style == NavigationStyle.HYPER_OS && !hyperDockedAccentEnabled)) null else accentColorOverride,
-                dockedLiquidGlass = style == NavigationStyle.HYPER_OS && hyperDockedLiquidGlassEnabled,
                 applyNavigationBarInsets = applyNavigationBarInsets,
                 adaptiveFloatingWidth = adaptiveFloatingWidth,
                 dragWholeFloatingBar = dragWholeFloatingBar,
                 tabImageVector = tabImageVector,
                 tabIconContent = tabIconContent,
                 trailingAction = trailingAction,
+                onTrailingActionPositioned = onColorSearchPositioned,
+                trailingActionSearchProgress = colorSearchProgress,
                 suppressFloatingShadow = suppressFloatingShadow,
                 floatingShadow = floatingShadow,
                 softBackdropShadow = softBackdropShadow,
@@ -507,7 +530,7 @@ private fun TrailingActionButton(
     val view = LocalView.current
     val density = LocalDensity.current
     val liquid = style == NavigationStyle.LIQUID_GLASS
-    val harmony = style == NavigationStyle.HARMONY_OS_FLOATING
+    val harmony = style == NavigationStyle.HARMONY_OS_FLOATING || style == NavigationStyle.HYPER_OS_FLOATING
     val floating = style == NavigationStyle.HYPER_OS_FLOATING || harmony
     val useEffects = advancedMaterial && isRuntimeShaderSupported()
     val surfaceColor = action.actionBackgroundColor ?: if (action.actionFollowsNavigationBackground && !liquid) {
@@ -1065,6 +1088,7 @@ private fun HyperNavigation(
     floating: Boolean,
     harmonyFloating: Boolean,
     backdrop: Backdrop,
+    miuixBackdropOverride: MiuixBackdrop? = null,
     blurRadius: Int,
     showIcons: Boolean,
     showLabels: Boolean,
@@ -1072,7 +1096,6 @@ private fun HyperNavigation(
     advancedMaterial: Boolean,
     hostIsDarkTheme: Boolean,
     accentColorOverride: Color? = null,
-    dockedLiquidGlass: Boolean = false,
     applyNavigationBarInsets: Boolean = true,
     adaptiveFloatingWidth: Boolean = false,
     dragWholeFloatingBar: Boolean = false,
@@ -1080,6 +1103,8 @@ private fun HyperNavigation(
     tabImageVector: ((Int) -> ImageVector)? = null,
     tabIconContent: (@Composable (Int, Color) -> Unit)? = null,
     trailingAction: HostTab? = null,
+    onTrailingActionPositioned: ((androidx.compose.ui.geometry.Rect) -> Unit)? = null,
+    trailingActionSearchProgress: Float = 0f,
     suppressFloatingShadow: Boolean = false,
     floatingShadow: Shadow = Shadow.Default,
     softBackdropShadow: Boolean = false,
@@ -1118,7 +1143,7 @@ private fun HyperNavigation(
                     floatingShadow = floatingShadow,
                     softBackdropShadow = softBackdropShadow,
                     dimensionScale = dimensionScale,
-                    enableDrag = !harmonyFloating,
+                    enableDrag = style != NavigationStyle.HARMONY_OS_FLOATING,
                     tabImageVector = tabImageVector,
                     tabIconContent = tabIconContent,
                     onTabSelected = { index ->
@@ -1153,7 +1178,7 @@ private fun HyperNavigation(
                         floatingShadow = floatingShadow,
                         softBackdropShadow = softBackdropShadow,
                         dimensionScale = dimensionScale,
-                        enableDrag = !harmonyFloating,
+                        enableDrag = style != NavigationStyle.HARMONY_OS_FLOATING,
                         tabImageVector = tabImageVector,
                         tabIconContent = tabIconContent,
                         modifier = Modifier.weight(1f),
@@ -1176,120 +1201,158 @@ private fun HyperNavigation(
                     )
                 }
             } else {
-                // lens() inspects the Shape type, not its outline: RectangleShape is rejected.
-                // A zero-radius RoundedCornerShape keeps the docked edges square and supports SDF.
-                val standardBarShape = if (dockedLiquidGlass) RoundedCornerShape(0.dp)
-                    else androidx.compose.ui.graphics.RectangleShape
-                val standardBarMaterial = if (useAdvancedMaterial) {
-                    Modifier.drawBackdrop(
-                        backdrop = backdrop,
-                        shape = { standardBarShape },
-                        effects = {
-                            vibrancy()
-                            blur(materialBlurRadius * if (dockedLiquidGlass) recipe.blur / 100f else 1f)
-                            if (dockedLiquidGlass) {
-                                // Match the app's glass dialog recipe; retain the docked rectangle/layout.
-                                lens(16.dp.toPx() * recipe.thickness / 100f,
-                                    16.dp.toPx() * recipe.refraction / 100f,
-                                    chromaticAberration = recipe.dispersion ?: true)
-                            }
-                        },
-                        highlight = if (dockedLiquidGlass) ({ Highlight.Default.copy(alpha = recipe.light(.70f)) }) else null,
-                        onDrawSurface = {
-                            val surface = if (isDarkTheme) Color.Black.copy(alpha = 0.58f)
-                                else Color.White.copy(alpha = 0.62f)
-                            drawRect(if (dockedLiquidGlass) surface.copy(alpha = recipe.alpha(surface.alpha)) else surface)
-                        }
+                val miuixBackdrop = miuixBackdropOverride ?: remember(sourceView) { NativeViewMiuixBackdrop(sourceView) }
+                val glassItems = tabs.mapIndexed { index, tab ->
+                    val iconVector = if (textOnly && !tab.iconOnly) {
+                        HyperIcons.Empty
+                    } else if (showIcons || tab.iconOnly) {
+                        tab.icon ?: tabImageVector?.invoke(index) ?: hyperIcon(tab.label)
+                    } else {
+                        HyperIcons.Empty
+                    }
+                    GlassNavigationItem(
+                        icon = iconVector,
+                        label = if ((showLabels || textOnly) && !tab.iconOnly) tab.label else null,
+                        contentDescription = tab.label,
+                        badge = if (tab.badge) {
+                            { BadgeDot(Modifier.offset(x = 8.dp, y = (-2).dp)) }
+                        } else null,
                     )
+                }
+                val tabCount = tabs.size.coerceAtLeast(1)
+                val barModifier = if (tabCount <= 2) {
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .widthIn(max = 250.dp)
+                        .padding(bottom = 8.dp * 0.82f)
+                } else if (adaptiveFloatingWidth || dimensionScale.widthEnabled) {
+                    val widthFraction = (0.25f + tabCount * 0.135f).coerceIn(0.53f, 0.92f)
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .floatingNavigationWidth(widthFraction, dimensionScale.widthFactor)
+                        .padding(bottom = 8.dp)
                 } else {
                     Modifier
-                }
-                NavigationBar(
-                    modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .padding(end = if (trailingAction?.className == "publish") 82.dp else 0.dp)
-                        .graphicsLayer {
-                            shape = standardBarShape
-                            clip = true
-                            shadowElevation = 0f
-                            ambientShadowColor = Color.Transparent
-                            spotShadowColor = Color.Transparent
-                        }
-                        .then(standardBarMaterial),
-                    color = if (useAdvancedMaterial) Color.Transparent else MiuixTheme.colorScheme.surface,
-                    showDivider = false,
-                    defaultWindowInsetsPadding = applyNavigationBarInsets,
-                    mode = if (showLabels) {
-                        NavigationBarDisplayMode.IconAndText
-                    } else {
-                        NavigationBarDisplayMode.IconOnly
-                    }
-                ) {
-                    tabs.forEachIndexed { index, tab ->
-                        if (textOnly && !tab.iconOnly) {
-                            FontNavigationItem(
-                                selected = selectedIndex.intValue == index,
-                                onClick = { view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK); tab.onClick() },
-                                label = tab.label,
-                                modifier = Modifier.weight(1f),
-                                textOnly = true,
-                                selectedColor = accentColorOverride,
-                                icon = {}
-                            )
-                        } else if (tabIconContent != null) {
-                            FontNavigationItem(
-                                selected = selectedIndex.intValue == index,
-                                onClick = { view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK); tab.onClick() },
-                                label = if (showLabels && !tab.iconOnly) tab.label else "",
-                                modifier = Modifier.weight(1f),
-                                selectedColor = accentColorOverride,
-                                icon = { color ->
-                                    if (showIcons || tab.iconOnly) {
-                                        Box {
-                                            tabIconContent(index, color)
-                                            if (tab.badge) BadgeDot(Modifier.align(Alignment.TopEnd).offset(x = 8.dp, y = (-2).dp))
-                                        }
-                                    }
-                                }
-                            )
-                        } else if (accentColorOverride != null) {
-                            FontNavigationItem(
-                                selected = selectedIndex.intValue == index,
-                                onClick = { view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK); tab.onClick() },
-                                label = if (showLabels && !tab.iconOnly) tab.label else "",
-                                modifier = Modifier.weight(1f), selectedColor = accentColorOverride,
-                                icon = { color ->
-                                    if (showIcons || tab.iconOnly) Image(
-                                        imageVector = tab.icon ?: tabImageVector?.invoke(index) ?: hyperIcon(tab.label),
-                                        contentDescription = null, colorFilter = ColorFilter.tint(color), modifier = Modifier.size(26.dp))
-                                }
-                            )
-                        } else {
-                            NavigationBarItem(
-                                selected = selectedIndex.intValue == index,
-                                onClick = { view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK); tab.onClick() },
-                                icon = if (showIcons || tab.iconOnly) {
-                                    tab.icon ?: tabImageVector?.invoke(index) ?: hyperIcon(tab.label)
-                                } else {
-                                    HyperIcons.Empty
-                                },
-                                label = if (tab.iconOnly) "" else tab.label
-                            )
-                        }
-                    }
+                        .padding(horizontal = 24.dp, vertical = 8.dp)
                 }
-                if (trailingAction != null) TrailingActionButton(
-                    action = trailingAction,
-                    backdrop = backdrop,
-                    style = style,
-                    blurRadius = blurRadius,
-                    advancedMaterial = useAdvancedMaterial,
-                    isDarkTheme = isDarkTheme,
-                    floatingShadow = floatingShadow,
-                    softBackdropShadow = softBackdropShadow,
-                    modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding()
-                        .padding(end = 14.dp, bottom = 6.dp).size(54.dp)
+                val barHeight = GlassNavigationBarDefaults.Height * dimensionScale.heightFactor
+                val activeMiuixBackdrop = if (useAdvancedMaterial) miuixBackdrop else null
+                val barMaterial = GlassNavigationBarDefaults.material().translucentHyperGlass()
+                GlassNavigationBar(
+                    items = glassItems,
+                    selectedIndex = selectedIndex.intValue.coerceIn(0, glassItems.lastIndex),
+                    onSelect = { index ->
+                        view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                        tabs[index].onClick()
+                    },
+                    backdrop = activeMiuixBackdrop,
+                    modifier = barModifier,
+                    defaultWindowInsetsPadding = applyNavigationBarInsets,
+                    height = barHeight,
+                    material = barMaterial,
+                    selectedColor = accentColorOverride
+                        ?: if (MiuixTheme.isDynamicColor) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onBackground,
+                    unselectedColor = MiuixTheme.colorScheme.onBackground,
+                    trailingAction = trailingAction?.let { action ->
+                        {
+                            GlassIconButton(
+                                onClick = {
+                                    view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                                    action.onClick()
+                                },
+                                modifier = Modifier
+                                    .graphicsLayer { alpha = (1f - trailingActionSearchProgress * 3f).coerceIn(0f, 1f) }
+                                    .onGloballyPositioned { onTrailingActionPositioned?.invoke(it.boundsInWindow()) },
+                                inheritTopBarMaterial = false,
+                                backdrop = activeMiuixBackdrop,
+                                material = barMaterial,
+                                size = barHeight,
+                                stroke = GlassNavigationBarDefaults.stroke(),
+                                shadow = GlassShadows.Float,
+                            ) {
+                                val iconTint = action.actionIconColor ?: MiuixTheme.colorScheme.onBackground
+                                if (action.iconBitmap != null) {
+                                    Image(
+                                        bitmap = action.iconBitmap,
+                                        contentDescription = action.label,
+                                        modifier = Modifier.size(GlassNavigationBarDefaults.IconSize),
+                                        colorFilter = ColorFilter.tint(iconTint),
+                                    )
+                                } else {
+                                    MiuixIcon(
+                                        imageVector = action.icon ?: HyperIcons.Search,
+                                        contentDescription = action.label,
+                                        modifier = Modifier.size(GlassNavigationBarDefaults.IconSize),
+                                        tint = iconTint,
+                                    )
+                                }
+                            }
+                        }
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColorOsNavigationBar(
+    backdrop: Backdrop, tabs: List<HostTab>, selectedIndex: MutableIntState, modifier: Modifier,
+    tabImageVector: ((Int) -> ImageVector)?, tabIconContent: (@Composable (Int, Color) -> Unit)?,
+    showIcons: Boolean, showLabels: Boolean, hostIsDarkTheme: Boolean, trailingAction: HostTab?,
+    adaptiveFloatingWidth: Boolean, dimensionScale: NavigationScaleSettings.Settings,
+    onColorSearchPositioned: ((Rect) -> Unit)?, hideTrailingAction: Boolean,
+    onTabSelected: (Int) -> Unit, rightProgress: Float,
+) {
+    val density = LocalDensity.current
+    val currentBackdrop by rememberUpdatedState(backdrop)
+    var sourceCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    // COUI demo structure: the source is a full-size sibling, while NavigationBar
+    // is only the destination surface. Never record a small rectangle as its scene.
+    val couiBackdrop = rememberCouiBackdrop {
+        with(currentBackdrop) { drawBackdrop(density, sourceCoordinates, null) }
+    }
+    val view = LocalView.current
+    val items = tabs.mapIndexed { index, tab ->
+        val icon = tab.icon ?: tabImageVector?.invoke(index) ?: hyperIcon(tab.label)
+        CoubNavigationItem(tab.label, icon)
+    }
+    Box(modifier.fillMaxSize()) {
+        Box(Modifier.matchParentSize().onGloballyPositioned { sourceCoordinates = it }
+            .couiBackdrop(couiBackdrop))
+        BoxWithConstraints(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+            .navigationBarsPadding().padding(start = 14.dp, end = 14.dp, bottom = 6.dp)) {
+            val count = tabs.size.coerceAtLeast(1)
+            val fraction = if (adaptiveFloatingWidth) (0.25f + count * .135f +
+                if (trailingAction != null) .27f else 0f).coerceIn(.53f, .92f) else .53f
+            val width = maxWidth * fraction * dimensionScale.widthFactor
+            Box(Modifier.align(Alignment.Center).width(width)
+                .height(56.dp * dimensionScale.heightFactor)
+                .onGloballyPositioned { coordinates ->
+                    if (trailingAction != null && onColorSearchPositioned != null) {
+                        val bounds = coordinates.boundsInWindow()
+                        val right = bounds.right - with(density) { 16.dp.toPx() }
+                        val bottom = bounds.bottom
+                        val size = with(density) { 56.dp.toPx() }
+                        onColorSearchPositioned(Rect(right - size, bottom - size, right, bottom))
+                    }
+                }) {
+                CouiNavigationBar(
+                    modifier = Modifier.fillMaxSize(), backdrop = couiBackdrop,
+                    renderer = remember { CouiFloatingRenderer() }, items = items,
+                    selectedIndex = selectedIndex.intValue.coerceIn(0, items.lastIndex),
+                    dark = hostIsDarkTheme,
+                    selectedColor = if (hostIsDarkTheme) Color.White else Color.Black,
+                    unselectedColor = (if (hostIsDarkTheme) Color.White else Color.Black).copy(alpha = .62f),
+                    rightVisible = trailingAction != null && !hideTrailingAction && rightProgress < .98f,
+                    rightIcon = trailingAction?.icon ?: HyperIcons.Search,
+                    rightDescription = trailingAction?.label,
+                    onRightClick = trailingAction?.let { action -> {
+                        view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+                        action.onClick()
+                    } },
+                    onSelection = { view.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK); onTabSelected(it) },
                 )
             }
         }
@@ -1311,6 +1374,7 @@ private fun HyperFloatingNavigationBar(
     adaptiveFloatingWidth: Boolean,
     dragWholeFloatingBar: Boolean,
     harmonyFloating: Boolean,
+    colorOs: Boolean = false,
     suppressShadow: Boolean = false,
     floatingShadow: Shadow = Shadow.Default,
     softBackdropShadow: Boolean = false,
@@ -1389,7 +1453,7 @@ private fun HyperFloatingNavigationBar(
         if (!dragAnimation.isDragging) dragAnimation.animateToValue(selectedIndex.intValue.coerceIn(0, tabCount - 1).toFloat())
     }
     val contentColor = if (isDarkTheme) Color.White else Color.Black
-    val selectedContentColor = accentColorOverride ?: if (harmonyFloating) Color(0xFF0088FF) else contentColor
+    val selectedContentColor = accentColorOverride ?: if (colorOs) Color.Black else if (harmonyFloating) Color(0xFF0088FF) else contentColor
     val pressedIndex by remember(dragAnimation, tabCount) {
         derivedStateOf {
             if (dragAnimation.pressProgress > 0.001f) {

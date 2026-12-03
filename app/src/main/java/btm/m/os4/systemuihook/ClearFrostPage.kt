@@ -2,6 +2,12 @@
 // Copyright 2026 btm_m
 package btm.m.os4.systemuihook
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -19,11 +25,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -35,7 +43,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import top.yukonga.miuix.kmp.preference.SwitchPreference
+import btm.m.os4.systemuihook.InterfaceSwitchPreference as SwitchPreference
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.ColorPalette
 import top.yukonga.miuix.kmp.basic.Text
@@ -161,12 +172,7 @@ internal fun ClearFrostParametersPage(openPresets: () -> Unit, back: () -> Unit)
     ) { padding, scroll ->
         AppList(padding, scroll, 28) {
             item {
-                Group(tr("clearFrostTitle", "清透磨砂材质参数调整")) {
-                    SwitchPreference(
-                        title = tr("clearFrostTitle", "清透磨砂材质参数调整"),
-                        checked = value.enabled,
-                        onCheckedChange = { enabled -> updateFrost { it.copy(enabled = enabled) } },
-                    )
+                Group(tr("clearFrostPresets", "清透磨砂材质预设")) {
                     SharedViewArrowPreference(
                         title = tr("clearFrostPresets", "清透磨砂材质预设"),
                         onClick = openPresets,
@@ -768,5 +774,292 @@ private fun ClearFrostArgbColorDialog(
                 ) { Text(tr("保存", "保存")) }
             }
         }
+    }
+}
+
+@Composable
+internal fun ClearFrostPresetsPage(back: () -> Unit) {
+    val context = LocalContext.current
+    val service by HookApplication.service.collectAsStateWithLifecycle()
+    val changed = LocalNotificationSettingsChanged.current
+    val store = remember(context) { ClearFrostSettingsStore(context) }
+    var presets by remember { mutableStateOf(store.presets) }
+    var showSave by remember { mutableStateOf(false) }
+    var saveAs by remember { mutableStateOf(false) }
+    var showNewPresetConfirmation by remember { mutableStateOf(false) }
+    var showImport by remember { mutableStateOf(false) }
+    var selected by remember { mutableStateOf<ClearFrostPreset?>(null) }
+    var deleteConfirmation by remember { mutableStateOf<ClearFrostPreset?>(null) }
+    var export by remember { mutableStateOf<ClearFrostPreset?>(null) }
+    var currentSettings by remember { mutableStateOf(store.settings) }
+    var appliedPresetId by remember { mutableStateOf<String?>(null) }
+    var pendingJson by remember { mutableStateOf<String?>(null) }
+    var qr by remember { mutableStateOf<QrShareRequest?>(null) }
+    var pendingQr by remember { mutableStateOf<QrShareRequest?>(null) }
+    val coroutine = rememberCoroutineScope()
+    fun toast(key: String) { Toast.makeText(context, tr(key, key), Toast.LENGTH_SHORT).show() }
+    LaunchedEffect(service) {
+        store.reload()
+        service?.let(store::syncRemote)
+        presets = store.presets
+        currentSettings = store.settings
+        appliedPresetId = store.appliedPresetId ?: (builtInClearFrostPresets() + presets).firstOrNull {
+            currentSettings.matchesParameters(it.settings)
+        }?.id
+    }
+    DisposableEffect(store) {
+        val preferences = context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE)
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key != KEY_CLEAR_FROST_PRESETS) {
+                store.reload()
+                currentSettings = store.settings
+                appliedPresetId = store.appliedPresetId ?: appliedPresetId
+            }
+        }
+        preferences.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { preferences.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    fun applyPreset(preset: ClearFrostPreset) {
+        store.reload()
+        store.applyPreset(service, preset)
+        store.setAppliedPreset(service, preset.id)
+        currentSettings = store.settings
+        appliedPresetId = preset.id
+        changed()
+        toast("预设已应用")
+    }
+    fun hasUnsavedPresetChanges(): Boolean {
+        val baseline = (builtInClearFrostPresets() + presets).firstOrNull { it.id == appliedPresetId }?.settings
+            ?: return false
+        return !currentSettings.matchesParameters(baseline)
+    }
+    fun resetAndOpenNewPreset() {
+        store.update(service) { it.resetParameters() }
+        currentSettings = store.settings
+        appliedPresetId = null
+        store.setAppliedPreset(service, null)
+        changed()
+        saveAs = false
+        showSave = true
+    }
+    fun beginNewPreset() {
+        if (hasUnsavedPresetChanges()) {
+            showNewPresetConfirmation = true
+            return
+        }
+        resetAndOpenNewPreset()
+    }
+    fun importPayload(payload: String) {
+        runCatching { ClearFrostPresetCodec.decode(payload) }.onSuccess { preset ->
+            store.reload()
+            store.savePreset(service, preset)
+            presets = store.presets
+            applyPreset(preset)
+            toast("预设已导入")
+        }.onFailure { toast("导入失败") }
+    }
+    val jsonImport = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) coroutine.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                        val buffer = CharArray(ClearFrostPresetCodec.MAX_PAYLOAD_LENGTH + 1)
+                        var length = 0
+                        while (length < buffer.size) {
+                            val count = it.read(buffer, length, buffer.size - length)
+                            if (count < 0) break
+                            length += count
+                        }
+                        require(length <= ClearFrostPresetCodec.MAX_PAYLOAD_LENGTH)
+                        String(buffer, 0, length)
+                    } ?: error("Missing input")
+                }
+            }.onSuccess(::importPayload).onFailure { toast("导入失败") }
+        }
+    }
+    val qrImport = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) coroutine.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                    require(bounds.outWidth > 0 && bounds.outHeight > 0)
+                    val options = BitmapFactory.Options().apply {
+                        inSampleSize = 1
+                        while (bounds.outWidth / inSampleSize > 2048 || bounds.outHeight / inSampleSize > 2048) inSampleSize *= 2
+                    }
+                    val bitmap = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+                        ?: error("Missing image")
+                    try { readPresetQrCode(bitmap) } finally { bitmap.recycle() }
+                }
+            }.onSuccess(::importPayload).onFailure { toast("导入失败") }
+        }
+    }
+    val jsonExport = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        val payload = pendingJson
+        pendingJson = null
+        if (uri != null && payload != null) coroutine.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { it.write(payload) }
+                        ?: error("Missing output")
+                }
+            }.onSuccess { toast("预设已导出") }.onFailure { toast("导出失败") }
+        }
+    }
+    val qrExport = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")) { uri ->
+        val request = pendingQr
+        pendingQr = null
+        if (uri != null && request != null) coroutine.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val bitmap = createPresetQrCode(request.payload)
+                    try {
+                        context.contentResolver.openOutputStream(uri)?.use {
+                            check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+                        } ?: error("Missing output")
+                    } finally {
+                        bitmap.recycle()
+                    }
+                }
+            }.onSuccess { toast("预设已导出") }.onFailure { toast("导出失败") }
+        }
+    }
+    fun display(preset: ClearFrostPreset): ShadePreset = ShadePreset(
+        if (preset.builtIn) tr(preset.name, preset.name) else preset.name,
+        ClearFrostPresetCodec.encode(preset),
+        preset.builtIn,
+    )
+    AppPage(tr("clearFrostPresets", "清透磨砂材质预设"), back) { padding, scroll ->
+        AppList(padding, scroll, 28) {
+            item {
+                Group(tr("clearFrostPresets", "清透磨砂材质预设")) {
+                    Text(
+                        tr("clearFrostPresetHint", "所有预设同时应用材质混色、描边阴影与背景参数，不会更改总开关。点击或长按预设可保存、另存为、使用、导出或删除。"),
+                        modifier = Modifier.padding(16.dp),
+                        style = MiuixTheme.textStyles.body2,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    )
+                    SharedViewArrowPreference(title = tr("新建预设", "新建预设"), onClick = ::beginNewPreset)
+                    SharedViewArrowPreference(title = tr("导入预设", "导入预设"), onClick = { showImport = true })
+                }
+            }
+            item {
+                Group(tr("内置预设", "内置预设")) {
+                    builtInClearFrostPresets().forEach { preset ->
+                        val applied = appliedPresetId == preset.id
+                        PresetRow(
+                            display(preset),
+                            applied = applied,
+                            modified = applied && !currentSettings.matchesParameters(preset.settings),
+                            onUse = { applyPreset(preset) },
+                            onClick = { selected = preset },
+                            onLongPress = { selected = preset },
+                        )
+                    }
+                }
+            }
+            item {
+                Group(tr("用户预设", "用户预设")) {
+                    if (presets.isEmpty()) {
+                        Text(
+                            tr("暂无保存的用户预设", "暂无保存的用户预设"),
+                            modifier = Modifier.padding(16.dp),
+                            style = MiuixTheme.textStyles.body2,
+                        )
+                    }
+                    presets.forEach { preset ->
+                        val applied = appliedPresetId == preset.id
+                        PresetRow(
+                            display(preset),
+                            applied = applied,
+                            modified = applied && !currentSettings.matchesParameters(preset.settings),
+                            onUse = { applyPreset(preset) },
+                            onClick = { selected = preset },
+                            onLongPress = { selected = preset },
+                        )
+                    }
+                }
+            }
+        }
+    }
+    SavePresetDialog(showSave, { showSave = false }, titleKey = if (saveAs) "另存为" else "新建预设") { name ->
+        store.reload()
+        val preset = ClearFrostPreset(name.trim(), currentSettings.copy(enabled = false).normalized())
+        store.savePreset(service, preset)
+        presets = store.presets
+        appliedPresetId = preset.id
+        store.setAppliedPreset(service, preset.id)
+        showSave = false
+        saveAs = false
+        toast("预设已保存")
+    }
+    ImportPresetDialog(
+        showImport,
+        { showImport = false },
+        { showImport = false; jsonImport.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) },
+        { showImport = false; qrImport.launch("image/*") },
+    )
+    NewPresetConfirmationDialog(
+        show = showNewPresetConfirmation,
+        onDismiss = { showNewPresetConfirmation = false },
+        onConfirm = {
+            showNewPresetConfirmation = false
+            resetAndOpenNewPreset()
+        },
+    )
+    selected?.let { preset ->
+        SoftGlassPresetActionDialog(
+            preset = display(preset),
+            canSave = !preset.builtIn && !currentSettings.matchesParameters(preset.settings),
+            onDismiss = { selected = null },
+            onSave = {
+                if (!preset.builtIn) {
+                    val updated = preset.copy(settings = currentSettings.copy(enabled = false).normalized(), builtIn = false)
+                    store.savePreset(service, updated)
+                    presets = store.presets
+                    appliedPresetId = updated.id
+                    store.setAppliedPreset(service, updated.id)
+                    selected = null
+                    toast("预设已保存")
+                }
+            },
+            onSaveAs = { selected = null; saveAs = true; showSave = true },
+            onUse = { applyPreset(preset); selected = null },
+            onExport = { selected = null; export = preset },
+            onDelete = { selected = null; deleteConfirmation = preset },
+            editableName = !preset.builtIn,
+            onRename = { name ->
+                if (!preset.builtIn && name.isNotBlank()) {
+                    store.renamePreset(service, preset.id, name)
+                    presets = store.presets
+                    selected = presets.firstOrNull { it.id == preset.id }
+                }
+            },
+        )
+    }
+    deleteConfirmation?.let { preset ->
+        PresetDeleteConfirmationDialog(
+            name = display(preset).name,
+            onDismiss = { deleteConfirmation = null },
+            onConfirm = {
+                store.deletePreset(service, preset.id)
+                presets = store.presets
+                if (appliedPresetId == preset.id) appliedPresetId = null
+                deleteConfirmation = null
+            },
+        )
+    }
+    export?.let { preset ->
+        ExportPresetDialog(
+            true,
+            display(preset),
+            { export = null },
+            { pendingJson = ClearFrostPresetCodec.encode(preset); export = null; jsonExport.launch("HyperChanger-clear-frost-preset.json") },
+            { qr = QrShareRequest(display(preset).name, ClearFrostPresetCodec.encode(preset)); export = null },
+        )
+    }
+    qr?.let { request ->
+        QrShareDialog(request, { qr = null }, { pendingQr = request; qrExport.launch("HyperChanger-clear-frost-preset.png") })
     }
 }

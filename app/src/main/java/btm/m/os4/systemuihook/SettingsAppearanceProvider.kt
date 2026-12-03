@@ -15,6 +15,7 @@ import java.io.File
 class SettingsAppearanceProvider : ContentProvider() {
     override fun onCreate(): Boolean = true
 
+
     override fun query(
         uri: Uri,
         projection: Array<out String>?,
@@ -30,7 +31,7 @@ class SettingsAppearanceProvider : ContentProvider() {
         val columns = projection ?: COLUMNS
         val row = MatrixCursor(columns)
         val values = mapOf(
-            COLUMN_MIME to prefs.getString(mimeKey(slot), "").orEmpty(),
+            COLUMN_MIME to assetMime(prefs, slot),
             COLUMN_SIZE to if (file.isFile) file.length() else -1L,
             COLUMN_MODIFIED to if (file.isFile) file.lastModified() else -1L,
             // MatrixCursor is read through Cursor.getInt() in the Settings process.
@@ -41,9 +42,12 @@ class SettingsAppearanceProvider : ContentProvider() {
             COLUMN_FONT to font(prefs, slot),
             COLUMN_SCALE to prefs.getInt("logo_scale", 100),
             COLUMN_LOGO_MODE to prefs.getInt("logo_mode", LOGO_MODE_SYSTEM),
+            COLUMN_DEVICE_STYLE_CONTROLS to resolvedDeviceStyleCustomization(prefs).encode(),
+            COLUMN_PROCESSOR_ICON to requireContext().getSharedPreferences(DEVICE_PROFILE_PREFERENCES, 0).toDeviceProfileSettings().let {
+                if (it.enabled) it.processorIcon else PROCESSOR_ICON_SYSTEM
+            },
+            COLUMN_STYLE3_UPDATE_STATUS_VISIBLE to if (prefs.getBoolean("style3_update_status_visible", true)) 1 else 0,
             COLUMN_LIGHT_CARD_OPACITY to prefs.getInt("light_card_opacity", 100),
-            DEVICE_CARD_OPACITY_KEY to prefs.deviceCardOpacity(),
-            HOME_CARD_OPACITY_KEY to prefs.homeCardOpacity(),
             COLUMN_TUTORIAL_CARD_ENABLED to if (prefs.getBoolean("tutorial_card_enabled", false)) 1 else 0,
             COLUMN_TUTORIAL_CARD_TITLE to prefs.getString("tutorial_card_title", "").orEmpty(),
             COLUMN_TUTORIAL_CARD_SLOGAN to prefs.getString("tutorial_card_slogan", "").orEmpty(),
@@ -93,9 +97,29 @@ class SettingsAppearanceProvider : ContentProvider() {
         return row
     }
 
-    override fun getType(uri: Uri): String? = requireContext()
-        .getSharedPreferences(SETTINGS_APPEARANCE_PREFERENCES, 0)
-        .getString(mimeKey(uri.pathSegments.firstOrNull().orEmpty()), null)
+    override fun getType(uri: Uri): String? = assetMime(
+        requireContext().getSharedPreferences(SETTINGS_APPEARANCE_PREFERENCES, 0),
+        uri.pathSegments.firstOrNull().orEmpty(),
+    )
+
+    private fun assetMime(prefs: android.content.SharedPreferences, slot: String): String {
+        if (isUpdaterAssetSlot(slot)) {
+            val updaterPrefs = requireContext().getSharedPreferences(REMOTE_PREFERENCE_GROUP, 0)
+            return readSystemUpdateUiSettings(updaterPrefs).assetMime(slot)
+        }
+        if (slot in COLOR_MODE_ASSET_SLOTS && prefs.readDeviceStyleCustomization().assetsForStyle(appearanceAssetStyle(slot))) {
+            return prefs.getString("${colorModeAssetKey(slot, isNight())}_mime", "").orEmpty()
+        }
+        return when (slot) {
+        APPEARANCE_SLOT_AUDIO_LOGO -> "image/*"
+        APPEARANCE_SLOT_STYLE4_BACKGROUND -> prefs.readDeviceStyleCustomization().styleFour.backgroundMime
+        APPEARANCE_SLOT_STYLE4_LOGO -> prefs.readDeviceStyleCustomization().styleFour.logoMime
+        APPEARANCE_SLOT_CPU_ICON -> prefs.readDeviceStyleCustomization().cpuIconMime
+        APPEARANCE_SLOT_STYLE3_CPU_ICON -> prefs.readDeviceStyleCustomization().separateProcessorIconMime
+        APPEARANCE_SLOT_STYLE3_CAMERA_BRAND -> prefs.readDeviceStyleCustomization().cameraBrandMime
+        else -> prefs.getString(mimeKey(slot), "").orEmpty()
+        }
+    }
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor? {
         if (uri.pathSegments.firstOrNull() == LYRIC_LIBRARY_PATH) {
@@ -167,7 +191,10 @@ class SettingsAppearanceProvider : ContentProvider() {
     }
 
     private fun appearanceFile(slot: String): File {
-        require(slot == APPEARANCE_SLOT_HOME || slot == APPEARANCE_SLOT_DEVICE || slot == APPEARANCE_SLOT_LOGO || slot == APPEARANCE_SLOT_DEVICE_IMAGE || slot == APPEARANCE_SLOT_CUSTOM_DEVICE_LOGO || slot == APPEARANCE_SLOT_STYLE1_UPDATE_BACKGROUND || slot == APPEARANCE_SLOT_STYLE2_DEVICE_IMAGE || slot == APPEARANCE_SLOT_STYLE2_CUSTOM_DEVICE_LOGO || slot == APPEARANCE_SLOT_STYLE2_UPDATE_BACKGROUND || slot == LOCKSCREEN_WIDGET_SIGNATURE_SLOT || slot == LOCKSCREEN_EDITOR_BACKGROUND_SLOT)
+        if (isUpdaterAssetSlot(slot)) {
+            return File(File(requireContext().filesDir, "settings_appearance"), "$slot.bin")
+        }
+        require(slot == APPEARANCE_SLOT_HOME || slot == APPEARANCE_SLOT_DEVICE || slot == APPEARANCE_SLOT_LOGO || slot == APPEARANCE_SLOT_AUDIO_LOGO || slot == APPEARANCE_SLOT_CPU_ICON || slot == APPEARANCE_SLOT_STYLE3_CPU_ICON || slot == APPEARANCE_SLOT_STYLE3_CAMERA_BRAND || slot == APPEARANCE_SLOT_DEVICE_IMAGE || slot == APPEARANCE_SLOT_CUSTOM_DEVICE_LOGO || slot == APPEARANCE_SLOT_STYLE1_UPDATE_BACKGROUND || slot == APPEARANCE_SLOT_STYLE2_DEVICE_IMAGE || slot == APPEARANCE_SLOT_STYLE2_CUSTOM_DEVICE_LOGO || slot == APPEARANCE_SLOT_STYLE2_UPDATE_BACKGROUND || slot == APPEARANCE_SLOT_STYLE3_BACKGROUND || slot == APPEARANCE_SLOT_STYLE3_LOGO || slot == APPEARANCE_SLOT_STYLE4_BACKGROUND || slot == APPEARANCE_SLOT_STYLE4_LOGO || slot == LOCKSCREEN_WIDGET_SIGNATURE_SLOT || slot == LOCKSCREEN_EDITOR_BACKGROUND_SLOT)
         if (slot == LOCKSCREEN_EDITOR_BACKGROUND_SLOT) {
             return File(requireContext().filesDir, "lockscreen_editor_background.bin")
         }
@@ -175,7 +202,7 @@ class SettingsAppearanceProvider : ContentProvider() {
             return File(File(requireContext().filesDir, "lockscreen_widget"), "signature.bin")
         }
         val prefs = requireContext().getSharedPreferences(SETTINGS_APPEARANCE_PREFERENCES, 0)
-        val effective = if (prefs.getBoolean("color_mode_assets_enabled", false) && slot in COLOR_MODE_ASSET_SLOTS) {
+        val effective = if (prefs.readDeviceStyleCustomization().assetsForStyle(appearanceAssetStyle(slot)) && slot in COLOR_MODE_ASSET_SLOTS) {
             colorModeAssetKey(slot, isNight())
         } else slot
         return File(File(requireContext().filesDir, "settings_appearance"), "$effective.bin")
@@ -188,7 +215,10 @@ class SettingsAppearanceProvider : ContentProvider() {
         APPEARANCE_SLOT_DEVICE_IMAGE, APPEARANCE_SLOT_CUSTOM_DEVICE_LOGO, APPEARANCE_SLOT_STYLE1_UPDATE_BACKGROUND -> prefs.getInt("device_interface_style", if (prefs.getBoolean("tutorial_card_enabled", false)) DEVICE_INTERFACE_STYLE_ONE else DEVICE_INTERFACE_STYLE_SYSTEM) == DEVICE_INTERFACE_STYLE_ONE
         APPEARANCE_SLOT_STYLE2_DEVICE_IMAGE, APPEARANCE_SLOT_STYLE2_CUSTOM_DEVICE_LOGO -> prefs.getInt("device_interface_style", DEVICE_INTERFACE_STYLE_SYSTEM) == DEVICE_INTERFACE_STYLE_TWO
         APPEARANCE_SLOT_STYLE2_UPDATE_BACKGROUND -> prefs.getInt("device_interface_style", DEVICE_INTERFACE_STYLE_SYSTEM) == DEVICE_INTERFACE_STYLE_TWO
-        else -> false
+        APPEARANCE_SLOT_STYLE3_BACKGROUND, APPEARANCE_SLOT_STYLE3_LOGO -> prefs.getInt("device_interface_style", DEVICE_INTERFACE_STYLE_SYSTEM) == DEVICE_INTERFACE_STYLE_THREE
+        APPEARANCE_SLOT_STYLE4_BACKGROUND, APPEARANCE_SLOT_STYLE4_LOGO -> prefs.getInt("device_interface_style", DEVICE_INTERFACE_STYLE_SYSTEM) == DEVICE_INTERFACE_STYLE_FOUR
+        APPEARANCE_SLOT_AUDIO_LOGO, APPEARANCE_SLOT_CPU_ICON, APPEARANCE_SLOT_STYLE3_CPU_ICON, APPEARANCE_SLOT_STYLE3_CAMERA_BRAND -> appearanceFile(slot).isFile
+        else -> if (isUpdaterAssetSlot(slot)) appearanceFile(slot).isFile else false
     }
 
     private fun opacity(prefs: android.content.SharedPreferences, slot: String) = when (slot) {
@@ -238,7 +268,7 @@ class SettingsAppearanceProvider : ContentProvider() {
 
     private fun mimeKey(slot: String): String {
         val prefs = requireContext().getSharedPreferences(SETTINGS_APPEARANCE_PREFERENCES, 0)
-        if (prefs.getBoolean("color_mode_assets_enabled", false) && slot in COLOR_MODE_ASSET_SLOTS) {
+        if (prefs.readDeviceStyleCustomization().assetsForStyle(appearanceAssetStyle(slot)) && slot in COLOR_MODE_ASSET_SLOTS) {
             return "${colorModeAssetKey(slot, isNight())}_mime"
         }
         return when (slot) {
@@ -251,13 +281,26 @@ class SettingsAppearanceProvider : ContentProvider() {
         APPEARANCE_SLOT_STYLE2_DEVICE_IMAGE -> "style2_image_mime"
         APPEARANCE_SLOT_STYLE2_CUSTOM_DEVICE_LOGO -> "style2_logo_mime"
         APPEARANCE_SLOT_STYLE2_UPDATE_BACKGROUND -> "style2_background_mime"
+        APPEARANCE_SLOT_STYLE3_BACKGROUND -> "style3_background_mime"
+        APPEARANCE_SLOT_STYLE3_LOGO -> "style3_logo_mime"
             else -> ""
         }
+    }
+
+    private fun resolvedDeviceStyleCustomization(prefs: android.content.SharedPreferences): DeviceStyleCustomization {
+        val controls = prefs.readDeviceStyleCustomization()
+        if (controls.buttonMaterial != 2) return controls
+        val store = SoftGlassSettingsStore(requireContext())
+        val preset = (builtInSoftGlassPresets() + store.presets).firstOrNull { it.id == controls.buttonGlassPresetId }
+        return if (preset != null) controls.copy(buttonGlassPresetJson = SoftGlassPresetCodec.encode(preset)) else controls
     }
 
     private fun isNight(): Boolean = requireContext().resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
 
     companion object {
+        const val COLUMN_DEVICE_STYLE_CONTROLS = "device_style_controls"
+        const val COLUMN_PROCESSOR_ICON = "device_processor_icon"
+        const val COLUMN_STYLE3_UPDATE_STATUS_VISIBLE = "style3_update_status_visible"
         const val COLUMN_MIME = "mime_type"
         const val COLUMN_SIZE = "size"
         const val COLUMN_MODIFIED = "modified"
@@ -331,6 +374,6 @@ class SettingsAppearanceProvider : ContentProvider() {
         const val COLUMN_STYLE1_BACKGROUND_VERTICAL_OFFSET = "style1_background_vertical_offset"
         const val COLUMN_STYLE1_BACKGROUND_HORIZONTAL_OFFSET = "style1_background_horizontal_offset"
         const val COLUMN_STYLE1_BACKGROUND_SCALE = "style1_background_scale"
-        private val COLUMNS = arrayOf(COLUMN_MIME, COLUMN_SIZE, COLUMN_MODIFIED, COLUMN_ENABLED, COLUMN_OPACITY, COLUMN_BLUR, COLUMN_FONT, COLUMN_SCALE, COLUMN_LOGO_MODE, COLUMN_LIGHT_CARD_OPACITY, DEVICE_CARD_OPACITY_KEY, HOME_CARD_OPACITY_KEY, COLUMN_TUTORIAL_CARD_ENABLED, COLUMN_TUTORIAL_CARD_TITLE, COLUMN_TUTORIAL_CARD_SLOGAN, COLUMN_TUTORIAL_CARD_AUTHOR, COLUMN_TUTORIAL_CARD_IMAGE_SCALE, COLUMN_TUTORIAL_CARD_LOGO_SCALE, COLUMN_TUTORIAL_CARD_LOGO_VERTICAL_OFFSET, COLUMN_TUTORIAL_CARD_IMAGE_LOGO_SPACING, COLUMN_TUTORIAL_CARD_TEXT_SPACING, COLUMN_TUTORIAL_CARD_INFO_CARDS_ENABLED, COLUMN_STYLE1_BACKGROUND_BLUR, COLUMN_STYLE1_BACKGROUND_VERTICAL_OFFSET, COLUMN_STYLE1_BACKGROUND_HORIZONTAL_OFFSET, COLUMN_STYLE1_BACKGROUND_SCALE, COLUMN_DEVICE_INTERFACE_STYLE, COLUMN_STYLE2_IMAGE_SCALE, COLUMN_STYLE2_LOGO_VERTICAL_OFFSET, COLUMN_STYLE2_IMAGE_LOGO_SPACING, COLUMN_STYLE2_LOGO_HORIZONTAL_OFFSET, COLUMN_STYLE2_LOGO_ALIGNMENT, COLUMN_STYLE2_LOGO_VERSION_SPACING, COLUMN_STYLE2_TEXT_ENABLED, COLUMN_STYLE2_TEXT, COLUMN_STYLE2_TEXT_INDEPENDENT, COLUMN_STYLE2_TEXT_SCALE, COLUMN_STYLE2_TEXT_POSITION, COLUMN_STYLE2_TEXT_SPACING_ABOVE, COLUMN_STYLE2_TEXT_SPACING_BELOW, COLUMN_STYLE2_TEXT_ALIGNMENT, COLUMN_STYLE2_TEXT_HORIZONTAL_OFFSET, COLUMN_STYLE2_TEXT_HORIZONTAL_OFFSET_LEFT, COLUMN_STYLE2_TEXT_HORIZONTAL_OFFSET_CENTER, COLUMN_STYLE2_TEXT_HORIZONTAL_OFFSET_RIGHT, COLUMN_STYLE2_TEXT_VERTICAL_OFFSET, COLUMN_STYLE2_TEXT_VERTICAL_OFFSET_LEFT, COLUMN_STYLE2_TEXT_VERTICAL_OFFSET_CENTER, COLUMN_STYLE2_TEXT_VERTICAL_OFFSET_RIGHT, COLUMN_STYLE2_LOGO_COLOR_MODE, COLUMN_STYLE2_VERSION_COLOR_MODE, COLUMN_STYLE2_TEXT_COLOR_MODE, COLUMN_STYLE2_BACKGROUND_BLUR, COLUMN_STYLE2_BACKGROUND_VERTICAL_OFFSET, COLUMN_STYLE2_BACKGROUND_HORIZONTAL_OFFSET, COLUMN_STYLE2_BACKGROUND_SCALE)
+        private val COLUMNS = arrayOf(COLUMN_PROCESSOR_ICON, COLUMN_DEVICE_STYLE_CONTROLS, COLUMN_STYLE3_UPDATE_STATUS_VISIBLE, COLUMN_MIME, COLUMN_SIZE, COLUMN_MODIFIED, COLUMN_ENABLED, COLUMN_OPACITY, COLUMN_BLUR, COLUMN_FONT, COLUMN_SCALE, COLUMN_LOGO_MODE, COLUMN_LIGHT_CARD_OPACITY, COLUMN_TUTORIAL_CARD_ENABLED, COLUMN_TUTORIAL_CARD_TITLE, COLUMN_TUTORIAL_CARD_SLOGAN, COLUMN_TUTORIAL_CARD_AUTHOR, COLUMN_TUTORIAL_CARD_IMAGE_SCALE, COLUMN_TUTORIAL_CARD_LOGO_SCALE, COLUMN_TUTORIAL_CARD_LOGO_VERTICAL_OFFSET, COLUMN_TUTORIAL_CARD_IMAGE_LOGO_SPACING, COLUMN_TUTORIAL_CARD_TEXT_SPACING, COLUMN_TUTORIAL_CARD_INFO_CARDS_ENABLED, COLUMN_STYLE1_BACKGROUND_BLUR, COLUMN_STYLE1_BACKGROUND_VERTICAL_OFFSET, COLUMN_STYLE1_BACKGROUND_HORIZONTAL_OFFSET, COLUMN_STYLE1_BACKGROUND_SCALE, COLUMN_DEVICE_INTERFACE_STYLE, COLUMN_STYLE2_IMAGE_SCALE, COLUMN_STYLE2_LOGO_VERTICAL_OFFSET, COLUMN_STYLE2_IMAGE_LOGO_SPACING, COLUMN_STYLE2_LOGO_HORIZONTAL_OFFSET, COLUMN_STYLE2_LOGO_ALIGNMENT, COLUMN_STYLE2_LOGO_VERSION_SPACING, COLUMN_STYLE2_TEXT_ENABLED, COLUMN_STYLE2_TEXT, COLUMN_STYLE2_TEXT_INDEPENDENT, COLUMN_STYLE2_TEXT_SCALE, COLUMN_STYLE2_TEXT_POSITION, COLUMN_STYLE2_TEXT_SPACING_ABOVE, COLUMN_STYLE2_TEXT_SPACING_BELOW, COLUMN_STYLE2_TEXT_ALIGNMENT, COLUMN_STYLE2_TEXT_HORIZONTAL_OFFSET, COLUMN_STYLE2_TEXT_HORIZONTAL_OFFSET_LEFT, COLUMN_STYLE2_TEXT_HORIZONTAL_OFFSET_CENTER, COLUMN_STYLE2_TEXT_HORIZONTAL_OFFSET_RIGHT, COLUMN_STYLE2_TEXT_VERTICAL_OFFSET, COLUMN_STYLE2_TEXT_VERTICAL_OFFSET_LEFT, COLUMN_STYLE2_TEXT_VERTICAL_OFFSET_CENTER, COLUMN_STYLE2_TEXT_VERTICAL_OFFSET_RIGHT, COLUMN_STYLE2_LOGO_COLOR_MODE, COLUMN_STYLE2_VERSION_COLOR_MODE, COLUMN_STYLE2_TEXT_COLOR_MODE, COLUMN_STYLE2_BACKGROUND_BLUR, COLUMN_STYLE2_BACKGROUND_VERTICAL_OFFSET, COLUMN_STYLE2_BACKGROUND_HORIZONTAL_OFFSET, COLUMN_STYLE2_BACKGROUND_SCALE)
     }
 }

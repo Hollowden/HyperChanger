@@ -54,19 +54,3 @@ internal fun completeAppNavigationLayoutPreset(values: JSONObject) {
         require(encoded.getString("type") == "boolean" && encoded.get("value") is Boolean)
     }
 }
-
-@androidx.compose.runtime.Composable
-internal fun AppNavigationLayoutPreference(service: XposedService?) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val store = androidx.compose.runtime.remember(context) { AppNavigationLayoutSettingsStore(context) }
-    androidx.compose.runtime.DisposableEffect(store) {
-        val dispose = store.observe()
-        onDispose(dispose)
-    }
-    OverlayDropdownPreference(
-        title = tr("appNavigationLayoutMode", "应用底部导航视图"),
-        items = listOf(tr("appNavigationLayoutGrid", "网格"), tr("appNavigationLayoutList", "列表")),
-        selectedIndex = if (store.gridMode) 0 else 1,
-        onSelectedIndexChange = { store.update(service, it == 0) },
-    )
-}

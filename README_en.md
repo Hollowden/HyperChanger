@@ -32,7 +32,7 @@ HyperChanger is a modern Xposed module for Xiaomi HyperOS 4. Its companion app c
 
 The source version is defined by `versionName` in [app/build.gradle.kts](app/build.gradle.kts); the README does not duplicate the version string. See [Releases](https://github.com/ColdP/HyperChanger/releases) for downloads and release notes.
 
-See the [1.2.2 release notes](RELEASE_NOTES_1.2.2.md) for this stable release (in Simplified Chinese).
+See the release notes for [1.2.3](RELEASE_NOTES_1.2.3.md) and [1.2.2](RELEASE_NOTES_1.2.2.md) in Simplified Chinese.
 
 The project is still in testing and primarily targets **HyperOS 4 (Android 17)**. Device, region, system build, and app version differences can affect features. Meeting the minimum installation version does not imply full feature support.
 
@@ -41,30 +41,35 @@ The project is still in testing and primarily targets **HyperOS 4 (Android 17)**
 ### Notifications, Control Center, and volume panel
 
 - Configure notification-shade and Control Center backgrounds independently, plus materials, blur, opacity, and corners for regular, media, and focus notifications.
-- iOS-style notification center with a rounded wallpaper panel, lock-screen clock, and depth effects. Choose lock-screen wallpaper or no wallpaper, hide the clear button, and adjust the bottom notification offset. Live wallpapers are currently unsupported.
+- Clear Frost material parameter tuning: in Classic Clear Frost mode, configure built-in light/dark blend presets or custom 3-layer blends, separate notification and Control Center presets, Control Center light/dark mode, element blend opacity, highlight strokes (multiple sizes, 45° diagonal light, wide light field, and custom parameters), Control Center surface shadows, and backdrop blur/scale/opacity/custom tint without affecting Soft Glass mode.
+- **Classic Control Center optimization:** an independent feature for the legacy pull-down panel, off by default. Supports Soft Glass and Clear Frost (following global parameters or tuned independently), plus customizable tile grids, card styles, brightness and media volume sliders, and top-bar shortcut buttons. To switch back to the classic style in System Settings, enable “Unlock legacy Control Center style” and select both the System UI and Settings scopes.
+- iOS-style notification center with a rounded wallpaper panel, lock-screen clock, and depth effects. Choose lock-screen wallpaper or no wallpaper, hide the clear button, and adjust the bottom notification offset; optionally display enabled lock-screen widgets using their existing lock-screen layout and style. Live wallpapers are currently unsupported.
 - Improve iOS-style notification center performance to reduce stutter during expansion, collapse, and gestures, with smoother wallpaper blur transitions when switching to and from Control Center.
 - Customize header icons, text, scale, and spacing, plus the clear button's style and material. Add the lock screen's left and right shortcuts to the notification center with their existing actions and drag gestures; shortcut mode saves its notification bottom offset separately.
-- Customize the Control Center large clock, date spacing, red “1”, carrier text, network indicators, and header height.
+- Customize Control Center header content (system default, large clock, or signal status bar), date spacing, red “1”, carrier text, signal icon style, dual-SIM labels (including hollow and outlined text styles in the top signal bar), independent battery percentage placement, and header height.
 - Adjust icon scale, landscape visibility, and backgrounds under “Status bar & Control center → Control center top buttons”. Choose solid color, advanced material, or soft glass, with independent or global soft-glass parameters.
-- Customize the Control Center layout for WLAN, mobile data, media, brightness, and volume tiles, with automatic small-tile filling, media-source icon hiding, and layout reset.
-- Choose upper-panel items from a tile catalog and retain tile sizes. The editor previews system-style icons and current media artwork and titles. Move top buttons to the bottom and save separate icon scales, corners, and spacing for each position.
+- Customize separate portrait and landscape layouts in the modern Control Center for WLAN, mobile data, media, brightness, and volume tiles, with tile corner smoothing, automatic small-tile filling, media-source icon hiding, large-cover media cards (with adaptive color extraction), vertical multi-page paging with a side indicator, Focus Mode control cards, and layout reset.
+- Choose upper-panel items from a tile catalog and retain tile sizes; the catalog adds a “Quick Connect” card combining Wi‑Fi, mobile data, Bluetooth, hotspot, and related toggles into one card with independent corner radius adjustment. The editor previews system-style icons and current media artwork and titles. Move top buttons to the bottom and save separate icon scales, corners, and spacing for each position.
+- Combine tiles into expandable groups. Configure each slot, active color, expanded layout, and tap behavior, then drag saved groups into the upper Control Center layout.
 - Adjust volume-panel blur, glass strength, background opacity, corners, and volume-slider width and height.
-- Use built-in or user presets and share notification-shade and Control Center settings through JSON or QR codes.
+- Use built-in or user presets and share notification-shade, Control Center, Classic Control Center, soft-glass, and clear-frost settings through JSON or QR codes.
 
 ### Super Island, status bar, and gesture handle
 
 - Adjust Super Island width, spacing between large and small islands, collapsed contour smoothing, and background materials.
 - Tune expanded-island soft-glass parameters independently or follow the global soft-glass settings.
-- Remove selected focus-notification and Super Island whitelist restrictions, customize notification backgrounds and media cards, and simulate regular, focus, and media notifications.
-- Customize stacked mobile signal indicators, network-type labels, icon visibility, scale, position, and spacing.
+- Remove selected focus-notification and Super Island whitelist restrictions, customize notification backgrounds and media cards, integrate Quick Share with Xiaomi Super Island, and simulate regular, focus, and media notifications.
+- Customize status-bar seconds, stacked mobile signal indicators, network-type labels, icon visibility, scale, position, and spacing.
+- Right-of-clock status-bar icon layout: move selected icons (such as DND, alarm, network speed, and Bluetooth) to the right of the status-bar clock, with adjustable distance from the clock, icon spacing, scale, and vertical offset. Focus Mode can also replace the status-bar DND icon with the active mode's icon.
 - Adjust the global gesture handle's style and dimensions.
 
 ### Lock screen, music, and wallpapers
 
-- Customize the lock-screen clock, horizontal position, depth effects, charging text, bottom shortcuts, fingerprint icon, and PIN entry appearance.
+- Customize the lock-screen clock appearance, horizontal position, and depth effects. Import, preview, and apply TTF/OTF fonts, with an option to convert imported fonts to digits-only fonts. Imported fonts also appear in the lock-screen clock editor. “Clock Avoidance” adaptively stretches large clock digits around the wallpaper subject's contour and resolves depth conflicts.
+- Customize charging text, custom bottom text, bottom shortcuts, bottom gesture line (with material, width/height scaling, vertical offset, and unlock hint animation), fingerprint icon, and PIN entry appearance.
 - Configure the lock-screen editor background, template-count limit, lock-screen capsule, and face-unlock island; integrate AMap navigation with the lock-screen capsule.
-- Edit lock-screen widgets with weather, battery, sunrise/sunset, steps, alarms, schedules, and signature images. Reorder widgets and tune their layout, colors, and materials.
-- Use music-cover lock screens, a mini player, and lyrics; manage local lyrics in the lyrics library.
+- Lock-screen widgets: arrange up to 2 rows and 8 slots (wide and tall variants span multiple slots), combining world clock, countdown, notes, activity rings, flashlight, weather, battery, sunrise/sunset, steps, alarms, schedules, and signature images. Reorder widgets, follow the clock bottom, adjust scale and vertical position, tune colors and materials, and tap to toggle the flashlight or ringer mode. Widgets automatically hide when entering the music-cover or lyrics lock screen and restore upon exit.
+- Use music-cover lock screens (including vinyl record style with rotation animation, tonearm, custom colors, and kept wallpaper with blur), a mini player, and full or compact lyrics; manage local lyrics in the lyrics library.
 - Configure raster-effect live wallpapers and export the current home and lock-screen wallpapers.
 - Import, manage, preview, and activate HyperChanger depth-wallpaper packs.
 - Preserve soft-glass effects after applying global themes and remove OTA conversion restrictions on glass and overlay AOD clock materials.
@@ -74,12 +79,17 @@ The project is still in testing and primarily targets **HyperOS 4 (Android 17)**
 - Add a Dock to compatible HyperOS 4 Rust launchers, with solid-color, advanced-material, or soft-glass backgrounds and an entrance animation.
 - Adjust Dock height, horizontal and bottom margins, corners, colors, opacity, and blur.
 - Adjust glass blur and optical parameters independently for the launcher and Dock, or use global parameters; Dock also offers system defaults. Folders and recents have their own material settings. Customize folder columns, icon row spacing, and Dock icon vertical offset.
+- Folder enhancements (requires Rust launcher `8.01.02.9239`): supports an iOS-style folder background following the launcher material, with adjustable continuous corners, background scale, and full-screen blur; portrait 3-column folders can display 9 apps per page with horizontal full-page swiping; vertical scrolling supports progressive top and bottom edge blur, blurring icons and labels more as they approach the edges.
+- Customize launcher icons with icon packs, per-app replacements, and imported images. Adjust the crop shape, corner radius, background color, and outline. Applying the icons requires Root access.
+- Customize launcher app opening and closing animations. Preview, save, and share spring curve presets and adjust damping, response time, transition tilt, and corner compensation.
+- Remove HyperOS widget whitelist restrictions, allow Android widgets in widget stacks, and unlock soft-glass backgrounds for Android widgets.
 - Hide the recent-apps clear button while either retaining or disabling its action.
 - The Dock requires both System Framework and launcher scopes, plus a manual device restart on first use.
 
 ### Settings and rear screen
 
-- Customize Settings home and device pages with backgrounds, device cards, logos, device images, and displayed specifications; add a module shortcut.
+- Customize Settings home and My Device pages with backgrounds, device cards (including ColorOS style, Style 4, separated device details, and Monet storage progress bars), logos, device images, and displayed specifications; add a module shortcut.
+- Enable dual-pane mode on the Settings home page (with adjustable split ratio, landscape-only dual pane, and forced landscape unlock), gradient title-bar blur, and an advanced-material floating search bar (with customizable dimensions, icon/text scaling, and material parameters).
 - Browse local and cloud device-profile presets to preview, download, or apply device specifications.
 - Customize Settings entry labels, icons, module entries, and sound-effect badges; adjust home-page entry icon and text scaling and row spacing; add more auto-lock and refresh-rate options and show Google services entries and saved Wi-Fi passwords.
 - Unlock BOSE tuning and customize sound-effect badges on compatible devices. This exposes existing system profiles and does not guarantee improved sound quality.
@@ -91,7 +101,8 @@ The project is still in testing and primarily targets **HyperOS 4 (Android 17)**
 
 ### Camera, Gallery, Super XiaoAi, and input method
 
-- Configure Leica LCC UI, preservation of native focal lengths, and instant modes in compatible Camera versions.
+- Configure Leica LCC UI, Xiaomi 18-series camera feature unlocks, model-restriction removal, instant modes, and native focal lengths (via auto detection, preset catalog, or custom values) in compatible Camera versions (including 6.8).
+- Customize camera watermark brand/model and special suffixes, photo/video watermark libraries (ZIP import/export, unlock all watermarks, and remove front-camera limits), and custom shutter sounds (local audio import and online preset preview/download).
 - Unlock selected Gallery editing watermarks and Xiaomi 18-series editing features, subject to Gallery and media-editor version compatibility.
 - Add soft glass to the Super XiaoAi floating input box and adjust its material parameters independently.
 - Remove selected blacklist, clipboard, AI, and voice safety restrictions in Super XiaoAi input method.
@@ -116,27 +127,30 @@ The project is still in testing and primarily targets **HyperOS 4 (Android 17)**
 
 ### App bottom navigation
 
-- Supports QQ, Apple Music, Weibo, Xiaohongshu, Xiaomi Store, Mi Wallet, Mi Fitness, Luckin Coffee, Tencent Meeting, DouShengSheng, Meituan, Meituan Waimai, China Merchants Bank, WeChat, Pinduoduo, Instagram, Pinterest, Reddit, X, and GitHub. Choose styles, labels, and colors per app; unread indicators and other options depend on each adaptation.
-- Choose Liquid Glass, docked HyperOS, floating HyperOS, or floating HarmonyOS navigation. Liquid glass for docked HyperOS is an experimental option, off by default, that applies to the module and target apps after confirmation.
-- For the three floating styles, adjust width and height independently per app (-100.00% to 100.00%, in 0.01% steps), vertical offset, and corners (-96 to 0; 0 retains the default capsule, -96 gives square corners). Backgrounds and existing selection capsules share the corner adjustment. Docked navigation hides scale and corner controls.
+- Supports QQ, Apple Music, Weibo, Xiaohongshu, Xiaomi Store, Mi Wallet, Mi Fitness, Luckin Coffee, Tencent Meeting, DouShengSheng, Meituan, Meituan Waimai, China Merchants Bank, WeChat, Pinduoduo, JD.com, Alipay, Instagram, Pinterest, Reddit, X, and GitHub. Choose styles, labels, and colors per app; unread indicators and other options depend on each adaptation.
+- Choose Liquid Glass, HyperOS bottom navigation (powered by MIUIX `GlassNavigationBar` floating glass capsule and trailing button), floating HyperOS, or floating HarmonyOS navigation.
+- For the three floating styles, adjust width and height independently per app (-100.00% to 100.00%, in 0.01% steps), vertical offset, and corners (-96 to 0; 0 retains the default capsule, -96 gives square corners). Backgrounds and existing selection capsules share the corner adjustment.
 - Use global or per-app material recipes for blur, opacity, refraction, highlights, and dispersion, with previews and optional global-recipe synchronization to the module's navigation. Set a global vertical offset or per-app overrides. App-specific options include a separate Xiaohongshu publish button, WeChat avatar corners, and Mi Wallet tab filtering.
-- The main list shows installed apps and their version names. Uninstalled apps appear on a separate display-only page with names and package IDs.
+- Switch between list view and an iOS-style app grid view; the main list shows installed apps and their version names, while uninstalled apps appear on a separate display-only page with names and package IDs.
 - Disable navigation adaptation for selected apps and restore it from a separate list. Use a separate Reddit create button and sliding navigation entry and exit animations in Reddit and Pinduoduo.
 - Adaptation baselines include China Merchants Bank 14.4.6, Meituan 12.68.202, and Meituan Waimai 8.85.1. App updates require renewed verification; a successful build does not establish device coverage for every page.
 
 ### Other apps and system updates
 
+- Remove China-region GMS restrictions and expose additional Google services options; requires the Google Play services scope.
 - Remove the 10-minute watch-face trial limit in Mi Fitness.
 - Override MiShare's AirDrop availability checks. Actual transfers still depend on system components, hardware, and the receiving device.
 - Add screen-recording frame-rate and bitrate options and configure a custom output directory.
-- Add quick and anywhere-screenshot options.
+- Add quick and anywhere-screenshot options. Automatically hide the status bar, with an option to hide Super Island as well, when taking a screenshot.
+- Customize transit and access card artwork in Xiaomi Smart Card. Import images or ZIP archives, preview and export designs, adjust corners and colors, and apply the artwork to card lists and related Mi Wallet entries.
 - Configure System Framework options for multiple or forced freeform windows, remembered window state and position, background activity for edge-docked windows, immediate volume adjustment, removal of high-volume warnings, forced dark mode, the native installer, and disabling the mandatory PIN entry every 72 hours.
 - Disable system updates, remove selected OTA restrictions, and customize displayed system and SOTA versions.
+- Choose a ColorOS, iOS, or One UI style for System Updater. Customize the background, logo, version information, release notes card, buttons, and download progress bar. Title-bar gradient blur can be enabled separately.
 
 ### Module app, languages, and updates
 
-- A MIUIX settings interface with light, dark, and system themes, multiple bottom navigation styles, and predictive back animations. Enable Monet colors and choose system colors, one of 10 built-in themes, or a custom color.
-- Open floating glass search to find specific settings by name, description, keyword, or app package ID and jump directly to their pages. Choose whether results include the module's own settings.
+- A MIUIX-based settings interface (with COUI components) supporting Hyper, Harmony, and ColorOS interface styles, Glass / HyperOS Glass material switching, light/dark/system themes, multiple bottom navigation styles, global seamless 3D tilt shared transitions, and predictive back animations. Choose Hyper or Color icons for the home page and enable Monet colors. Use system colors, one of 10 built-in themes, or a custom color.
+- Open floating glass search to find specific settings by name, description, keyword, or app package ID (displayed with category icons) and jump directly to their pages. Choose whether results include the module's own settings.
 - Built-in Simplified Chinese, English, and Japanese, with language-pack import, export, and editing.
 - Import and export module settings as JSON or ZIP with supported resources, preview settings and assets before import, and manage scoped app restarts from the app.
 - Check for module updates through GitHub or Gitee, download them, and install manually or silently with root.
@@ -188,6 +202,7 @@ Enable the module in Vector / LSPosed and select the scopes required by your fea
 | Themes | `com.android.thememanager` |
 | Xiaomi Shop | `com.xiaomi.shop` |
 | Mi Wallet | `com.mipay.wallet` |
+| Xiaomi Smart Card | `com.miui.tsmclient` |
 | Mi Fitness | `com.mi.health` |
 | Apple Music | `com.apple.android.music` |
 | NetEase Cloud Music | `com.netease.cloudmusic` |
@@ -196,6 +211,7 @@ Enable the module in Vector / LSPosed and select the scopes required by your fea
 | Luckin Coffee | `com.lucky.luckyclient` |
 | AMap | `com.autonavi.minimap` |
 | MiShare | `com.miui.mishare.connectivity` |
+| Google Play services | `com.google.android.gms` |
 | Xiaomi interconnect service | `com.xiaomi.xmsf` |
 | XiaoAi voice | `com.miui.voiceassist` |
 | Xiaomi sound | `com.miui.misound` |
@@ -217,6 +233,8 @@ Enable the module in Vector / LSPosed and select the scopes required by your fea
 | Content extension (Portal) | `com.miui.contentextension` |
 | X | `com.twitter.android` |
 | GitHub | `com.github.android` |
+| JD.com | `com.jingdong.app.mall` |
+| Alipay | `com.eg.android.AlipayGphone` |
 | HTML Viewer | `com.android.htmlviewer` |
 | Joyose | `com.xiaomi.joyose` |
 | System Helper | `com.mobiletools.systemhelper` |
@@ -237,8 +255,10 @@ The Process hot reload switch under Settings → Module safety defaults to on an
 ## Presets and language packs
 
 - **Notification-shade and Control Center presets:** use built-in or user presets. Long-press to export JSON or a QR code; import from a file or QR-code image.
+- **Classic Control Center presets:** includes four built-in styles, with support for saving custom setups, JSON import/export, and QR-code sharing.
 - **Soft-glass presets:** use built-in or custom parameter presets and share them through JSON or QR codes. Surfaces configured to follow global parameters use the corresponding global soft-glass values.
-- **Module settings presets:** choose configuration only (JSON) or configuration and resources (ZIP) in Settings. ZIP includes supported local Settings appearance assets, icons, lyrics, screenshot shells, lock-screen assets, App Vault backgrounds, and navigation material preview images. JSON contains no file payloads. Preview groups and resources before confirming an import that overwrites settings. External image references and depth-wallpaper packs are excluded and must be transferred separately. App-navigation fields absent from older presets retain their current values.
+- **Clear-frost presets:** use built-in or custom parameter presets and share them through JSON or QR codes to synchronize blend colors, highlight strokes, Control Center shadows, and backdrop parameters together.
+- **Module settings presets:** choose configuration only (JSON) or configuration and resources (ZIP) in Settings. ZIP includes supported local Settings appearance assets, launcher icons, Xiaomi Smart Card artwork, lyrics, screenshot shells, lock-screen assets, imported lock-screen clock fonts, App Vault backgrounds, and navigation material preview images. JSON contains no file payloads. Preview groups and resources before confirming an import that overwrites settings. External image references and depth-wallpaper packs are excluded and must be transferred separately. App-navigation fields absent from older presets retain their current values.
 - **Language packs:** choose Chinese, English, Japanese, or the system language. Use [languages/example.json](languages/example.json) as a template and import, edit, or export packs in the app.
 
 Use the matching import entry for each preset type. Review imported settings and follow the prompts for options that require a restart.
@@ -278,7 +298,7 @@ Debug APK output: `app/build/outputs/apk/debug/app-debug.apk`.
 
 `docs/`, `tests/`, and reverse-engineering outputs are local maintenance material, ignored by Git and absent from repository checkouts. APK builds verify compilation and packaging; system hooks, GPU materials, and target-app interactions still require testing on the relevant devices and versions.
 
-Configure release signing with the Gradle properties `releaseStoreFile`, `releaseStorePassword`, `releaseKeyAlias`, and `releaseKeyPassword`, keeping the keystore outside the repository. Signed builds are output to `app/build/outputs/apk/release/`. Name the published file `HyperChanger-v<VersionName>.apk`, replacing spaces in the version with hyphens, for example `HyperChanger-v1.2.2.apk`. Do not commit keystores, passwords, or build outputs.
+Configure release signing with the Gradle properties `releaseStoreFile`, `releaseStorePassword`, `releaseKeyAlias`, and `releaseKeyPassword`, keeping the keystore outside the repository. Signed builds are output to `app/build/outputs/apk/release/`. Name the published file `HyperChanger-v<VersionName>.apk`, replacing spaces in the version with hyphens, for example `HyperChanger-v1.2.2.apk`. The repository also includes a signed [Release workflow](.github/workflows/release.yml) that produces version-named APKs and uploads them as GitHub Actions artifacts. Do not commit keystores, passwords, or build outputs.
 
 ## Project structure
 
@@ -316,7 +336,9 @@ This combined distribution is provided under [GNU AGPL version 3](LICENSE). Orig
 - Music lockscreen, lyrics and lockscreen capsules are adapted from the 2026-10-30 source snapshot of [HyperMusicCover](https://github.com/zyl6932/HyperMusicCover) (AGPL-3.0-only, with Apache-2.0 / GPL-3.0 portions). Retained legacy notification-center code keeps its original Apache-2.0 grant. See [NOTICE](NOTICE) for licensing and modification details.
 - Collapsed-island smoothing, large/small island spacing, and face-unlock island implementations are adapted from [HyperIsland 3.1.8](https://github.com/1812z/HyperIsland) (Copyright 2026 1812z, MIT). The full notice is in [HyperIsland-MIT.txt](app/src/main/assets/licenses/HyperIsland-MIT.txt).
 - Power saving and battery features, and video toolbox temperature-limit removal, are adapted with reference to [HyperCeiler](https://github.com/ReChronoRain/HyperCeiler) (multiple versions · AGPL-3.0 / MIT, Copyright 2023–2026 HyperCeiler Contributions). Individual files retain their respective licenses; the battery and video toolbox source files adapted here are AGPL-3.0-or-later. See [NOTICE](NOTICE) and the upstream MIT notice in [HyperCeiler-MIT.txt](app/src/main/assets/licenses/HyperCeiler-MIT.txt).
-- The module's settings interface is built on [MIUIX 0.9.4](https://github.com/compose-miuix-ui/miuix) (Apache-2.0), using its HyperOS-style UI components, preferences, icons, and blur effects (`miuix-ui`, `miuix-preference`, `miuix-icons`, and `miuix-blur`). Thanks to the MIUIX authors and contributors for this UI foundation. See the [official documentation](https://compose-miuix-ui.github.io/miuix/) and [NOTICE](NOTICE).
+- Settings title-bar gradient background blur is adapted from [HyperBackground 1.4.5-beta2](https://github.com/Solomonstery/HyperBackground) (MIT); full notice in [HyperBackground-MIT.txt](app/src/main/assets/licenses/HyperBackground-MIT.txt).
+- Widget whitelist, stacking, and glass-background compatibility adaptations are derived from HyperModifier (GPL-3.0); see [HyperModifier-GPL-3.0.txt](app/src/main/assets/licenses/HyperModifier-GPL-3.0.txt) and [NOTICE](NOTICE).
+- The module's settings interface is built on [MIUIX 0.9.5-rc03](https://github.com/compose-miuix-ui/miuix) (Apache-2.0), using its HyperOS-style UI components, preferences, variable symbol icons, blur, material, and glass components (`miuix-ui`, `miuix-preference`, `miuix-icons-symbol`, `miuix-blur`, `miuix-material`, and `miuix-glass`), alongside COUI components for the ColorOS interface style. Thanks to the MIUIX authors and contributors for this UI foundation. See the [official documentation](https://compose-miuix-ui.github.io/miuix/) and [NOTICE](NOTICE).
 - Thanks to AndroidLiquidGlass / Backdrop and other dependencies. See the app's open-source notices for more information.
 
 ## Star History

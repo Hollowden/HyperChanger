@@ -245,6 +245,21 @@
       true
     ],
     [
+      "clearFrostTitle",
+      "清透磨砂材质参数调整",
+      true
+    ],
+    [
+      "clearFrostScope",
+      "统一调整通知、控制中心与悬浮通知的清透磨砂材质，支持混色预设、自定义混色、高光描边、阴影与背景调节。",
+      false
+    ],
+    [
+      "clearFrostPresets",
+      "清透磨砂材质预设",
+      true
+    ],
+    [
       "界面",
       "界面",
       false
@@ -1673,6 +1688,76 @@
       false
     ],
     [
+      "statusBarSeconds",
+      "状态栏显秒",
+      true
+    ],
+    [
+      "statusBarSecondsHidden",
+      "不显示",
+      false
+    ],
+    [
+      "statusBarSecondsLongPress",
+      "长按显示",
+      false
+    ],
+    [
+      "statusBarSecondsAlways",
+      "始终显示",
+      false
+    ],
+    [
+      "statusBarSecondsDuration",
+      "长按后的显示时间",
+      true
+    ],
+    [
+      "statusBarSeconds30Seconds",
+      "30秒",
+      false
+    ],
+    [
+      "statusBarSeconds1Minute",
+      "1分钟",
+      false
+    ],
+    [
+      "statusBarSeconds3Minutes",
+      "3分钟",
+      false
+    ],
+    [
+      "statusBarSeconds5Minutes",
+      "5分钟",
+      false
+    ],
+    [
+      "statusBarSeconds10Minutes",
+      "10分钟",
+      false
+    ],
+    [
+      "statusBarSeconds15Minutes",
+      "15分钟",
+      false
+    ],
+    [
+      "statusBarSeconds20Minutes",
+      "20分钟",
+      false
+    ],
+    [
+      "statusBarSeconds30Minutes",
+      "30分钟",
+      false
+    ],
+    [
+      "statusBarSeconds60Minutes",
+      "60分钟",
+      false
+    ],
+    [
       "状态栏调整",
       "状态栏调整",
       true
@@ -2687,6 +2772,11 @@
       "歌词库",
       "歌词库",
       true
+    ],
+    [
+      "compactLyricsCard",
+      "简略歌词",
+      false
     ]
   ],
   "LOCKSCREEN_CAPSULE": [
@@ -3072,6 +3162,26 @@
       "锁屏小组件背景类型",
       "锁屏小组件背景类型",
       true
+    ],
+    [
+      "背景形状",
+      "背景形状",
+      true
+    ],
+    [
+      "胶囊",
+      "胶囊",
+      false
+    ],
+    [
+      "小圆角",
+      "小圆角",
+      false
+    ],
+    [
+      "大圆角",
+      "大圆角",
+      false
     ],
     [
       "跟随快捷按钮背景",
@@ -4222,6 +4332,93 @@
       false
     ]
   ],
+  "SETTINGS_FLOATING_SEARCH_PARAMETERS": [
+    [
+      "settingsFloatingSearchParameters",
+      "高级材质搜索框参数自定义",
+      false
+    ],
+    [
+      "settingsFloatingSearchHint",
+      "搜索",
+      false
+    ],
+    [
+      "参数调整",
+      "参数调整",
+      false
+    ],
+    [
+      "navMaterialOpacity",
+      "背景不透明度",
+      false
+    ],
+    [
+      "navMaterialBlur",
+      "模糊度",
+      true
+    ],
+    [
+      "settingsFloatingSearchBlurValue",
+      "%d px",
+      false
+    ],
+    [
+      "显示高光",
+      "显示高光",
+      true
+    ],
+    [
+      "settingsFloatingSearchHeight",
+      "搜索框高度缩放",
+      false
+    ],
+    [
+      "settingsFloatingSearchWidth",
+      "搜索框宽度缩放",
+      false
+    ],
+    [
+      "settingsFloatingSearchIconScale",
+      "搜索图标缩放",
+      false
+    ],
+    [
+      "settingsFloatingSearchTextScale",
+      "搜索文本缩放",
+      false
+    ],
+    [
+      "settingsFloatingSearchIconTextSpacing",
+      "图标和文本的间距",
+      true
+    ],
+    [
+      "settingsFloatingSearchSpacingValue",
+      "%d dp",
+      false
+    ],
+    [
+      "navMaterialResetParameters",
+      "恢复默认参数",
+      true
+    ],
+    [
+      "settingsFloatingSearchResetConfirm",
+      "确定恢复搜索框的默认材质和尺寸参数吗？",
+      false
+    ],
+    [
+      "取消",
+      "取消",
+      false
+    ],
+    [
+      "恢复默认",
+      "恢复默认",
+      false
+    ]
+  ],
   "SYSTEM_SETTINGS": [
     [
       "系统设置",
@@ -4314,63 +4511,18 @@
       false
     ],
     [
-      "启用设备信息覆盖",
-      "启用设备信息覆盖",
+      "settingsFloatingSearchEnabled",
+      "启用高级材质搜索框",
       true
     ],
     [
-      "处理器图标",
-      "处理器图标",
-      true
-    ],
-    [
-      "系统默认",
-      "系统默认",
+      "settingsFloatingSearchSummary",
+      "使用高级材质替换系统设置首页搜索框，跟随原生搜索动画过渡。重新启动设置应用后生效。",
       false
     ],
     [
-      "骁龙",
-      "骁龙",
-      false
-    ],
-    [
-      "玄戒",
-      "玄戒",
-      false
-    ],
-    [
-      "天玑",
-      "天玑",
-      false
-    ],
-    [
-      "Apple Silicon",
-      "Apple Silicon",
-      false
-    ],
-    [
-      "英特尔",
-      "英特尔",
-      false
-    ],
-    [
-      "英伟达",
-      "英伟达",
-      false
-    ],
-    [
-      "AMD",
-      "AMD",
-      false
-    ],
-    [
-      "导入处理器图标",
-      "导入处理器图标",
-      true
-    ],
-    [
-      "清除处理器图标",
-      "清除处理器图标",
+      "settingsFloatingSearchParameters",
+      "高级材质搜索框参数自定义",
       true
     ],
     [
@@ -4399,6 +4551,46 @@
       true
     ],
     [
+      "settingsHomepageDualPane",
+      "开启设置首页双栏模式",
+      true
+    ],
+    [
+      "settingsHomepageDualPaneSummary",
+      "在普通手机上启用原生双栏布局，左侧显示首页，右侧显示设置详情。需要系统支持 Activity Embedding，重新启动设置应用后生效。",
+      false
+    ],
+    [
+      "settingsDualPaneBalance",
+      "左右页面占比",
+      true
+    ],
+    [
+      "settingsDualPaneBalanceValue",
+      "%d%%（左 %.1f%% / 右 %.1f%%）",
+      false
+    ],
+    [
+      "settingsDualPaneLandscapeOnly",
+      "仅横屏使用双栏",
+      true
+    ],
+    [
+      "settingsDualPaneLandscapeOnlySummary",
+      "竖屏保持原生单栏布局，横屏使用双栏。普通手机需配合系统自动旋转和“强制解锁横屏模式”。重新启动设置应用后生效。",
+      false
+    ],
+    [
+      "settingsUnlockLandscape",
+      "强制解锁横屏模式",
+      true
+    ],
+    [
+      "settingsUnlockLandscapeSummary",
+      "解除系统设置的竖屏限制，跟随系统自动旋转。重新启动设置应用后生效。",
+      false
+    ],
+    [
       "小米设置",
       "小米设置",
       false
@@ -4416,6 +4608,16 @@
     [
       "界面自定义",
       "界面自定义",
+      false
+    ],
+    [
+      "启用标题栏背景渐变模糊",
+      "启用标题栏背景渐变模糊",
+      true
+    ],
+    [
+      "settingsTitleBarBlurSummary",
+      "仅作用于系统设置，跟随滚动渐显。重新启动设置应用后生效。",
       false
     ],
     [
@@ -4437,6 +4639,11 @@
       "自定义LOGO",
       "自定义LOGO",
       true
+    ],
+    [
+      "系统默认",
+      "系统默认",
+      false
     ],
     [
       "不保留高级材质",
@@ -4517,6 +4724,56 @@
       "设备信息",
       "设备信息",
       false
+    ],
+    [
+      "启用设备信息覆盖",
+      "启用设备信息覆盖",
+      true
+    ],
+    [
+      "处理器图标",
+      "处理器图标",
+      true
+    ],
+    [
+      "骁龙",
+      "骁龙",
+      false
+    ],
+    [
+      "玄戒",
+      "玄戒",
+      false
+    ],
+    [
+      "天玑",
+      "天玑",
+      false
+    ],
+    [
+      "Apple Silicon",
+      "Apple Silicon",
+      false
+    ],
+    [
+      "英特尔",
+      "英特尔",
+      false
+    ],
+    [
+      "英伟达",
+      "英伟达",
+      false
+    ],
+    [
+      "AMD",
+      "AMD",
+      false
+    ],
+    [
+      "device3_processor_custom_file",
+      "自定义处理器图标",
+      true
     ],
     [
       "我的设备与全部参数",
@@ -4613,6 +4870,11 @@
     [
       "预设库",
       "预设库",
+      true
+    ],
+    [
+      "device_profile_restore_all",
+      "一键恢复所有参数与信息",
       true
     ],
     [
@@ -4933,7 +5195,12 @@
       false
     ],
     [
-      "主题模式",
+      "主题",
+      "主题",
+      false
+    ],
+    [
+      "theme_mode",
       "主题模式",
       true
     ],
@@ -5194,13 +5461,23 @@
       false
     ],
     [
-      "样式1 (来自酷安@Mr_Bocchi)",
-      "样式1 (来自酷安@Mr_Bocchi)",
+      "样式1",
+      "样式1",
       false
     ],
     [
       "样式2",
       "样式2",
+      false
+    ],
+    [
+      "样式3",
+      "样式3",
+      false
+    ],
+    [
+      "样式4",
+      "样式4",
       false
     ],
     [
@@ -5214,28 +5491,8 @@
       false
     ],
     [
-      "导入LOGO",
-      "导入LOGO",
-      true
-    ],
-    [
-      "未导入",
-      "未导入",
-      false
-    ],
-    [
-      "清除LOGO",
-      "清除LOGO",
-      true
-    ],
-    [
-      "无LOGO",
-      "无LOGO",
-      false
-    ],
-    [
-      "已导入",
-      "已导入",
+      "自定义LOGO",
+      "自定义LOGO",
       false
     ],
     [
@@ -5244,18 +5501,8 @@
       false
     ],
     [
-      "导入机型图片",
-      "导入机型图片",
-      true
-    ],
-    [
-      "清除机型图片",
-      "清除机型图片",
-      true
-    ],
-    [
-      "无图片",
-      "无图片",
+      "自定义机型图片",
+      "自定义机型图片",
       false
     ],
     [
@@ -5274,14 +5521,9 @@
       false
     ],
     [
-      "导入背景图片",
-      "导入背景图片",
-      true
-    ],
-    [
-      "清除背景图片",
-      "清除背景图片",
-      true
+      "自定义背景",
+      "自定义背景",
+      false
     ],
     [
       "背景图片模糊度",
@@ -5334,11 +5576,6 @@
       false
     ],
     [
-      "无背景图",
-      "无背景图",
-      false
-    ],
-    [
       "LOGO与版本号",
       "LOGO与版本号",
       false
@@ -5444,18 +5681,13 @@
       false
     ],
     [
-      "跟随系统",
-      "跟随系统",
+      "浅色",
+      "浅色",
       false
     ],
     [
       "深色",
       "深色",
-      false
-    ],
-    [
-      "浅色",
-      "浅色",
       false
     ],
     [
@@ -5543,11 +5775,6 @@
     [
       "隐私政策",
       "隐私政策",
-      true
-    ],
-    [
-      "本项目基于 MIUIX 构建",
-      "本项目基于 MIUIX 构建",
       true
     ],
     [
@@ -6332,6 +6559,33 @@
       false
     ]
   ],
+  "MI_SMART_CARD": [
+    [
+      "小米智能卡",
+      "小米智能卡",
+      false
+    ],
+    [
+      "smartCardLibrary",
+      "卡片预设库",
+      false
+    ],
+    [
+      "smartCardImport",
+      "导入卡面",
+      false
+    ],
+    [
+      "smartCardTransit",
+      "公交卡",
+      false
+    ],
+    [
+      "smartCardDoor",
+      "门禁卡",
+      false
+    ]
+  ],
   "OTHER": [
     [
       "其他",
@@ -6339,28 +6593,8 @@
       false
     ],
     [
-      "屏幕录制",
-      "屏幕录制",
-      false
-    ],
-    [
-      "添加更多帧率选项",
-      "添加更多帧率选项",
-      true
-    ],
-    [
-      "添加更多码率选项",
-      "添加更多码率选项",
-      true
-    ],
-    [
-      "自定义保存位置",
-      "自定义保存位置",
-      true
-    ],
-    [
-      "使用系统默认位置",
-      "使用系统默认位置",
+      "screenshotAndScreenRecording",
+      "截屏与录屏",
       false
     ],
     [
@@ -6391,6 +6625,11 @@
     [
       "负一屏",
       "负一屏",
+      true
+    ],
+    [
+      "小部件",
+      "小部件",
       true
     ],
     [
@@ -6442,6 +6681,63 @@
       "强制启用隔空投送",
       "强制启用隔空投送",
       true
+    ],
+    [
+      "取消",
+      "取消",
+      false
+    ],
+    [
+      "保存",
+      "保存",
+      false
+    ]
+  ],
+  "OTHER_SCREEN_RECORDER": [
+    [
+      "screenshotAndScreenRecording",
+      "截屏与录屏",
+      false
+    ],
+    [
+      "screenshotSectionTitle",
+      "截屏",
+      false
+    ],
+    [
+      "screenshotHideStatusBar",
+      "截图自动隐藏状态栏",
+      true
+    ],
+    [
+      "screenshotHideDynamicIsland",
+      "截图时同时隐藏超级岛",
+      true
+    ],
+    [
+      "屏幕录制",
+      "屏幕录制",
+      false
+    ],
+    [
+      "添加更多帧率选项",
+      "添加更多帧率选项",
+      true
+    ],
+    [
+      "添加更多码率选项",
+      "添加更多码率选项",
+      true
+    ],
+    [
+      "自定义保存位置",
+      "自定义保存位置",
+      true
+    ],
+    [
+      "使用系统默认位置",
+      "使用系统默认位置",
+      false
     ],
     [
       "录制的视频将保存到指定文件夹。需要重启屏幕录制应用后生效。",
@@ -7032,6 +7328,28 @@
       true
     ]
   ],
+  "WIDGETS": [
+    [
+      "小部件",
+      "小部件",
+      false
+    ],
+    [
+      "解锁 HyperOS 小部件白名单限制",
+      "解锁 HyperOS 小部件白名单限制",
+      true
+    ],
+    [
+      "允许安卓小部件参与堆叠",
+      "允许安卓小部件参与堆叠",
+      true
+    ],
+    [
+      "解锁安卓小部件柔光玻璃背景",
+      "解锁安卓小部件柔光玻璃背景",
+      true
+    ]
+  ],
   "PORTAL": [
     [
       "传送门",
@@ -7588,6 +7906,155 @@
     [
       "包含 %d 个资源文件",
       "包含 %d 个资源文件",
+      false
+    ]
+  ],
+  "CLEAR_FROST_PARAMETERS": [
+    [
+      "clearFrostTitle",
+      "清透磨砂材质参数调整",
+      false
+    ],
+    [
+      "clearFrostTabFrost",
+      "磨砂参数调整",
+      false
+    ],
+    [
+      "背景调整",
+      "背景调整",
+      false
+    ],
+    [
+      "clearFrostPresets",
+      "清透磨砂材质预设",
+      true
+    ],
+    [
+      "clearFrostReset",
+      "恢复清透磨砂默认参数",
+      true
+    ],
+    [
+      "clearFrostCustomBlendEnabled",
+      "启用自定义混色",
+      true
+    ],
+    [
+      "clearFrostCcThemeMode",
+      "控制中心明暗外观",
+      true
+    ],
+    [
+      "clearFrostSeparateScopes",
+      "通知与控制中心分开设置",
+      true
+    ],
+    [
+      "clearFrostLightStyle",
+      "浅色模式材质",
+      true
+    ],
+    [
+      "clearFrostDarkStyle",
+      "深色模式材质",
+      true
+    ],
+    [
+      "clearFrostElementOpacity",
+      "元素混色不透明度",
+      true
+    ],
+    [
+      "clearFrostStrokeEnabled",
+      "启用高光描边",
+      true
+    ],
+    [
+      "clearFrostStrokePreset",
+      "描边预设",
+      true
+    ],
+    [
+      "clearFrostStrokeWidth",
+      "主描边宽度",
+      true
+    ],
+    [
+      "clearFrostStrokeBloomWidth",
+      "泛光描边宽度",
+      true
+    ],
+    [
+      "clearFrostShadowEnabled",
+      "启用表面阴影",
+      true
+    ],
+    [
+      "clearFrostShadowAlpha",
+      "阴影不透明度",
+      true
+    ],
+    [
+      "clearFrostShadowOffsetY",
+      "阴影纵向偏移",
+      true
+    ],
+    [
+      "clearFrostShadowRadius",
+      "阴影模糊半径",
+      true
+    ],
+    [
+      "softGlassBackgroundBlur",
+      "背景模糊度",
+      true
+    ],
+    [
+      "softGlassBackgroundScale",
+      "背景缩放程度",
+      true
+    ],
+    [
+      "背景不透明度",
+      "背景不透明度",
+      true
+    ],
+    [
+      "clearFrostCustomShadeBlend",
+      "自定义背景模糊取色",
+      true
+    ]
+  ],
+  "CLEAR_FROST_PRESETS": [
+    [
+      "clearFrostPresets",
+      "清透磨砂材质预设",
+      false
+    ],
+    [
+      "clearFrostPresetHint",
+      "所有预设同时应用材质混色、描边阴影与背景参数，不会更改总开关。点击或长按预设可保存、另存为、使用、导出或删除。",
+      false
+    ],
+    [
+      "新建预设",
+      "新建预设",
+      true
+    ],
+    [
+      "导入预设",
+      "导入预设",
+      true
+    ],
+    [
+      "内置预设",
+      "内置预设",
+      false
+    ],
+    [
+      "用户预设",
+      "用户预设",
       false
     ]
   ]

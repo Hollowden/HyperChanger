@@ -44,8 +44,6 @@ public class LeicaUnlockHookRuntime extends XposedModule {
     };
 
     private volatile SharedPreferences preferences;
-    private final btm.m.os4.systemuihook.GalleryWatermarkHooks galleryWatermarkHooks =
-            new btm.m.os4.systemuihook.GalleryWatermarkHooks(this, () -> preferences);
     private final Camera68Hooks camera68Hooks = new Camera68Hooks(this, () -> preferences);
     private volatile boolean targetProcess;
     /** True while this module instance is running inside Gallery/MediaEditor. */
@@ -1681,7 +1679,6 @@ public class LeicaUnlockHookRuntime extends XposedModule {
     }
 
     private void installGalleryWatermarkHooks(ClassLoader classLoader) {
-        galleryWatermarkHooks.installWatermarkHooks(classLoader);
         camera68Hooks.installWatermarkHooks(classLoader);
         if (pref(CameraModuleConfig.KEY_GALLERY_PALETTE_UNLOCKED, false)) {
             installGalleryAiUnlockHooks(classLoader);
@@ -3366,11 +3363,6 @@ public class LeicaUnlockHookRuntime extends XposedModule {
             return;
         }
         ClassLoader loader = loaded.getClassLoader();
-        if ("sm0.l".equals(className) || "sm0.C14349l".equals(className)
-                || "tm0.l".equals(className) || "tm0.h".equals(className)
-                || "eo0.b".equals(className) || "mm0.a".equals(className)) {
-            galleryWatermarkHooks.onClassLoaded(loaded);
-        }
         if ("xy.f0".equals(className) || "xy.j0".equals(className)
                 || "xy.d".equals(className) || "xy.i".equals(className)) {
             btm.m.os4.systemuihook.HookModuleLogger.log(this, ModuleLog.INFO, TAG, "Watermark class loaded: " + className + " via " + loader);

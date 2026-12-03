@@ -21,14 +21,19 @@ class HookApplication : Application(), XposedServiceHelper.OnServiceListener {
 
     override fun onServiceBind(service: XposedService) {
         serviceState.value = service
-        CameraVersionCompatibility.enforce(this, service)
         Thread({
-            runCatching { CameraWatermarkRemote.publish(this, service) }
-                .onFailure { ModuleLog.w("CameraWatermark", "Could not publish watermark library", it) }
-            runCatching { CameraShutterRemote.publish(this, service) }
-                .onFailure { ModuleLog.w("CameraShutter", "Could not publish shutter sound library", it) }
-        }, "hc-watermark-publish").start()
-        Thread({
+            runCatching {
+                AppInterfaceStyleSettings.sync(getSharedPreferences(REMOTE_PREFERENCE_GROUP, MODE_PRIVATE),
+                    service.getRemotePreferences(REMOTE_PREFERENCE_GROUP))
+            }.onFailure { ModuleLog.w("AppInterfaceStyle", "Could not sync app interface style", it) }
+            runCatching { ModuleHomeIconStyleSettings.syncRemote(this, service) }
+                .onFailure { ModuleLog.w("ModuleHomeIconStyle", "Could not sync module home icon style", it) }
+            runCatching {
+                AppGlassMaterialSettings.sync(getSharedPreferences(REMOTE_PREFERENCE_GROUP, MODE_PRIVATE),
+                    service.getRemotePreferences(REMOTE_PREFERENCE_GROUP))
+            }.onFailure { ModuleLog.w("AppGlassMaterial", "Could not sync app glass material", it) }
+            runCatching { CameraVersionCompatibility.enforce(this, service) }
+                .onFailure { ModuleLog.w("CameraCompat", "Could not enforce camera compatibility", it) }
             runCatching { nativeBoseSupport.syncRemote(service) }
                 .onFailure { ModuleLog.w("NativeBose", "Could not sync native BOSE device list", it) }
             runCatching { PersonalAssistantSettingsStore(this).syncRemote(service) }
@@ -37,14 +42,8 @@ class HookApplication : Application(), XposedServiceHelper.OnServiceListener {
                 .onFailure { ModuleLog.w("PowerBattery", "Could not sync battery settings", it) }
             runCatching { SidebarFeatureSettingsStore(this).syncRemote(service) }
                 .onFailure { ModuleLog.w("SidebarFeatures", "Could not sync temperature settings", it) }
-            runCatching { GalleryWatermarkSettingsStore(this).syncRemote(service) }
-                .onFailure { ModuleLog.w("GalleryWatermark", "Could not sync watermark settings", it) }
-            runCatching { AppNavigationLayoutSettingsStore(this).syncRemote(service) }
-                .onFailure { ModuleLog.w("AppNavigation", "Could not sync navigation layout", it) }
             runCatching { WidgetSettingsStore(this).syncRemote(service) }
-                .onFailure { ModuleLog.w("Widgets", "Could not sync widget capabilities", it) }
-            runCatching { HomeFolderBackgroundSettingsStore(this).syncRemote(service) }
-                .onFailure { ModuleLog.w("HomeFolder", "Could not sync folder background", it) }
+                .onFailure { ModuleLog.w("Widgets", "Could not sync widget settings", it) }
             runCatching { WidgetGlassSettingsStore(this).syncRemote(service) }
                 .onFailure { ModuleLog.w("WidgetGlass", "Could not sync widget settings", it) }
             runCatching { SidebarSettingsStore(this).syncRemote(service) }
@@ -63,6 +62,8 @@ class HookApplication : Application(), XposedServiceHelper.OnServiceListener {
                 .onFailure { ModuleLog.w("ContactsDialer", "Could not sync dialer setting", it) }
             runCatching { AppNavigationSettingsStore(this).syncRemote(service) }
                 .onFailure { ModuleLog.w("AppNavigation", "Could not sync app navigation settings", it) }
+            runCatching { AppNavigationLayoutSettingsStore(this).syncRemote(service) }
+                .onFailure { ModuleLog.w("AppNavigation", "Could not sync app navigation layout settings", it) }
             runCatching { btm.m.liquidglass.NavigationBadgeSettings.syncRemote(this, service) }
                 .onFailure { ModuleLog.w("NavigationBadges", "Could not sync navigation badge setting", it) }
             runCatching { ModuleHotReloadSettingsStore(this).syncRemote(service) }
@@ -79,7 +80,17 @@ class HookApplication : Application(), XposedServiceHelper.OnServiceListener {
                 .onFailure { ModuleLog.w("HyperMusicCover", "Could not sync capsule behavior", it) }
             runCatching { MusicLockscreenSettingsStore(this).syncRemote(service) }
                 .onFailure { ModuleLog.w("HyperMusicCover", "Could not sync music lockscreen master", it) }
+            runCatching { ScreenshotSettings.syncRemote(this, service) }
+                .onFailure { ModuleLog.w("Screenshot", "Could not sync screenshot settings", it) }
         }, "hc-remote-sync").start()
+        Thread({
+            runCatching { MiSmartCardSettings(this).syncRemote(service) }
+                .onFailure { ModuleLog.w("MiSmartCard", "Could not publish card faces", it) }
+            runCatching { CameraWatermarkRemote.publish(this, service) }
+                .onFailure { ModuleLog.w("CameraWatermark", "Could not publish watermark library", it) }
+            runCatching { CameraShutterRemote.publish(this, service) }
+                .onFailure { ModuleLog.w("CameraShutter", "Could not publish shutter sound library", it) }
+        }, "hc-watermark-publish").start()
     }
 
     override fun onServiceDied(service: XposedService) {
