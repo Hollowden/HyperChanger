@@ -23,7 +23,7 @@ private fun LockscreenWidgetGlassSettings.parameterValues(): Map<String, Int> = 
     put("${PREFIX}refraction_blur", glass.refractionBlur)
     softGlassParameters.forEach { definition ->
         val suffix = if (definition.key == "edge_feather") "edge_feather_inverse" else definition.key
-        put(PREFIX + suffix, glass.adjustments.getValue(definition.key))
+        put(PREFIX + suffix, glass.adjustments[definition.key] ?: 0)
     }
 }
 
