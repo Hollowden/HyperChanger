@@ -15,7 +15,7 @@ internal const val KEY_LOG_DETAIL = SAFETY_PREFIX + "detail"
 internal const val KEY_LOG_RETENTION = SAFETY_PREFIX + "retention"
 
 enum class SafetySection(val title: String) {
-    FRAMEWORK("系统框架"), GLASS("柔光玻璃参数调整"), DESKTOP("桌面"),
+    FRAMEWORK("系统框架"), GLASS("液态玻璃与清透磨砂"), DESKTOP("桌面"),
     STATUS_BAR("状态栏"), CONTROL_CENTER("控制中心"), LOCKSCREEN("锁屏"),
     NOTIFICATIONS("通知相关"), ISLAND("超级岛相关"), SETTINGS("设置"), NAVIGATION("底部导航栏"), GESTURE_HANDLE("全局手势提示线"),
 }

@@ -36,6 +36,8 @@ internal class SettingsPreferenceCardOpacitySession(
     private var background: Drawable? = null
     private var originalAlpha = 255
     private var opacity = 100
+    private var lastExtraScanAtMs = 0L
+    private var lastExtraScanOpacity = -1
     // 兼容设置子页中不走 CardItemDecoration 的独立大圆角白卡片（例如「更多设置」底部的「在查找其他设置吗？」推荐卡片）
     private val extraCardDrawables = WeakHashMap<Drawable, Int>()
     private val extraCardViews = WeakHashMap<View, Int>()
@@ -99,11 +101,16 @@ internal class SettingsPreferenceCardOpacitySession(
             }
         }
         if (!devicePage) {
-            if (list is ViewGroup) {
-                applyExtraCardOpacities(list, list.width, effectiveOpacity)
-            }
-            if (root is ViewGroup && root !== list) {
-                applyExtraCardOpacities(root, (list?.width ?: root.width), effectiveOpacity, skipSubtree = list)
+            val now = android.os.SystemClock.uptimeMillis()
+            if (effectiveOpacity != lastExtraScanOpacity || now - lastExtraScanAtMs >= 250L) {
+                lastExtraScanOpacity = effectiveOpacity
+                lastExtraScanAtMs = now
+                if (list is ViewGroup) {
+                    applyExtraCardOpacities(list, list.width, effectiveOpacity)
+                }
+                if (root is ViewGroup && root !== list) {
+                    applyExtraCardOpacities(root, (list?.width ?: root.width), effectiveOpacity, skipSubtree = list)
+                }
             }
         }
     }

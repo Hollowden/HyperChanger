@@ -31,10 +31,12 @@ internal class PortalHooks(
     private val logTag: String,
 ) {
     private val installed = mutableSetOf<String>()
+    private val loggedApplied = java.util.concurrent.atomic.AtomicBoolean(false)
     private val cards = WeakHashMap<View, CardState>()
     private val buttons = WeakHashMap<ImageView, Boolean>()
     private val splashIcons = WeakHashMap<ImageView, Boolean>()
     private var globalGlass: SoftGlassRuntimeSettings? = null
+    private var sharedPreferences: SharedPreferences? = null
     private val ocrHooks = PortalOcrHooks(module, hookDeoptimized, logTag)
     private val cardNames = setOf(
         "TaplusRecognitionExpandedCard", "TaplusRecommendExpandedCard", "TaplusCtaCard",
@@ -50,6 +52,7 @@ internal class PortalHooks(
     }
 
     fun install(classLoader: ClassLoader, preferences: SharedPreferences) {
+        sharedPreferences = preferences
         val stored = PortalSettings.read(preferences)
         val settings = stored.copy(glass = resolvePortalGlass(preferences, stored))
         if (settings.materialMode == PORTAL_MATERIAL_SOFT_GLASS && settings.useGlobalGlass && globalGlass == null) {
@@ -372,7 +375,17 @@ internal class PortalHooks(
         enablePassWindowBlur(view)
         View::class.java.getMethod("setMiBackgroundBlurMode", intType).invoke(view, 1)
         if (settings.materialMode == PORTAL_MATERIAL_SOFT_GLASS) {
-            PortalGlassMaterial.apply(view, globalGlass?.settings?.copy(enabled = true) ?: settings.glass)
+            val prefs = sharedPreferences
+            val clearFrost = prefs?.let(::readClearFrostSettings)
+            if (clearFrost?.enabled == true) {
+                PortalGlassMaterial.applyClearFrost(view, clearFrost)
+            } else {
+                val activeGlass = prefs?.let { resolvePortalGlass(it, settings) } ?: settings.glass
+                PortalGlassMaterial.apply(view, activeGlass)
+                if (prefs?.getBoolean(KEY_LIQUID_GLASS_APPLY_LOG, true) != false && loggedApplied.compareAndSet(false, true)) {
+                    HookModuleLogger.log(module, Log.INFO, logTag, "Applied Portal native glass to ${view.javaClass.simpleName}")
+                }
+            }
             return@runCatching true
         }
         View::class.java.getMethod("setMiBackgroundBlurRadius", intType).invoke(
@@ -384,7 +397,7 @@ internal class PortalHooks(
         if (settings.materialMode == PORTAL_MATERIAL_SOFT_GLASS) PortalGlassMaterial.clear(view)
         runCatching { View::class.java.getMethod("setMiBackgroundBlurMode", Int::class.javaPrimitiveType).invoke(view, 0) }
         runCatching { View::class.java.getMethod("setMiViewBlurMode", Int::class.javaPrimitiveType).invoke(view, 0) }
-        HookModuleLogger.log(module, Log.DEBUG, logTag, "Portal background blur API unavailable", error)
+        HookModuleLogger.log(module, Log.WARN, logTag, "Portal background blur API unavailable", error)
     }.getOrDefault(false)
 
     private fun enablePassWindowBlur(view: View) {
@@ -394,7 +407,7 @@ internal class PortalHooks(
         if (setter.invoke(view, true) != false) return
         // Same per-ViewRoot permission path used by the project's dock material host.
         // This only adds Portal to its own window's filter; there is no global policy hook.
-        val root = View::class.java.getMethod("getViewRootImpl").invoke(view)
+        val root = runCatching { View::class.java.getMethod("getViewRootImpl").invoke(view) }.getOrNull()
         if (root != null) runCatching {
             val filter = root.javaClass.getDeclaredField("mPassWindowBlurFilterData").apply { isAccessible = true }
             val previous = filter.get(root) as? String
@@ -402,10 +415,6 @@ internal class PortalHooks(
                 filter.set(root, "$previous,${view.context.packageName}")
             }
         }
-        if (setter.invoke(view, true) != false) return
-        val enabled = runCatching {
-            View::class.java.getDeclaredField("mNeedPassWindowBlur").apply { isAccessible = true }.getBoolean(view)
-        }.getOrDefault(false)
-        check(enabled) { "Portal window rejected pass-window blur" }
+        runCatching { setter.invoke(view, true) }
     }
 }

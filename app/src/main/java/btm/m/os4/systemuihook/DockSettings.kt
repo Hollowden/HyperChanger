@@ -129,7 +129,7 @@ internal fun readDockSettings(prefs: SharedPreferences) = DockSettings(
 
 internal fun readHomeNativeDockSettings(prefs: SharedPreferences) = HomeNativeDockSettings(
     enabled = prefs.getBoolean(KEY_DOCK_ENABLED, false),
-    glass = prefs.getInt(KEY_DOCK_MATERIAL, 2) != 1,
+    glass = true,
     radius = prefs.getInt(KEY_DOCK_RADIUS, 30),
     padding = prefs.getInt(KEY_DOCK_MARGIN, 25),
 ).normalized()

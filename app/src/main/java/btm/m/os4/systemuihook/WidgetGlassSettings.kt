@@ -15,7 +15,9 @@ internal data class WidgetGlassSettings(
 
 internal fun readWidgetGlassSettings(p: SharedPreferences) = WidgetGlassSettings(
     useGlobal = false,
-    glass = SoftGlassSlot.ASSISTANT_WIDGET.read(p).nativeSettings,
+    glass = SoftGlassSlot.ASSISTANT_WIDGET.read(p).nativeSettings.let {
+        if (isLiquidGlassEnabled(p)) it else it.copy(enabled = false)
+    },
 )
 
 internal fun resolveWidgetGlass(local: WidgetGlassSettings, global: SoftGlassSettings): SoftGlassSettings =

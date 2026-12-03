@@ -26,8 +26,8 @@ android {
         resValue("string", "module_application_id", "kzg.os4.systemuihook")
         minSdk = 35
         targetSdk = 37
-        versionCode = 1020341
-        versionName = "1.2.3-kzg.11"
+        versionCode = 1020342
+        versionName = "1.2.3_kaltsit"
         buildConfigField("String", "BUILD_DATE", "\"$buildDate\"")
         ndk { abiFilters += "arm64-v8a" }
 

@@ -9,7 +9,8 @@ class FollowSession {
     uint64_t epoch_ = 0;
     bool motion_seen_ = false, complete_ = false;
 public:
-    static constexpr uint64_t kMotionLimitNs = 3000000000ULL;
+    static constexpr uint64_t kNoMotionLimitNs = 350000000ULL;
+    static constexpr uint64_t kMotionLimitNs = 1800000000ULL;
     struct Result { FollowPose pose; bool complete; };
 
     Result sample(uint64_t epoch, uint64_t now, uint64_t begin,
@@ -23,6 +24,7 @@ public:
         const bool fresh = samples > sample_floor;
         if (fresh && !identity(source)) motion_seen_ = true;
         if (elapsed >= kMotionLimitNs
+            || (!motion_seen_ && elapsed >= kNoMotionLimitNs)
             || (motion_seen_ && fresh && identity(source))) {
             complete_ = true;
             return {{}, true};

@@ -5514,7 +5514,7 @@ internal class MiniPlayerController(
         geometry?.apply(notificationStack())
         // Same frame as the cards. The widget's own animation pass can run before this one and
         // would otherwise sit on last frame's top for the draw.
-        // LockscreenWidgetSceneState.followSpread() (handled by v1.2.3 LockscreenWidget position hook)
+        btm.m.os4.systemuihook.LockscreenWidgetSceneState.followSpread()
         updateDiscs()
     }
 

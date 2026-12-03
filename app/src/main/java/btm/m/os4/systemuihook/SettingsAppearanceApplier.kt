@@ -31,6 +31,8 @@ object SettingsAppearanceApplier {
     private val fallbackTextModes = Collections.synchronizedMap(WeakHashMap<TextView, Int>())
     private val logoSessions = Collections.synchronizedMap(WeakHashMap<Any, LogoSession>())
     private val cardSessions = Collections.synchronizedMap(WeakHashMap<Activity, CardAlphaSession>())
+    private val deviceCardOpacitySessions = Collections.synchronizedMap(WeakHashMap<Any, DeviceCardOpacitySession>())
+    private val preferenceCardOpacitySessions = Collections.synchronizedMap(WeakHashMap<Any, SettingsPreferenceCardOpacitySession>())
     private val tutorialCards = Collections.synchronizedMap(WeakHashMap<Any, TutorialCardSession>())
     private val deviceInfoCards = Collections.synchronizedMap(WeakHashMap<Any, DeviceInfoCardsSession>())
     private val harmonyCards = Collections.synchronizedMap(WeakHashMap<Any, HarmonyCardSession>())
@@ -57,6 +59,9 @@ object SettingsAppearanceApplier {
             val context = fragment.javaClass.getMethod("getContext").invoke(fragment) as? android.content.Context ?: return
             val source = SettingsAppearanceSources.query(context, APPEARANCE_SLOT_DEVICE)
             fragmentActivity(fragment)?.let { applyCardOpacity(it, source.lightCardOpacity) }
+            val root = fragment.javaClass.getMethod("getView").invoke(fragment) as? View
+            applyDeviceCardOpacity(fragment, root, source)
+            applyPreferenceCardOpacity(fragment, root, source, devicePage = true)
             val old = deviceLayers[fragment]
             Log.i(TAG, "device apply class=${fragment.javaClass.name} exists=${source.exists} enabled=${source.enabled} mime=${source.mime} size=${source.size}")
             if (!source.exists) {
@@ -134,12 +139,43 @@ object SettingsAppearanceApplier {
         }
     }
 
+    private fun applyDeviceCardOpacity(owner: Any, root: View?, source: SettingsAppearanceSource) {
+        val current = deviceCardOpacitySessions[owner]
+        if (root == null || !source.exists || source.deviceCardOpacity == 100 ||
+            root.findViewById<View>(root.resources.getIdentifier("device_params", "id", root.context.packageName)) == null
+        ) {
+            deviceCardOpacitySessions.remove(owner)?.remove()
+            return
+        }
+        val session = if (current?.root === root) current else {
+            current?.remove()
+            DeviceCardOpacitySession(root).also { deviceCardOpacitySessions[owner] = it }
+        }
+        session.update(source.deviceCardOpacity)
+    }
+
+    private fun applyPreferenceCardOpacity(owner: Any, root: View?, source: SettingsAppearanceSource, devicePage: Boolean) {
+        val opacity = if (devicePage) source.deviceCardOpacity else source.homeCardOpacity
+        if (root == null || !source.exists || opacity == 100) {
+            preferenceCardOpacitySessions.remove(owner)?.remove()
+            return
+        }
+        val current = preferenceCardOpacitySessions[owner]
+        val session = if (current?.root === root) current else {
+            current?.remove()
+            SettingsPreferenceCardOpacitySession(root, devicePage).also { preferenceCardOpacitySessions[owner] = it }
+        }
+        session.update(opacity)
+    }
+
     fun stopDevice(fragment: Any?) {
         fragment?.let { deviceLayers[it]?.view?.onHostStop() }
     }
     fun destroyDevice(fragment: Any?) {
         if (fragment == null) return
         deviceLayers.remove(fragment)?.remove()
+        deviceCardOpacitySessions.remove(fragment)?.remove()
+        preferenceCardOpacitySessions.remove(fragment)?.remove()
         tutorialCards.remove(fragment)?.remove()
         deviceInfoCards.remove(fragment)?.remove()
         harmonyCards.remove(fragment)?.remove()
@@ -155,6 +191,8 @@ object SettingsAppearanceApplier {
         if (activity == null) return
         layers.remove(activity)?.remove()
         cardSessions.remove(activity)?.remove()
+        deviceCardOpacitySessions.remove(activity)?.remove()
+        preferenceCardOpacitySessions.remove(activity)?.remove()
         restoreTextColors(activity.window?.decorView)
     }
 
@@ -740,6 +778,7 @@ object SettingsAppearanceApplier {
         runCatching {
             val source = SettingsAppearanceSources.query(activity, slot)
             applyCardOpacity(activity, source.lightCardOpacity)
+            applyPreferenceCardOpacity(activity, activity.window?.decorView, source, devicePage = slot == APPEARANCE_SLOT_DEVICE)
             val old = layers[activity]
             if (!source.exists) {
                 old?.remove()

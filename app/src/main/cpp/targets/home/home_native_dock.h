@@ -262,6 +262,44 @@ inline constexpr std::array<uint32_t, 8> kRelease308PaddingReadShape{
     0xf9403f40, 0xf9557400, 0xf9402370, 0x6b10001f,
     0x54000081, 0x91409b62, 0xf9410842, 0x94000000,
 };
+// Verified against 8.01.03.311 (Build-ID 4f1bdaed3175e7aefb2dd5edbb96c62c).
+inline constexpr auto kRelease311StrategyShape = [] {
+    auto shape = kStrategyShape;
+    shape[34] = 0xf971eb60;
+    for (size_t i : {48, 56, 80, 93}) shape[i] = 0x9143ab61;
+    for (size_t i : {49, 57, 94}) shape[i] = 0xf944e021;
+    for (size_t i : {62, 70}) shape[i] = 0x9143ab64;
+    for (size_t i : {63, 71}) shape[i] = 0xf944e084;
+    shape[81] = 0xf944e421;
+    return shape;
+}();
+inline constexpr auto kRelease311GlassRadiusShape = [] {
+    auto shape = kGlassRadiusShape;
+    shape[8] = 0xf952dc00;
+    shape[18] = 0x9143c370;
+    shape[19] = 0xf9454e10;
+    return shape;
+}();
+inline constexpr auto kRelease311AdvancedRadiusShape = [] {
+    auto shape = kAdvancedRadiusShape;
+    shape[14] = 0xf952dc00;
+    shape[24] = 0x9143c370;
+    shape[25] = 0xf9453e10;
+    return shape;
+}();
+inline constexpr auto kRelease311PaddingShape = [] {
+    auto shape = kPaddingShape;
+    shape[4] = 0x91406f71;
+    shape[5] = 0xfd44b220;
+    shape[7] = 0x91409b71;
+    shape[8] = 0xfd40f220;
+    return shape;
+}();
+// 8.01.03.311 同样缓存于静态字段 (#0x2ae8)，拦截全部 9 处实时读取点。
+inline constexpr std::array<uint32_t, 8> kRelease311PaddingReadShape{
+    0xf9403f40, 0xf9557400, 0xf9402370, 0x6b10001f,
+    0x54000081, 0x91409b62, 0xf940d842, 0x94000000,
+};
 struct PaddingUnboxTarget {
     size_t offset;
     uint32_t word;

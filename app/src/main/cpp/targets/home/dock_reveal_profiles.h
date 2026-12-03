@@ -25,6 +25,8 @@ inline constexpr std::array kProfiles{
         0xf77284, 0x153d4e8, 0x6f3b5c, 0x941d3157, 0, 12, 0xb84a7022, 1},
     Profile{"308", "4f1bdaed4b587838fb2dd5ed66cb8d6a",
         0x109e4b8, 0x165868c, 0x70c3d8, 0x941da384, 0, 12, 0xb84a7022, 2},
+    Profile{"311", "4f1bdaed3175e7aefb2dd5edbb96c62c",
+        0x109d398, 0x165706c, 0x70c3d8, 0x941da384, 0, 12, 0xb84a7022, 2},
 };
 struct EngineProfile {
     std::string_view build;

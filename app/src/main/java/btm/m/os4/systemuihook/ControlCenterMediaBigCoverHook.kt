@@ -499,7 +499,6 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
     }
 
     private fun hookMediaPanelAnimator(clazz: Class<*>) {
-        replaceMediaCollapseMorph(clazz)
         val calc = method(clazz, "calculateViewValues", 0)
         if (calc != null) {
             module.hook(calc)

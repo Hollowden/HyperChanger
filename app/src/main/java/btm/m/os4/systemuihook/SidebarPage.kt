@@ -89,7 +89,7 @@ internal fun SidebarPage(openGlass: () -> Unit, back: () -> Unit) {
             item {
                 Group(tr("外观调整", "外观调整")) {
                     SharedViewArrowPreference(
-                        title = tr("侧边栏柔光玻璃参数调整", "侧边栏柔光玻璃参数调整"), onClick = openGlass,
+                        title = tr("侧边栏材质调整", "侧边栏材质调整（液态玻璃 / 清透磨砂）"), onClick = openGlass,
                     )
                     SwitchPreference(
                         title = tr("统一侧边栏各卡片的材质", "统一侧边栏各卡片的材质"),
@@ -230,7 +230,7 @@ internal fun SidebarGlassPage(back: () -> Unit) {
         store.update(service, transform)
         settings = store.settings
     }
-    AppPage(tr("侧边栏柔光玻璃参数调整", "侧边栏柔光玻璃参数调整"), back,
+    AppPage(tr("侧边栏材质调整", "侧边栏材质调整（液态玻璃 / 清透磨砂）"), back,
         restartScopes = setOf(ScopeApplication.SECURITY_CENTER), restartEnabled = service != null,
     ) { padding, scroll ->
         AppList(padding, scroll, 28) {

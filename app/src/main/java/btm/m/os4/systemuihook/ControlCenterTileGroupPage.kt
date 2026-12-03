@@ -296,28 +296,14 @@ internal fun ControlCenterTileGroupPage(back: () -> Unit) = AppPage(
                 ) { draft = draft.copy(iconPercent = it) }
                 InterfaceSwitchPreference(
                     title = tr("cc_tile_group_hide_mini_cluster", "隐藏小图标分组"),
-                    summary = tr("cc_tile_group_hide_mini_cluster_hint", "开启后收起态仅显示大按钮，不再折叠为 2×2 小图标；仍可长按展开完整组合。"),
+                    summary = tr("cc_tile_group_hide_mini_cluster_hint", "开启后收起态仅显示大按钮，不再折叠为 2×2 小图标；仍可点按空白或长按展开完整组合。"),
                     checked = draft.hideMiniCluster,
                     onCheckedChange = { draft = draft.copy(hideMiniCluster = it) },
                 )
-                if (!draft.hideMiniCluster) {
-                    InterfaceSwitchPreference(
-                        title = tr("cc_tile_group_mini_direct", "点按小图标直接操作"),
-                        summary = tr("cc_tile_group_mini_direct_hint", "关闭后，点按右下角图标区会展开组合。"),
-                        checked = draft.miniDirect,
-                        onCheckedChange = { draft = draft.copy(miniDirect = it) },
-                    )
-                }
                 InterfaceSwitchPreference(
                     title = tr("cc_tile_group_status", "显示展开状态"),
                     checked = draft.showStatus,
                     onCheckedChange = { draft = draft.copy(showStatus = it) },
-                )
-                InterfaceSwitchPreference(
-                    title = tr("cc_tile_group_long_press", "长按大按钮执行磁贴操作"),
-                    summary = tr("cc_tile_group_long_press_hint", "关闭后，长按大按钮会展开组合。"),
-                    checked = draft.directLongPress,
-                    onCheckedChange = { draft = draft.copy(directLongPress = it) },
                 )
             }
         }

@@ -17,6 +17,8 @@ import io.github.libxposed.api.XposedModule
 import java.lang.reflect.Executable
 import java.util.WeakHashMap
 
+internal const val KEY_STATUS_BAR_SECONDS_SCREEN_OFF_PAUSE = "status_bar_seconds_screen_off_pause"
+
 /** Mirrors 状态栏显秒.dex: OEM update, append seconds, then schedule a view tick. */
 internal class StatusBarSecondsHook(
     private val module: XposedModule,
@@ -24,11 +26,12 @@ internal class StatusBarSecondsHook(
 ) {
     private val clocks = WeakHashMap<TextView, ClockState>()
     private var settings = StatusBarSecondsSettings()
+    @Volatile private var screenOffPauseEnabled = true
     private var preferenceListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
     @Volatile private var screenReceiverRegistered = false
 
     private fun isScreenInteractive(context: Context): Boolean =
-        context.getSystemService(PowerManager::class.java)?.isInteractive != false
+        !screenOffPauseEnabled || context.getSystemService(PowerManager::class.java)?.isInteractive != false
 
     private fun ensureScreenReceiver(context: Context) {
         if (screenReceiverRegistered) return
@@ -39,7 +42,9 @@ internal class StatusBarSecondsHook(
                 override fun onReceive(ctx: Context?, intent: Intent?) {
                     when (intent?.action) {
                         Intent.ACTION_SCREEN_OFF -> {
-                            synchronized(clocks) { clocks.values.toList() }.forEach { it.stopTicker() }
+                            if (screenOffPauseEnabled) {
+                                synchronized(clocks) { clocks.values.toList() }.forEach { it.stopTicker() }
+                            }
                         }
                         Intent.ACTION_SCREEN_ON -> {
                             synchronized(clocks) { clocks.values.toList() }.forEach { it.renderAfterOemUpdate() }
@@ -68,6 +73,7 @@ internal class StatusBarSecondsHook(
             val clockClass = classLoader.loadClass("com.android.systemui.statusbar.views.MiuiClock")
             val update = clockClass.getDeclaredMethod("updateTime")
             settings = readStatusBarSecondsSettings(preferences)
+            screenOffPauseEnabled = preferences.getBoolean(KEY_STATUS_BAR_SECONDS_SCREEN_OFF_PAUSE, true)
             hookDeoptimized(update)
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("status-bar:seconds:update-time")
@@ -82,10 +88,12 @@ internal class StatusBarSecondsHook(
                     result
                 }
             val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-                if (key == null || key == KEY_STATUS_BAR_SECONDS_MODE || key == KEY_STATUS_BAR_SECONDS_DURATION) {
+                if (key == null || key == KEY_STATUS_BAR_SECONDS_MODE || key == KEY_STATUS_BAR_SECONDS_DURATION ||
+                    key == KEY_STATUS_BAR_SECONDS_SCREEN_OFF_PAUSE) {
                     val next = readStatusBarSecondsSettings(preferences)
                     if (settings.mode != next.mode) synchronized(clocks) { clocks.values.forEach { it.activeUntil = 0L } }
                     settings = next
+                    screenOffPauseEnabled = preferences.getBoolean(KEY_STATUS_BAR_SECONDS_SCREEN_OFF_PAUSE, true)
                     synchronized(clocks) { clocks.values.toList() }.forEach { it.renderAfterOemUpdate() }
                 }
             }

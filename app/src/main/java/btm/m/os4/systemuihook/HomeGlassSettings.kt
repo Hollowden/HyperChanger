@@ -33,6 +33,7 @@ internal fun readHomeGlassSurface(p: SharedPreferences, dock: Boolean): HomeGlas
 }
 
 internal fun resolveHomeGlassNativeSettings(p: SharedPreferences): HomeGlassNativeSettings {
+    if (!isLiquidGlassEnabled(p)) return HomeGlassNativeSettings()
     fun record(dock: Boolean, enabled: Boolean): HomeGlassNativeRecord {
         val glass = (if (dock) SoftGlassSlot.HOME_DOCK else SoftGlassSlot.HOME_DESKTOP).read(p).nativeSettings
         // Keep the UI's absolute multiplier on the wire (100 = stock amount).
@@ -41,13 +42,13 @@ internal fun resolveHomeGlassNativeSettings(p: SharedPreferences): HomeGlassNati
             softGlassParameters.map { glass.adjustments[it.key] ?: if (it.key == "darker") -100 else 0 })
     }
     val desktop = record(false, p.getBoolean(KEY_HOME_MATERIAL_ENABLED, false) || SoftGlassSlot.HOME_DESKTOP.read(p) != FixedGlassStyle.CLEAR)
-    val dockEnabled = p.getBoolean(KEY_DOCK_ENABLED, false) && p.getInt(KEY_DOCK_MATERIAL, 1) == 2
+    val dockEnabled = p.getBoolean(KEY_DOCK_ENABLED, false)
     return HomeGlassNativeSettings(desktop, record(true, dockEnabled || desktop.enabled || SoftGlassSlot.HOME_DOCK.read(p) != FixedGlassStyle.CLEAR))
 }
 
 internal fun homeGlassFollowsGlobal(p: SharedPreferences): Boolean =
     (p.getBoolean(KEY_HOME_MATERIAL_ENABLED, false) && readHomeGlassSurface(p, false).useGlobal) ||
-        (p.getBoolean(KEY_DOCK_ENABLED, false) && p.getInt(KEY_DOCK_MATERIAL, 1) == 2 &&
+        (p.getBoolean(KEY_DOCK_ENABLED, false) &&
             readHomeGlassSurface(p, true).dockSource == DockGlassParameterSource.GLOBAL)
 
 internal fun stageGlobalHomeGlass(context: Context) {

@@ -13,7 +13,7 @@ import btm.m.os4.systemuihook.InterfaceSwitchPreference as SwitchPreference
 @Composable
 internal fun AssistantWidgetGlassPage(back: () -> Unit) {
     val service by HookApplication.service.collectAsStateWithLifecycle()
-    AppPage(tr("负一屏小部件柔光玻璃参数调整", "负一屏小部件柔光玻璃参数调整"), back,
+    AppPage(tr("负一屏小部件液态玻璃样式", "负一屏小部件液态玻璃样式"), back,
         restartScopes = setOf(ScopeApplication.PERSONAL_ASSISTANT), restartEnabled = service != null,
     ) { padding, scroll ->
         AppList(padding, scroll, 28) {

@@ -72,7 +72,7 @@ internal fun PersonalAssistantPage(openWidgetGlass: () -> Unit, back: () -> Unit
             item {
                 Group(tr("小部件", "小部件")) {
                     SharedViewArrowPreference(
-                        title = tr("负一屏小部件柔光玻璃参数调整", "负一屏小部件柔光玻璃参数调整"),
+                        title = tr("负一屏小部件液态玻璃样式", "负一屏小部件液态玻璃样式"),
                         onClick = openWidgetGlass,
                     )
                 }

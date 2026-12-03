@@ -24,14 +24,26 @@ internal class ControlCenterHooks(
     private val tr: (Context, String, String) -> String,
     private val readContext: (Any) -> Context?,
     private val applicationContext: () -> Context?,
+    private val showGlobalActions: () -> Unit = {},
 ) {
     private val controlCenterHeaderHeightHook by lazy { ControlCenterHeaderHeightHook(module) }
     private val controlCenterCarrierHook by lazy { ControlCenterCarrierHook(module) }
     private val controlCenterClockHook by lazy { ControlCenterClockHook(module) }
+    private val controlCenterTileSmoothingHook by lazy { ControlCenterTileSmoothingHook(module) }
     private val connectivity by lazy { ControlCenterConnectivityWidgetHook(module, tr, liquidGlass::setFolderOverlay, liquidGlass::onOpeningSettings) }
-    private val controlCenterTileLayoutHook by lazy { ControlCenterTileLayoutHook(module, connectivity::bindConnectivityCard) }
+    private val controlCenterTileLayoutHook by lazy {
+        ControlCenterTileLayoutHook(module) { card, qsController, spec, gridW, gridH ->
+            connectivity.bindConnectivityCard(card, qsController, spec, gridW, gridH)
+        }
+    }
     private val controlCenterFocusModeHook by lazy { ControlCenterFocusModeHook(module) }
     private val controlCenterMediaBigCoverHook by lazy { ControlCenterMediaBigCoverHook(module) }
+    private val controlCenterMultiPageHook by lazy {
+        ControlCenterMultiPageHook(module) { content, container ->
+            controlCenterMediaBigCoverHook.bindExternalDetailContent(content, container)
+        }
+    }
+    private val classicControlCenterHook by lazy { ClassicControlCenterHook(module, showGlobalActions) }
 
     fun onLiquidGlassPanelVisibility(
         controller: Any?, preferences: SharedPreferences, visible: Boolean, animatingOut: Boolean = false,
@@ -53,7 +65,11 @@ internal class ControlCenterHooks(
         controlCenterTileLayoutHook.install(classLoader, preferences)
         connectivity.install(classLoader, preferences)
         controlCenterFocusModeHook.install(classLoader, preferences)
+        ControlCenterOverlayBackRouter.install(module, classLoader)
+        controlCenterMultiPageHook.install(classLoader, preferences)
         controlCenterMediaBigCoverHook.install(classLoader, preferences)
+        classicControlCenterHook.install(classLoader, preferences)
+        controlCenterTileSmoothingHook.install(classLoader, preferences)
     }
 
     fun onHeaderClassLoaded(loadedClass: Class<*>, preferences: SharedPreferences) {
@@ -64,13 +80,18 @@ internal class ControlCenterHooks(
         controlCenterTileLayoutHook.onClassLoaded(loadedClass, preferences)
         connectivity.onClassLoaded(loadedClass, preferences)
         controlCenterFocusModeHook.onClassLoaded(loadedClass, preferences)
+        ControlCenterOverlayBackRouter.onClassLoaded(module, loadedClass)
+        controlCenterMultiPageHook.onClassLoaded(loadedClass, preferences)
         controlCenterMediaBigCoverHook.onClassLoaded(loadedClass, preferences)
+        classicControlCenterHook.onClassLoaded(loadedClass, preferences)
+        controlCenterTileSmoothingHook.onClassLoaded(loadedClass, preferences)
     }
 
     /** Clears the "force new control center" flag so the legacy shade comes back. */
     fun installOldControlCenterHook(loader: ClassLoader, prefs: SharedPreferences) {
         if (!ModuleSafetyRuntime.allows(SafetySection.CONTROL_CENTER)) return
-        if (!readSettingsAppScopePreferences(prefs).oldControlCenter) return
+        val classicUnlock = readClassicControlCenterSettings(prefs).let { it.enabled && it.unlockClassicInSystemUi }
+        if (!readSettingsAppScopePreferences(prefs).oldControlCenter && !classicUnlock) return
         listOf(
             "com.miui.systemui.controlcenter.data.repository.ControlCenterSettingsRepositoryImpl" to "forceUseControlCenter",
             "com.android.systemui.controlcenter.policy.ControlCenterControllerImpl" to "forceUseControlCenterPanel",
@@ -129,7 +150,7 @@ internal class ControlCenterHooks(
             val spec = chain.getArg(0) as? String
             if (spec == "custom_5G" ||
                 (spec == "custom_GMS" && prefs.getBoolean(KEY_CONTROL_CENTER_GMS_TILE_ENABLED, false)) ||
-                spec == CC_CONNECTIVITY_TILE_SPEC
+                isCcWidgetSpec(spec)
             ) {
                 injectPluginTile(chain.thisObject, loader, prefs, spec)
             }
@@ -171,7 +192,10 @@ internal class ControlCenterHooks(
                 val hostLoader = host.javaClass.classLoader ?: loader
                 if (prefs.getInt(KEY_CONTROL_CENTER_5G_TILE_MODE, 0) != 0 && !map.containsKey("custom_5G")) map["custom_5G"] = proxyTile(host, hostLoader, prefs, "custom_5G")
                 if (prefs.getBoolean(KEY_CONTROL_CENTER_GMS_TILE_ENABLED, false) && !map.containsKey("custom_GMS")) map["custom_GMS"] = proxyTile(host, hostLoader, prefs, "custom_GMS")
-                if (!map.containsKey(CC_CONNECTIVITY_TILE_SPEC) && isConnectivityWidgetConfigured(prefs)) map[CC_CONNECTIVITY_TILE_SPEC] = proxyTile(host, hostLoader, prefs, CC_CONNECTIVITY_TILE_SPEC)
+                val groupSpecs = readControlCenterTileGroupSettings(prefs).presets.map { "custom_${it.id}" }
+                for (spec in (listOf(CC_CONNECTIVITY_TILE_SPEC, CC_TILE_GROUP_SPEC) + groupSpecs).distinct()) {
+                    if (!map.containsKey(spec)) map[spec] = proxyTile(host, hostLoader, prefs, spec)
+                }
                 map
             }
             customPluginTileHookInstalled = true
@@ -188,15 +212,15 @@ internal class ControlCenterHooks(
         val map = invokeNoArgResult(pluginField.get(interactor), "getAllPluginTiles") as? MutableMap<Any?, Any?> ?: return@runCatching
         if (spec == "custom_5G" && !map.containsKey(spec)) map.values.firstOrNull()?.let { map[spec] = proxyTile(it, it.javaClass.classLoader ?: loader, prefs, spec) }
         if (spec == "custom_GMS" && !map.containsKey(spec)) map.values.firstOrNull()?.let { map[spec] = proxyTile(it, it.javaClass.classLoader ?: loader, prefs, spec) }
-        if (spec == CC_CONNECTIVITY_TILE_SPEC && !map.containsKey(spec)) map.values.firstOrNull()?.let { map[spec] = proxyTile(it, it.javaClass.classLoader ?: loader, prefs, spec) }
+        if (spec != null && isCcWidgetSpec(spec) && !map.containsKey(spec)) map.values.firstOrNull()?.let { map[spec] = proxyTile(it, it.javaClass.classLoader ?: loader, prefs, spec) }
     }
 
-    private fun isConnectivityWidgetConfigured(prefs: SharedPreferences): Boolean {
+    private fun isConnectivityWidgetConfigured(prefs: SharedPreferences, id: String): Boolean {
         val portrait = readCcTileLayoutSettings(prefs)
         if (!portrait.enabled) return false
-        if (portrait.tiles.any { it.connectivity }) return true
+        if (portrait.tiles.any { it.id == id }) return true
         val landscape = readCcTileLayoutLandscapeSettings(prefs)
-        return !landscape.adaptive && landscape.tiles.any { it.connectivity }
+        return !landscape.adaptive && landscape.tiles.any { it.id == id }
     }
 
     private fun proxyTile(host: Any, loader: ClassLoader, prefs: SharedPreferences, spec: String): Any {
@@ -204,6 +228,8 @@ internal class ControlCenterHooks(
         val context = readContext(host) ?: applicationContext() ?: error("tile context unavailable")
         val state = invokeNoArgResult(host, "getState")?.javaClass?.getDeclaredConstructor()?.apply { isAccessible = true }?.newInstance() ?: error("tile state unavailable")
         val callbacks = mutableListOf<Any>()
+        val connectivity = isCcWidgetSpec(spec)
+        val groupId = ccGroupIdForSpec(spec)
         var lastConfiguration: android.content.res.Configuration? = null
         var lastLabel: String? = null
         fun notifyState(callback: Any) {
@@ -213,7 +239,6 @@ internal class ControlCenterHooks(
             }
         }
         fun refresh(initialCallback: Any? = null) {
-            val connectivity = spec == CC_CONNECTIVITY_TILE_SPEC
             val gms = spec == "custom_GMS"
             val enabled = when {
                 connectivity -> false
@@ -221,6 +246,9 @@ internal class ControlCenterHooks(
                 else -> isUserFiveGEnabled(context)
             }
             val label = when {
+                groupId == CC_TILE_GROUP_ID -> tr(context, "cc_tile_tile_group", "组合")
+                groupId != null -> readControlCenterTileGroupSettings(prefs).presets.firstOrNull { it.id == groupId }?.name
+                    ?: tr(context, "cc_tile_tile_group", "组合")
                 connectivity -> tr(context, "cc_tile_connectivity", "快捷连接")
                 gms -> "Google 服务"
                 else -> "5G"
@@ -260,9 +288,11 @@ internal class ControlCenterHooks(
         refresh()
         return Proxy.newProxyInstance(iface.classLoader, arrayOf(iface)) { proxy, method, args -> when (method.name) {
             "getTileSpec" -> spec
-            "isAvailable" -> when (spec) {
-                CC_CONNECTIVITY_TILE_SPEC -> isConnectivityWidgetConfigured(prefs)
-                "custom_GMS" -> hasGms(context)
+            "isAvailable" -> when {
+                spec == CC_CONNECTIVITY_TILE_SPEC -> isConnectivityWidgetConfigured(prefs, "connectivity")
+                groupId != null -> readControlCenterTileGroupSettings(prefs).group(groupId) != null &&
+                    isConnectivityWidgetConfigured(prefs, groupId)
+                spec == "custom_GMS" -> hasGms(context)
                 else -> prefs.getInt(KEY_CONTROL_CENTER_5G_TILE_MODE, 0) != 0
             }
             "getState" -> state

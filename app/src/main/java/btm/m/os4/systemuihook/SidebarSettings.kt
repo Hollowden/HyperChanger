@@ -19,7 +19,9 @@ internal data class SidebarSettings(
 internal fun readSidebarSettings(p: SharedPreferences) = SidebarSettings(
     unifyCards = p.getBoolean(UNIFY, false),
     useGlobal = false,
-    glass = SoftGlassSlot.SIDEBAR.read(p).nativeSettings,
+    glass = SoftGlassSlot.SIDEBAR.read(p).nativeSettings.let {
+        if (isLiquidGlassEnabled(p)) it else it.copy(enabled = false)
+    },
 )
 
 /** Followers select parameter values independently of the SystemUI master switch. */

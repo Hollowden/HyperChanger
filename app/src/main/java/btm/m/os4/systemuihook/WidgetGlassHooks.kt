@@ -20,6 +20,7 @@ internal class WidgetGlassHooks(
     private val logTag: String,
 ) {
     private var installed = false
+    private val loggedApplied = java.util.concurrent.atomic.AtomicBoolean(false)
     private val recipes = Collections.synchronizedMap(WeakHashMap<View, SoftGlassRecipeCache>())
     private var widgetTypes: List<Class<*>> = emptyList()
     private var layerOwner: Field? = null
@@ -28,12 +29,16 @@ internal class WidgetGlassHooks(
     private val reflectedWrite = ThreadLocal<View>()
     private var global: SoftGlassRuntimeSettings? = null
     @Volatile private var settings = WidgetGlassSettings()
+    @Volatile private var androidGlass = false
+    @Volatile private var applyLogEnabled = true
     private var listener: SharedPreferences.OnSharedPreferenceChangeListener? = null
 
     fun install(loader: ClassLoader, preferences: SharedPreferences) {
         if (installed || !ModuleSafetyRuntime.allows(SafetySection.GLASS)) return
         val initial = readWidgetGlassSettings(preferences)
-        if (!initial.glass.enabled) return
+        androidGlass = readWidgetSettings(preferences).androidGlass
+        applyLogEnabled = preferences.getBoolean(KEY_LIQUID_GLASS_APPLY_LOG, true)
+        if (!initial.glass.enabled && !androidGlass) return
         widgetTypes = listOf(
             "com.miui.personalassistant.core.view.WidgetHostView",
             "com.miui.personalassistant.core.view.MaMlHostView",
@@ -47,10 +52,21 @@ internal class WidgetGlassHooks(
         settings = initial
         global = SoftGlassRuntimeSettings(preferences)
         listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == null || key == SoftGlassSlot.ASSISTANT_WIDGET.key || key.startsWith(ASSISTANT_WIDGET_GLASS_PREFIX)) settings = readWidgetGlassSettings(preferences)
+            if (key == null || key == SoftGlassSlot.ASSISTANT_WIDGET.key ||
+                key == KEY_LIQUID_GLASS_ENABLED || key == KEY_CLEAR_FROST_ENABLED ||
+                key.startsWith(ASSISTANT_WIDGET_GLASS_PREFIX)) {
+                settings = readWidgetGlassSettings(preferences)
+            }
+            if (key == null || key == KEY_WIDGET_GLASS) {
+                androidGlass = readWidgetSettings(preferences).androidGlass
+            }
+            if (key == null || key == KEY_LIQUID_GLASS_APPLY_LOG) {
+                applyLogEnabled = preferences.getBoolean(KEY_LIQUID_GLASS_APPLY_LOG, true)
+            }
         }.also(preferences::registerOnSharedPreferenceChangeListener)
         installMamlWriter(loader)
         installWidgetSampling(loader)
+        installDirectHostAttachHooks()
         runCatching {
             hookDeoptimized(View::class.java.getMethod("setMiGlass", FloatArray::class.java))
                 .setExceptionMode(ExceptionMode.PROTECTIVE).setId("widget-glass:assistant:recipe").intercept { chain ->
@@ -58,6 +74,7 @@ internal class WidgetGlassHooks(
                     val input = chain.getArg(0) as? FloatArray ?: return@intercept chain.proceed()
                     val local = settings
                     if (reflectedWrite.get() === view || !local.glass.enabled || !isWidgetSurface(view) || !hasSoftGlassRecipe(input)) return@intercept chain.proceed()
+                    attachLocalLiquidGlassIfHostCard(view, local)
                     chain.proceedWith(view, arrayOf(tuneRecipe(view, input, local)))
                 }
         }.onFailure { log("Personal Assistant widget glass API unavailable", it) }
@@ -104,18 +121,75 @@ internal class WidgetGlassHooks(
             hookDeoptimized(helper).setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("widget-glass:assistant:sampling").intercept { chain ->
                     val view = chain.getArg(0) as? View
-                    if (settings.glass.enabled && view != null && widgetTypes.any { it.isInstance(view) } && observer.isInstance(view)) {
+                    val androidHost = view != null && view.javaClass.name == "com.miui.personalassistant.core.view.WidgetHostView"
+                    if ((settings.glass.enabled || (androidGlass && androidHost)) && view != null && widgetTypes.any { it.isInstance(view) } && observer.isInstance(view)) {
                         // MAML can own GlassConfig while supportBackgroundBlur is
                         // false. Its native helper only forwards to existing configs.
                         val eligible = runCatching {
                             needsBackground.invoke(view) == true && isContainer.invoke(view) == false &&
                                 (maml.isInstance(view) || supportsBackground.invoke(view) == true)
                         }.getOrDefault(false)
-                        if (eligible) view.setTag(registeredTag, true)
+                        if (eligible) {
+                            view.setTag(registeredTag, true)
+                            attachLocalLiquidGlassIfHostCard(view, settings)
+                        }
                     }
                     chain.proceed()
                 }
         }.onFailure { log("Personal Assistant widget glass sampling unavailable", it) }
+    }
+
+    private fun installDirectHostAttachHooks() {
+        runCatching {
+            val attach = View::class.java.getDeclaredMethod("onAttachedToWindow")
+            hookDeoptimized(attach).setExceptionMode(ExceptionMode.PROTECTIVE)
+                .setId("widget-glass:assistant:host-attach").intercept { chain ->
+                    val res = chain.proceed()
+                    val view = chain.thisObject as? View ?: return@intercept res
+                    val local = settings
+                    if (local.glass.enabled && view.javaClass.name != "com.miui.personalassistant.core.blur.BlurPresentDrawView" &&
+                        widgetTypes.any { it.isInstance(view) }
+                    ) {
+                        view.post { attachLocalLiquidGlassIfHostCard(view, settings) }
+                    }
+                    res
+                }
+        }.onFailure { log("Personal Assistant direct widget attach hook unavailable", it) }
+    }
+
+    private fun attachLocalLiquidGlassIfHostCard(view: View, local: WidgetGlassSettings) {
+        val name = view.javaClass.name
+        if (name == "com.miui.personalassistant.core.blur.BlurPresentDrawView") return
+        if (!local.glass.enabled) {
+            PortalGlassMaterial.clear(view)
+            return
+        }
+        if (widgetTypes.any { it.isInstance(view) } && view.isAttachedToWindow) {
+            val previous = reflectedWrite.get()
+            reflectedWrite.set(view)
+            try {
+                runCatching {
+                    runCatching {
+                        View::class.java.getMethod("setPassWindowBlurEnabled", Boolean::class.javaPrimitiveType)
+                            .invoke(view, true)
+                    }
+                    View::class.java.getMethod("setMiBackgroundBlurMode", Int::class.javaPrimitiveType)
+                        .invoke(view, 1)
+                    val glass = resolveWidgetGlass(local, global?.settings ?: SoftGlassSettings())
+                    PortalGlassMaterial.apply(view, glass)
+                    if (applyLogEnabled && loggedApplied.compareAndSet(false, true)) {
+                        HookModuleLogger.log(
+                            module,
+                            ModuleLog.INFO,
+                            logTag,
+                            "Applied Personal Assistant native liquid glass to ${view.javaClass.simpleName} (style=${glass.fixedStyle?.id})",
+                        )
+                    }
+                }.onFailure { log("Personal Assistant native widget glass apply failed", it) }
+            } finally {
+                if (previous == null) reflectedWrite.remove() else reflectedWrite.set(previous)
+            }
+        }
     }
 
     /** MAML owns its layer material independently of WidgetBackgroundBlurManager.

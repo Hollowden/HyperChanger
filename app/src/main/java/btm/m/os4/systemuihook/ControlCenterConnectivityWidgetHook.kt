@@ -69,6 +69,9 @@ internal class ControlCenterConnectivityWidgetHook(
     private val connectionReader by lazy { java.util.concurrent.Executors.newSingleThreadExecutor() }
     private var preferenceListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
     @Volatile private var widgetSettings = ControlCenterConnectivityWidgetSettings()
+    @Volatile private var groupSettings = ControlCenterTileGroupSettings()
+    private var groupPreferences: SharedPreferences? = null
+    private val groupsById by lazy { ccTileGroupCatalog.associateBy { it.id } }
     // 追踪由快捷连接组合卡片发起的原生二级详情会话，仅在返回动画查找来源视图期间生效。
     private var activeDetailSpec: String? = null
     private var activeDetailRecord: WeakReference<Any>? = null
@@ -103,7 +106,7 @@ internal class ControlCenterConnectivityWidgetHook(
         ),
         CELL(
             listOf("cell"),
-            false,
+            true,
             listOf("quick_settings_cellular_detail_title", "mobile_data"),
             "移动数据",
         ),
@@ -125,6 +128,9 @@ internal class ControlCenterConnectivityWidgetHook(
             listOf("quick_settings_nfc_label"),
             "NFC",
         ),
+        EXTRA_2(emptyList(), false, emptyList(), ""),
+        EXTRA_3(emptyList(), false, emptyList(), ""),
+        EXTRA_4(emptyList(), false, emptyList(), ""),
     }
 
     private class CircleSlotViews(
@@ -140,6 +146,7 @@ internal class ControlCenterConnectivityWidgetHook(
         val icon: ImageView,
         val title: TextView,
         val status: TextView,
+        val container: FrameLayout,
         var lastIconKey: Any? = null,
         var lastStateInt: Int = Int.MIN_VALUE,
         var lastTint: Int = 0,
@@ -159,12 +166,19 @@ internal class ControlCenterConnectivityWidgetHook(
 
     private class ConnectivityCardState {
         var isConnectivityCard: Boolean = false
+        var groupId: String? = null
+        val isGroupCard get() = groupId != null
+        var boundGroup: CcTileGroup? = null
+        var gridW: Int = 2
+        var gridH: Int = 2
+        val attemptedGroupSlots = mutableSetOf<SlotKind>()
         var widgetApplied: Boolean = false
         var attachedToWindow: Boolean = false
         var nativeRecord: Any? = null
         var widgetRoot: FrameLayout? = null
         var miniCluster: FrameLayout? = null
         val collapsedSlots = HashMap<SlotKind, CircleSlotViews>()
+        val placeholderCircles = mutableListOf<View>()
         val bindings = HashMap<SlotKind, BoundTileEntry>()
         val listeningToken = Any()
     }
@@ -217,22 +231,44 @@ internal class ControlCenterConnectivityWidgetHook(
 
     private fun syncPreferenceState(preferences: SharedPreferences) {
         glassPreferences = preferences
+        groupPreferences = preferences
         widgetSettings = readControlCenterConnectivityWidgetSettings(preferences)
+        groupSettings = readControlCenterTileGroupSettings(preferences)
         if (preferenceListener != null) return
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            val availabilityChanged = key == null || key == KEY_CONTROL_CENTER_5G_TILE_MODE ||
+                key == KEY_CONTROL_CENTER_GMS_TILE_ENABLED
+            if (key == KEY_CC_TILE_GROUP || availabilityChanged) {
+                val settings = readControlCenterTileGroupSettings(preferences)
+                if (settings != groupSettings || availabilityChanged) {
+                    groupSettings = settings
+                    mainHandler.post {
+                        cardStates.entries.toList().forEach { (card, state) ->
+                            if (!state.isGroupCard || !state.attachedToWindow) return@forEach
+                            if (!availabilityChanged && state.boundGroup == groupSettings.group(state.groupId)) return@forEach
+                            if (activeOverlay?.cardRef?.get() === card) dismissExpandedOverlay(immediate = true)
+                            if (availabilityChanged) detachTileBindings(state)
+                            ensureTileBindings(card, state)
+                            refreshAllSlots(card, state)
+                            layoutConnectivityWidget(card, state)
+                            card.requestLayout()
+                            card.invalidate()
+                        }
+                    }
+                }
+            }
             if (key == null || key == KEY_CC_CONNECTIVITY_LARGE_SLOTS) {
                 widgetSettings = readControlCenterConnectivityWidgetSettings(preferences)
                 mainHandler.post {
                     cardStates.entries.toList().forEach { (card, state) ->
-                        if (state.isConnectivityCard) {
-                            if (key == null || key == KEY_CC_CONNECTIVITY_LARGE_SLOTS) {
-                                state.widgetRoot?.let { (it.parent as? ViewGroup)?.removeView(it) }
-                                state.widgetRoot = null
-                                state.miniCluster = null
-                                state.collapsedSlots.clear()
-                                state.widgetApplied = false
-                                syncCardAppearance(card, state)
-                            }
+                        if (state.isConnectivityCard && !state.isGroupCard) {
+                            state.widgetRoot?.let { (it.parent as? ViewGroup)?.removeView(it) }
+                            state.widgetRoot = null
+                            state.miniCluster = null
+                            state.collapsedSlots.clear()
+                            state.placeholderCircles.clear()
+                            state.widgetApplied = false
+                            syncCardAppearance(card, state)
                             card.invalidate()
                         }
                     }
@@ -435,14 +471,36 @@ internal class ControlCenterConnectivityWidgetHook(
         }
     }
 
-    fun bindConnectivityCard(card: ViewGroup, qsController: Any?) {
+    fun bindConnectivityCard(
+        card: ViewGroup,
+        qsController: Any?,
+        spec: String = CC_CONNECTIVITY_TILE_SPEC,
+        gridW: Int = 2,
+        gridH: Int = 2,
+    ) {
         if (qsController != null) {
             captureQsController(qsController)
         }
         installCardHooks(card.javaClass)
         val cardState = cardStates.getOrPut(card) { ConnectivityCardState() }
-        cardState.isConnectivityCard = true
+        cardState.gridW = gridW.coerceIn(1, 4)
+        cardState.gridH = gridH.coerceIn(1, 2)
+        setCardSpec(card, cardState, spec)
         syncCardAppearance(card, cardState)
+        if (card.width > 0 && card.height > 0) {
+            layoutConnectivityWidget(card, cardState)
+        }
+    }
+
+    private fun setCardSpec(card: ViewGroup, state: ConnectivityCardState, spec: String) {
+        val groupId = ccGroupIdForSpec(spec)
+        if (state.groupId != groupId && state.isConnectivityCard && isCcWidgetSpec(spec)) {
+            if (activeOverlay?.cardRef?.get() === card) dismissExpandedOverlay(immediate = true)
+            detachTileBindings(state)
+            state.widgetApplied = false
+        }
+        state.groupId = groupId
+        state.isConnectivityCard = isCcWidgetSpec(spec)
     }
 
     private fun installCardHooks(clazz: Class<*>) {
@@ -461,7 +519,7 @@ internal class ControlCenterConnectivityWidgetHook(
                         if (spec != null) {
                             val cardState = cardStates.getOrPut(card) { ConnectivityCardState() }
                             cardState.nativeRecord = record
-                            cardState.isConnectivityCard = spec == CC_CONNECTIVITY_TILE_SPEC
+                            setCardSpec(card, cardState, spec)
                             syncCardAppearance(card, cardState)
                         }
                         result
@@ -479,7 +537,7 @@ internal class ControlCenterConnectivityWidgetHook(
                         val spec = field(stateObj, "spec") as? String
                         val cardState = cardStates.getOrPut(card) { ConnectivityCardState() }
                         if (spec != null) {
-                            cardState.isConnectivityCard = spec == CC_CONNECTIVITY_TILE_SPEC
+                            setCardSpec(card, cardState, spec)
                         }
                         syncCardAppearance(card, cardState)
                         result
@@ -676,7 +734,7 @@ internal class ControlCenterConnectivityWidgetHook(
             isClickable = true
             isFocusable = true
             setOnClickListener {
-                // Consume empty-gap taps without triggering the underlying placeholder tile.
+                if (state.isGroupCard) showExpandedOverlay(card, state)
             }
             setOnLongClickListener {
                 performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
@@ -685,7 +743,7 @@ internal class ControlCenterConnectivityWidgetHook(
             }
         }
 
-        fun makeCircle(kind: SlotKind, interactiveDirectToggle: Boolean): CircleSlotViews {
+        fun makeCircle(kind: SlotKind): CircleSlotViews {
             val circle = FrameLayout(context).apply {
                 clipToOutline = true
                 outlineProvider = OVAL_OUTLINE_PROVIDER
@@ -693,29 +751,28 @@ internal class ControlCenterConnectivityWidgetHook(
                     shape = GradientDrawable.OVAL
                     setColor(0x2EFFFFFF)
                 }
-                if (interactiveDirectToggle) {
-                    isClickable = true
-                    isFocusable = true
-                    setOnTouchListener { v, event ->
-                        when (event.actionMasked) {
-                            MotionEvent.ACTION_DOWN -> v.animate().scaleX(0.91f).scaleY(0.91f).setDuration(80L).start()
-                            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
-                                v.animate().scaleX(1f).scaleY(1f).setDuration(130L).start()
-                        }
+                setOnTouchListener { v, event ->
+                    when (event.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> v.animate().scaleX(0.91f).scaleY(0.91f).setDuration(80L).start()
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                            v.animate().scaleX(1f).scaleY(1f).setDuration(130L).start()
+                    }
+                    false
+                }
+                setOnClickListener {
+                    it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    invokeSlotClick(card, state, kind)
+                }
+                setOnLongClickListener {
+                    it.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                    val handled = if (it.parent !== state.miniCluster) {
+                        showNativeDetail(card, state, kind) ||
+                            (state.boundGroup != null && invokeSlotLongClick(state, kind))
+                    } else {
                         false
                     }
-                    setOnClickListener {
-                        it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                        invokeSlotClick(card, state, kind)
-                    }
-                    setOnLongClickListener {
-                        it.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                        if (!showNativeDetail(card, state, kind)) showExpandedOverlay(card, state)
-                        true
-                    }
-                } else {
-                    isClickable = false
-                    isFocusable = false
+                    if (!handled) showExpandedOverlay(card, state)
+                    true
                 }
             }
             val icon = ImageView(context).apply {
@@ -725,9 +782,6 @@ internal class ControlCenterConnectivityWidgetHook(
             circle.addView(icon, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER))
             return CircleSlotViews(circle, icon).also { state.collapsedSlots[kind] = it }
         }
-
-        val largeKinds = widgetSettings.largeSlots.map(SlotKind::valueOf)
-        val largeViews = largeKinds.map { makeCircle(it, interactiveDirectToggle = true) }
 
         val miniCluster = FrameLayout(context).apply {
             contentDescription = tr(context, "cc_open_connections", "展开快捷连接")
@@ -753,10 +807,20 @@ internal class ControlCenterConnectivityWidgetHook(
                 true
             }
         }
-        SlotKind.entries.filter { it !in largeKinds }.forEach { kind ->
-            miniCluster.addView(makeCircle(kind, interactiveDirectToggle = false).circle)
+        val largeKinds = if (state.isGroupCard) {
+            SlotKind.entries.take(CC_TILE_GROUP_DIRECT_COUNT)
+        } else {
+            widgetSettings.largeSlots.map(SlotKind::valueOf)
         }
-        largeViews.forEach { root.addView(it.circle) }
+        SlotKind.entries.forEach { kind ->
+            val views = makeCircle(kind)
+            if (kind in largeKinds) {
+                root.addView(views.circle)
+            } else {
+                if (kind.ordinal >= 7) views.circle.visibility = View.GONE
+                miniCluster.addView(views.circle)
+            }
+        }
         root.addView(miniCluster)
 
         host.addView(root, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -785,7 +849,8 @@ internal class ControlCenterConnectivityWidgetHook(
 
         val side = minOf(w, h)
         val pad = (side * CcConnectionAppearance.inset).roundToInt()
-        val gap = (side * CcConnectionAppearance.gap).roundToInt()
+        val group = state.boundGroup
+        val gap = (side * (group?.gapPercent?.div(100f) ?: CcConnectionAppearance.gap)).roundToInt()
         val quad = ((side - 2 * pad - gap) / 2f).roundToInt().coerceAtLeast(1)
         val originX = (w - side) / 2 + pad
         val originY = (h - side) / 2 + pad
@@ -813,7 +878,129 @@ internal class ControlCenterConnectivityWidgetHook(
             views.icon.layout(inset, inset, inset + iconSize, inset + iconSize)
         }
 
+        fun ensureParent(view: View, targetParent: ViewGroup) {
+            if (view.parent !== targetParent) {
+                (view.parent as? ViewGroup)?.removeView(view)
+                targetParent.addView(view)
+            }
+        }
+
+        fun ensurePlaceholder(index: Int): View {
+            while (state.placeholderCircles.size <= index) {
+                val placeholder = View(root.context).apply {
+                    clipToOutline = true
+                    outlineProvider = OVAL_OUTLINE_PROVIDER
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(0x18FFFFFF)
+                    }
+                    isClickable = false
+                    isFocusable = false
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }
+                state.placeholderCircles.add(placeholder)
+            }
+            return state.placeholderCircles[index]
+        }
+
+        if (group != null) {
+            val layout = ccGroupLayout(
+                w.toFloat(), h.toFloat(), group.gapPercent, state.gridW, state.gridH, group.hideMiniCluster,
+            )
+            val cluster = layout.cluster
+            var cx = 0
+            var cy = 0
+            if (cluster != null) {
+                miniCluster.visibility = View.VISIBLE
+                val clusterLeft = if (rtl) w - cluster.x - cluster.width else cluster.x
+                val clusterW = cluster.width.roundToInt().coerceAtLeast(1)
+                val clusterH = cluster.height.roundToInt().coerceAtLeast(1)
+                miniCluster.measure(
+                    View.MeasureSpec.makeMeasureSpec(clusterW, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(clusterH, View.MeasureSpec.EXACTLY),
+                )
+                cx = clusterLeft.roundToInt()
+                cy = cluster.y.roundToInt()
+                miniCluster.layout(cx, cy, cx + clusterW, cy + clusterH)
+            } else {
+                miniCluster.visibility = View.GONE
+            }
+
+            val placementBySlot = HashMap<Int, CcGroupSlotPlacement>(layout.placements.size)
+            val placeholders = mutableListOf<CcGroupSlotPlacement>()
+            layout.placements.forEach { placement ->
+                if (placement.slotIndex >= 0) placementBySlot[placement.slotIndex] = placement
+                else placeholders.add(placement)
+            }
+
+            SlotKind.entries.forEach { kind ->
+                val views = state.collapsedSlots[kind] ?: return@forEach
+                val placement = placementBySlot[kind.ordinal]
+                if (placement == null) {
+                    views.circle.visibility = View.GONE
+                    return@forEach
+                }
+                val targetParent = if (placement.inCluster) miniCluster else root
+                val reparented = views.circle.parent !== targetParent
+                ensureParent(views.circle, targetParent)
+                val hasTile = groupTile(state, kind) != null
+                views.circle.visibility = if (hasTile) View.VISIBLE else View.INVISIBLE
+                if (reparented || !hasTile) {
+                    val entry = state.bindings[kind]
+                    val stateInt = (field(entry?.lastState, "state") as? Int) ?: 0
+                    val direct = !placement.inCluster
+                    val canToggle = hasTile && direct && entry != null && stateInt != 0
+                    views.circle.isClickable = canToggle
+                    views.circle.isLongClickable = canToggle
+                    views.circle.isFocusable = canToggle
+                }
+                val x = if (rtl) w - placement.x - placement.size else placement.x
+                layoutCircle(
+                    views,
+                    x.roundToInt() - if (placement.inCluster) cx else 0,
+                    placement.y.roundToInt() - if (placement.inCluster) cy else 0,
+                    placement.size.roundToInt().coerceAtLeast(1),
+                    group.iconPercent / 100f + if (placement.compact) .06f else 0f,
+                )
+            }
+
+            placeholders.forEachIndexed { idx, placement ->
+                val placeholder = ensurePlaceholder(idx)
+                val targetParent = if (placement.inCluster) miniCluster else root
+                ensureParent(placeholder, targetParent)
+                placeholder.visibility = View.VISIBLE
+                val sizePx = placement.size.roundToInt().coerceAtLeast(1)
+                val x = if (rtl) w - placement.x - placement.size else placement.x
+                val px = x.roundToInt() - if (placement.inCluster) cx else 0
+                val py = placement.y.roundToInt() - if (placement.inCluster) cy else 0
+                placeholder.measure(
+                    View.MeasureSpec.makeMeasureSpec(sizePx, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(sizePx, View.MeasureSpec.EXACTLY),
+                )
+                placeholder.layout(px, py, px + sizePx, py + sizePx)
+            }
+            for (idx in placeholders.size until state.placeholderCircles.size) {
+                state.placeholderCircles[idx].visibility = View.GONE
+            }
+            return
+        }
+
+        state.placeholderCircles.forEach { it.visibility = View.GONE }
+        miniCluster.visibility = View.VISIBLE
         val largeKinds = widgetSettings.largeSlots.map(SlotKind::valueOf)
+        SlotKind.entries.forEach { kind ->
+            val views = state.collapsedSlots[kind] ?: return@forEach
+            if (kind.ordinal >= 7) {
+                views.circle.visibility = View.GONE
+                return@forEach
+            }
+            val inLarge = kind in largeKinds
+            ensureParent(views.circle, if (inLarge) root else miniCluster)
+            views.circle.visibility = View.VISIBLE
+            views.circle.isClickable = inLarge
+            views.circle.isLongClickable = inLarge
+            views.circle.isFocusable = inLarge
+        }
         largeKinds.forEachIndexed { index, kind ->
             layoutCircle(state.collapsedSlots[kind], colX(index % 2),
                 originY + index / 2 * (quad + gap), quad, CcConnectionAppearance.largeGlyph)
@@ -831,7 +1018,7 @@ internal class ControlCenterConnectivityWidgetHook(
         val miniSize = ((quad - miniGap) / 2f).roundToInt().coerceAtLeast(1)
         fun miniColX(col: Int): Int = if (rtl) (1 - col) * (miniSize + miniGap) else col * (miniSize + miniGap)
 
-        SlotKind.entries.filter { it !in largeKinds }.forEachIndexed { index, kind ->
+        SlotKind.entries.take(7).filter { it !in largeKinds }.forEachIndexed { index, kind ->
             layoutCircle(state.collapsedSlots[kind], miniColX(index % 2),
                 index / 2 * (miniSize + miniGap), miniSize, CcConnectionAppearance.miniGlyph)
         }
@@ -839,8 +1026,41 @@ internal class ControlCenterConnectivityWidgetHook(
 
     // --- Live SystemUI QSTile Resolution & Real-Time State Sync ---
 
+    private fun groupTile(state: ConnectivityCardState, slot: SlotKind): CcCatalogTile? =
+        state.boundGroup?.slots?.get(slot.ordinal)?.let(groupsById::get)
+
+    private fun effectiveSlotKind(state: ConnectivityCardState, kind: SlotKind): SlotKind {
+        val group = state.boundGroup ?: return kind
+        return when (groupTile(state, kind)?.id) {
+            "airplane" -> SlotKind.AIRPLANE
+            "misharetile" -> SlotKind.MISHARE
+            "wlan" -> SlotKind.WIFI
+            "data" -> SlotKind.CELL
+            "bt" -> SlotKind.BLUETOOTH
+            "hotspot" -> SlotKind.HOTSPOT
+            else -> SlotKind.EXTRA
+        }
+    }
+
+    private fun groupCandidates(tile: CcCatalogTile, card: ViewGroup): List<String> {
+        val prefs = groupPreferences ?: return emptyList()
+        return when (tile.id) {
+            "misharetile" -> SlotKind.MISHARE.candidates
+            "custom_5G" -> if (prefs.getInt(KEY_CONTROL_CENTER_5G_TILE_MODE, 0) != 0) listOfNotNull(tile.spec) else emptyList()
+            "custom_GMS" -> if (prefs.getBoolean(KEY_CONTROL_CENTER_GMS_TILE_ENABLED, false)) listOfNotNull(tile.spec) else emptyList()
+            else -> listOfNotNull(tile.spec ?: CcTileCatalog.serviceBindings(resolveSystemUiContext(card, null))[tile.id]?.first)
+        }
+    }
+
     private fun ensureTileBindings(card: ViewGroup, state: ConnectivityCardState) {
-        if (state.bindings.size == SlotKind.entries.size) return
+        val group = groupSettings.group(state.groupId)
+        if (state.boundGroup?.slots != group?.slots) {
+            detachTileBindings(state)
+        }
+        state.boundGroup = group
+        if (state.isGroupCard && group == null) return
+        if (group == null && state.bindings.size == 7) return
+        if (group != null && (!state.attachedToWindow || state.attemptedGroupSlots.size == CC_TILE_GROUP_SLOT_COUNT)) return
         val controller = qsControllerRef?.get() ?: return
         val pluginLoader = card.javaClass.classLoader ?: return
 
@@ -859,7 +1079,13 @@ internal class ControlCenterConnectivityWidgetHook(
 
         SlotKind.entries.forEach { kind ->
             if (state.bindings.containsKey(kind)) return@forEach
-            val resolved = resolveTile(controller, getTileMethod, createTileMethod, hostTileMap, kind.candidates) ?: return@forEach
+            if (group == null && kind.ordinal >= 7) return@forEach
+            val candidates = if (group == null) kind.candidates else {
+                if (!state.attemptedGroupSlots.add(kind)) return@forEach
+                val tile = groupTile(state, kind) ?: return@forEach
+                groupCandidates(tile, card)
+            }
+            val resolved = resolveTile(controller, getTileMethod, createTileMethod, hostTileMap, candidates) ?: return@forEach
             val (spec, tile, owned) = resolved
             val entry = BoundTileEntry(
                 kind = kind,
@@ -1016,6 +1242,7 @@ internal class ControlCenterConnectivityWidgetHook(
             }
         }
         state.bindings.clear()
+        state.attemptedGroupSlots.clear()
     }
 
     private fun readTileState(tile: Any): Any? = runCatching { call(tile, "getState") }.getOrNull()
@@ -1036,7 +1263,8 @@ internal class ControlCenterConnectivityWidgetHook(
     }
 
     private fun showNativeDetail(card: ViewGroup, state: ConnectivityCardState, kind: SlotKind): Boolean {
-        if (kind !in setOf(SlotKind.WIFI, SlotKind.BLUETOOTH, SlotKind.CELL)) return false
+        val effectiveKind = effectiveSlotKind(state, kind)
+        if (effectiveKind !in setOf(SlotKind.WIFI, SlotKind.BLUETOOTH, SlotKind.CELL)) return false
         val entry = state.bindings[kind] ?: return false
         val controller = qsControllerRef?.get() ?: return false
         return runCatching {
@@ -1157,32 +1385,51 @@ internal class ControlCenterConnectivityWidgetHook(
         val active = stateInt == 2
         val unavailable = stateInt == 0
 
-        val circleColor = CcConnectionAppearance.face(kind.name, stateInt)
-        val iconTint = CcConnectionAppearance.ink(kind.name, stateInt)
+        val group = state.boundGroup
+        val groupTile = groupTile(state, kind)
+        val displayKind = effectiveSlotKind(state, kind)
+        val circleColor = if (group != null && active) {
+            group.activeColors[kind.ordinal] ?: CcConnectionAppearance.face(displayKind.name, stateInt)
+        } else {
+            CcConnectionAppearance.face(displayKind.name, stateInt)
+        }
+        val iconTint = CcConnectionAppearance.ink(displayKind.name, stateInt)
 
         // 1. Update collapsed 2x2 circle
         state.collapsedSlots[kind]?.let { views ->
+            if (group != null && groupTile == null) {
+                views.circle.visibility = View.INVISIBLE
+                views.circle.isClickable = false
+                views.circle.isLongClickable = false
+                views.circle.isFocusable = false
+                return@let
+            }
             val bg = (views.circle.background as? GradientDrawable) ?: GradientDrawable().also {
                 it.shape = GradientDrawable.OVAL
                 views.circle.background = it
             }
             bg.setColor(circleColor)
             val iconObj = resolveTileIconObject(tileState)
-            val stableMiShare = kind == SlotKind.MISHARE &&
+            val stableMiShare = displayKind == SlotKind.MISHARE &&
                 views.lastStateInt == stateInt &&
                 views.lastTint == iconTint &&
                 views.icon.drawable != null
             val sameIcon = (iconObj != null && iconObj == views.lastIconKey && views.lastStateInt == stateInt && views.lastTint == iconTint && views.icon.drawable != null)
             if (!stableMiShare && !sameIcon) {
-                bindThemedTileIcon(views.icon, card, entry?.tile, iconObj, iconTint, kind, active)
+                bindThemedTileIcon(views.icon, card, entry?.tile, iconObj, iconTint, displayKind, active)
                 views.lastIconKey = iconObj
                 views.lastStateInt = stateInt
                 views.lastTint = iconTint
             }
-            views.circle.contentDescription = resolveLocalizedTitleAndStatus(sysContext, card.context, kind, tileState, stateInt)
-                .let { (title, status) -> "$title, $status" }
-            views.circle.isEnabled = entry != null && !unavailable
             views.circle.alpha = if (entry != null) 1f else 0.45f
+            val direct = views.circle.parent !== state.miniCluster
+            val canToggle = direct && (!state.isGroupCard || (entry != null && !unavailable))
+            views.circle.isClickable = canToggle
+            views.circle.isLongClickable = canToggle
+            views.circle.isFocusable = canToggle
+            views.circle.isEnabled = entry != null && !unavailable
+            views.circle.contentDescription = resolveLocalizedTitleAndStatus(sysContext, card.context, displayKind, tileState, stateInt, groupTile)
+                .let { (title, status) -> "$title, $status" }
         }
 
         // 2. Update expanded overlay card if currently open for this card
@@ -1195,20 +1442,26 @@ internal class ControlCenterConnectivityWidgetHook(
                 }
                 bg.setColor(circleColor)
                 val iconObj = resolveTileIconObject(tileState)
-                val stableMiShare = kind == SlotKind.MISHARE &&
+                val stableMiShare = displayKind == SlotKind.MISHARE &&
                     views.lastStateInt == stateInt &&
                     views.lastTint == iconTint &&
                     views.icon.drawable != null
                 val sameIcon = (iconObj != null && iconObj == views.lastIconKey && views.lastStateInt == stateInt && views.lastTint == iconTint && views.icon.drawable != null)
                 if (!stableMiShare && !sameIcon) {
-                    bindThemedTileIcon(views.icon, card, entry?.tile, iconObj, iconTint, kind, active)
+                    bindThemedTileIcon(views.icon, card, entry?.tile, iconObj, iconTint, displayKind, active)
                     views.lastIconKey = iconObj
                     views.lastStateInt = stateInt
                     views.lastTint = iconTint
                 }
-                val (title, status) = resolveLocalizedTitleAndStatus(sysContext, card.context, kind, tileState, stateInt)
+                val (title, status) = resolveLocalizedTitleAndStatus(sysContext, card.context, displayKind, tileState, stateInt, groupTile)
                 views.title.text = title
                 views.status.text = status
+                views.status.visibility = if (group?.showStatus == false) View.GONE else View.VISIBLE
+                if (group != null) {
+                    val enabled = entry != null && !unavailable
+                    views.circle.alpha = if (enabled) 1f else 0.45f
+                    views.container.isEnabled = enabled
+                }
             }
         }
     }
@@ -1336,11 +1589,13 @@ internal class ControlCenterConnectivityWidgetHook(
         kind: SlotKind,
         tileState: Any?,
         stateInt: Int,
+        groupTile: CcCatalogTile? = null,
     ): Pair<String, String> {
         val rawLabel = (field(tileState, "label") as? CharSequence)?.toString()?.trim().orEmpty()
         val rawSecondary = (field(tileState, "secondaryLabel") as? CharSequence)?.toString()?.trim().orEmpty()
 
-        val defaultTitle = lookupSystemString(sysContext, pluginContext, kind.fallbackResNames)
+        val defaultTitle = groupTile?.let { tr(sysContext, "cc_tile_${it.id}", it.zh) }
+            ?: lookupSystemString(sysContext, pluginContext, kind.fallbackResNames)
             ?: tr(sysContext, "cc_connection_${kind.name.lowercase()}", kind.fallbackZh)
 
         val onText = lookupSystemString(
@@ -1367,6 +1622,7 @@ internal class ControlCenterConnectivityWidgetHook(
 
         val title = rawLabel.ifBlank { defaultTitle }
         val status = when {
+            stateInt == 0 && groupTile != null -> tr(sysContext, "cc_tile_group_unavailable", "不可用")
             rawSecondary.isNotBlank() -> rawSecondary
             else -> baseStatus
         }
@@ -1522,6 +1778,20 @@ internal class ControlCenterConnectivityWidgetHook(
             clipToPadding = false
         }
 
+        if (cardState.boundGroup != null) {
+            addGroupOverlayRows(
+                card = card,
+                cardState = cardState,
+                pluginLoader = pluginLoader,
+                useNativeMaterial = useNativeMaterial,
+                stack = stack,
+                totalWidth = totalWidth,
+                halfWidth = halfWidth,
+                pillHeight = pillHeight,
+                rowGap = rowGap,
+                expandedSlots = expandedSlots,
+            )
+        } else {
         // Row 1: Full-width Airplane Mode pill
         val airplanePill = buildExpandedPillCard(
             card = card,
@@ -1561,6 +1831,7 @@ internal class ControlCenterConnectivityWidgetHook(
         row2.addView(wifiCard, LinearLayout.LayoutParams(halfWidth, squareHeight))
         row2.addView(mishareCard, LinearLayout.LayoutParams(halfWidth, squareHeight).apply { marginStart = colGap })
         stack.addView(row2, LinearLayout.LayoutParams(totalWidth, squareHeight).apply { topMargin = rowGap })
+        updateBlurEnhanceClip(pluginLoader, row2, false)
 
         // Row 3: 2-column square cards — Cellular Data + Bluetooth
         val row3 = LinearLayout(context).apply {
@@ -1589,6 +1860,7 @@ internal class ControlCenterConnectivityWidgetHook(
         row3.addView(cellCard, LinearLayout.LayoutParams(halfWidth, squareHeight))
         row3.addView(btCard, LinearLayout.LayoutParams(halfWidth, squareHeight).apply { marginStart = colGap })
         stack.addView(row3, LinearLayout.LayoutParams(totalWidth, squareHeight).apply { topMargin = rowGap })
+        updateBlurEnhanceClip(pluginLoader, row3, false)
 
         // Row 4: Full-width Personal Hotspot pill
         val hotspotPill = buildExpandedPillCard(
@@ -1615,6 +1887,7 @@ internal class ControlCenterConnectivityWidgetHook(
             )
             stack.addView(extraPill, LinearLayout.LayoutParams(totalWidth, pillHeight).apply { topMargin = rowGap })
         }
+        }
 
         scrollView.addView(
             stack,
@@ -1638,8 +1911,6 @@ internal class ControlCenterConnectivityWidgetHook(
         updateBlurEnhanceClip(pluginLoader, overlayRoot, false)
         updateBlurEnhanceClip(pluginLoader, scrollView, false)
         updateBlurEnhanceClip(pluginLoader, stack, false)
-        updateBlurEnhanceClip(pluginLoader, row2, false)
-        updateBlurEnhanceClip(pluginLoader, row3, false)
 
         host.addView(
             overlayRoot,
@@ -1658,20 +1929,29 @@ internal class ControlCenterConnectivityWidgetHook(
             expandedSlots = expandedSlots,
         )
         activeOverlay = overlayRecord
-        val systemContext = resolveSystemUiContext(card, cardState.bindings[SlotKind.WIFI]?.tile)
-        connectionReader.execute {
-            val snapshot = mapOf(
-                SlotKind.WIFI to savedNetworks(systemContext),
-                SlotKind.BLUETOOTH to pairedDevices(systemContext),
-            )
-            mainHandler.post {
-                if (activeOverlay === overlayRecord) {
-                    overlayRecord.saved = snapshot
-                    val pending = overlayRecord.whenReady
-                    overlayRecord.whenReady = null
-                    pending?.invoke()
+        val activeKinds = expandedSlots.keys.mapTo(HashSet()) { effectiveSlotKind(cardState, it) }
+        val needWifiSaved = SlotKind.WIFI in activeKinds
+        val needBtSaved = SlotKind.BLUETOOTH in activeKinds
+        val needCellSaved = SlotKind.CELL in activeKinds
+        if (needWifiSaved || needBtSaved || needCellSaved) {
+            val systemContext = resolveSystemUiContext(card, cardState.bindings.values.firstOrNull()?.tile)
+            connectionReader.execute {
+                val snapshot = mapOf(
+                    SlotKind.WIFI to if (needWifiSaved) savedNetworks(systemContext) else emptyList(),
+                    SlotKind.BLUETOOTH to if (needBtSaved) pairedDevices(systemContext) else emptyList(),
+                    SlotKind.CELL to if (needCellSaved) cellularSims(systemContext) else emptyList(),
+                )
+                mainHandler.post {
+                    if (activeOverlay === overlayRecord) {
+                        overlayRecord.saved = snapshot
+                        val pending = overlayRecord.whenReady
+                        overlayRecord.whenReady = null
+                        pending?.invoke()
+                    }
                 }
             }
+        } else {
+            overlayRecord.saved = emptyMap()
         }
         overlayChanged(overlayRoot)
         ControlCenterOverlayBackRouter.setActiveOverlay(
@@ -1723,6 +2003,55 @@ internal class ControlCenterConnectivityWidgetHook(
             .start()
     }
 
+    private fun addGroupOverlayRows(
+        card: ViewGroup,
+        cardState: ConnectivityCardState,
+        pluginLoader: ClassLoader?,
+        useNativeMaterial: Boolean,
+        stack: LinearLayout,
+        totalWidth: Int,
+        halfWidth: Int,
+        pillHeight: Int,
+        rowGap: Int,
+        expandedSlots: HashMap<SlotKind, ExpandedSlotViews>,
+    ) {
+        val group = cardState.boundGroup ?: return
+        val context = card.context
+        group.expandedRows().forEachIndexed { index, slots ->
+            val row = LinearLayout(context).apply {
+                clipChildren = false
+                clipToPadding = false
+            }
+            slots.forEachIndexed { column, slotIndex ->
+                val slot = SlotKind.entries[slotIndex]
+                val style = group.expandedStyles[slotIndex]
+                val width = if (style == CcGroupExpandedStyle.PILL) totalWidth else halfWidth
+                val height = if (style == CcGroupExpandedStyle.SQUARE) halfWidth else pillHeight
+                val child = if (style == CcGroupExpandedStyle.SQUARE) {
+                    buildExpandedSquareCard(card, cardState, pluginLoader, useNativeMaterial, slot, width, expandedSlots)
+                } else {
+                    buildExpandedPillCard(
+                        card,
+                        cardState,
+                        pluginLoader,
+                        useNativeMaterial,
+                        slot,
+                        height,
+                        expandedSlots,
+                        compact = style == CcGroupExpandedStyle.COMPACT,
+                    )
+                }
+                row.addView(child, LinearLayout.LayoutParams(width, height).apply {
+                    if (column > 0) marginStart = rowGap
+                })
+            }
+            stack.addView(row, LinearLayout.LayoutParams(totalWidth, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                if (index > 0) topMargin = rowGap
+            })
+            updateBlurEnhanceClip(pluginLoader, row, false)
+        }
+    }
+
     private fun buildExpandedPillCard(
         card: ViewGroup,
         cardState: ConnectivityCardState,
@@ -1731,6 +2060,7 @@ internal class ControlCenterConnectivityWidgetHook(
         kind: SlotKind,
         heightPx: Int,
         expandedSlots: HashMap<SlotKind, ExpandedSlotViews>,
+        compact: Boolean = false,
     ): FrameLayout {
         val context = card.context
         val d = context.resources.displayMetrics.density
@@ -1755,10 +2085,10 @@ internal class ControlCenterConnectivityWidgetHook(
         val contentRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14), 0, dp(20), 0)
+            setPaddingRelative(dp(if (compact) 12 else 14), 0, dp(if (compact) 10 else 20), 0)
         }
 
-        val circleSize = dp(46)
+        val circleSize = dp(if (compact) 34 else 46)
         val circle = FrameLayout(context).apply {
             clipToOutline = true
             outlineProvider = OVAL_OUTLINE_PROVIDER
@@ -1770,19 +2100,31 @@ internal class ControlCenterConnectivityWidgetHook(
         val icon = ImageView(context).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
         }
-        circle.addView(icon, FrameLayout.LayoutParams(dp(23), dp(23), Gravity.CENTER))
+        circle.addView(icon, FrameLayout.LayoutParams(circleSize / 2, circleSize / 2, Gravity.CENTER))
 
         val textCol = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
         }
         val title = TextView(context).apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_DIP, if (compact) 14f else 15.5f)
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             setTextColor(0xF5FFFFFF.toInt())
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             includeFontPadding = false
+        }
+        val effectiveKind = effectiveSlotKind(cardState, kind)
+        val showChevron = if (cardState.boundGroup == null) {
+            kind.showChevronInExpanded
+        } else {
+            cardState.boundGroup?.showStatus == true &&
+                effectiveKind in setOf(SlotKind.WIFI, SlotKind.CELL, SlotKind.BLUETOOTH, SlotKind.MISHARE)
+        }
+        val statusRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(2), 0, 0)
         }
         val status = TextView(context).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f)
@@ -1790,21 +2132,37 @@ internal class ControlCenterConnectivityWidgetHook(
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             includeFontPadding = false
-            setPadding(0, dp(2), 0, 0)
+        }
+        statusRow.addView(status, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            weight = 0f
+        })
+        if (showChevron) {
+            val chevron = ImageView(context).apply {
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                setImageDrawable(CcFocusIcons.arrowUpDownDrawable(0x9EFFFFFF.toInt()))
+            }
+            statusRow.isFocusable = true
+            statusRow.setOnClickListener { showDetailPopup(cardState, kind, pill) }
+            statusRow.addView(
+                chevron,
+                LinearLayout.LayoutParams(dp(8), dp(12)).apply {
+                    marginStart = dp(4)
+                },
+            )
         }
         textCol.addView(title)
-        textCol.addView(status)
+        textCol.addView(statusRow)
 
         contentRow.addView(circle, LinearLayout.LayoutParams(circleSize, circleSize))
         contentRow.addView(
             textCol,
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = dp(14)
+                marginStart = dp(if (compact) 8 else 14)
             },
         )
 
         pill.addView(contentRow, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        expandedSlots[kind] = ExpandedSlotViews(circle, icon, title, status)
+        expandedSlots[kind] = ExpandedSlotViews(circle, icon, title, status, pill)
         return pill
     }
 
@@ -1875,18 +2233,25 @@ internal class ControlCenterConnectivityWidgetHook(
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(3), 0, 0)
         }
+        val effectiveKind = effectiveSlotKind(cardState, kind)
+        val showChevron = if (cardState.boundGroup == null) {
+            kind.showChevronInExpanded
+        } else {
+            cardState.boundGroup?.showStatus == true &&
+                effectiveKind in setOf(SlotKind.WIFI, SlotKind.CELL, SlotKind.BLUETOOTH, SlotKind.MISHARE)
+        }
         val status = TextView(context).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f)
             setTextColor(0xB8FFFFFF.toInt())
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             includeFontPadding = false
-            maxWidth = (cardWidthPx - dp(if (kind.showChevronInExpanded) 46 else 32)).coerceAtLeast(dp(48))
+            maxWidth = (cardWidthPx - dp(if (showChevron) 46 else 32)).coerceAtLeast(dp(48))
         }
         statusRow.addView(status, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             weight = 0f
         })
-        if (kind.showChevronInExpanded) {
+        if (showChevron) {
             val chevron = ImageView(context).apply {
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 setImageDrawable(CcFocusIcons.arrowUpDownDrawable(0x9EFFFFFF.toInt()))
@@ -1913,11 +2278,11 @@ internal class ControlCenterConnectivityWidgetHook(
             ).apply {
                 marginStart = dp(18)
                 marginEnd = dp(16)
-                bottomMargin = dp(if (kind.showChevronInExpanded) 8 else 18)
+                bottomMargin = dp(if (showChevron) 8 else 18)
             },
         )
 
-        expandedSlots[kind] = ExpandedSlotViews(circle, icon, title, status)
+        expandedSlots[kind] = ExpandedSlotViews(circle, icon, title, status, square)
         return square
     }
 
@@ -2044,17 +2409,42 @@ internal class ControlCenterConnectivityWidgetHook(
         }.sortedWith(compareByDescending<SavedConnection> { it.connected }.thenBy { it.name })
     }.onFailure { HookModuleLogger.log(module, Log.WARN, "HyperChanger", "Cannot read paired devices", it) }.getOrDefault(emptyList())
 
+    @Suppress("DEPRECATION")
+    private fun cellularSims(context: Context): List<SavedConnection> = runCatching {
+        val subMgr = context.getSystemService(android.telephony.SubscriptionManager::class.java) ?: return emptyList()
+        val defaultDataSubId = android.telephony.SubscriptionManager.getDefaultDataSubscriptionId()
+        val infos = subMgr.activeSubscriptionInfoList.orEmpty()
+        infos.map { info ->
+            val slotNum = info.simSlotIndex + 1
+            val carrier = info.displayName?.toString()?.takeIf { it.isNotBlank() }
+                ?: info.carrierName?.toString()?.takeIf { it.isNotBlank() }
+                ?: "SIM $slotNum"
+            val label = if (infos.size > 1) "SIM $slotNum · $carrier" else carrier
+            val subId = info.subscriptionId
+            SavedConnection(label, subId == defaultDataSubId) {
+                runCatching {
+                    val setter = subMgr.javaClass.getMethod("setDefaultDataSubId", Int::class.javaPrimitiveType)
+                    setter.invoke(subMgr, subId)
+                    true
+                }.getOrDefault(false)
+            }
+        }.sortedByDescending { it.connected }
+    }.onFailure { HookModuleLogger.log(module, Log.WARN, "HyperChanger", "Cannot read SIM subscriptions", it) }.getOrDefault(emptyList())
+
     private fun showDetailPopup(state: ConnectivityCardState, kind: SlotKind, anchor: FrameLayout) {
         val overlay = activeOverlay ?: return
         if (detailPopup != null) return
         overlay.whenReady = null
         val entry = state.bindings[kind] ?: return
-        if (kind != SlotKind.MISHARE && overlay.saved == null) {
+        val effectiveKind = effectiveSlotKind(state, kind)
+        if (effectiveKind !in setOf(SlotKind.WIFI, SlotKind.CELL, SlotKind.BLUETOOTH, SlotKind.MISHARE)) return
+        if (effectiveKind != SlotKind.MISHARE && overlay.saved == null) {
             overlay.whenReady = { showDetailPopup(state, kind, anchor) }
             return
         }
         val context = anchor.context
-        val width = minOf(overlay.overlayRoot.width, (anchor.width * 1.61f).roundToInt())
+        val maxMenuWidth = overlay.stack.width.takeIf { it > 0 } ?: overlay.overlayRoot.width
+        val width = minOf(overlay.overlayRoot.width, maxMenuWidth, (anchor.width * 1.61f).roundToInt())
         if (width <= 0) return
         val rowHeight = (width * .172f).roundToInt().coerceAtLeast(1)
         val pad = rowHeight / 6
@@ -2066,14 +2456,17 @@ internal class ControlCenterConnectivityWidgetHook(
                 true
             }
         }
-        val rows = overlay.saved?.get(kind).orEmpty()
-        val rowCount = if (kind == SlotKind.MISHARE) {
+        val rows = overlay.saved?.get(effectiveKind).orEmpty()
+        val rowCount = if (effectiveKind == SlotKind.MISHARE) {
             addMiShareOptions(menu, entry) ?: return
             3
         } else {
             val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-            val settings = if (kind == SlotKind.WIFI) tr(context, "cc_wifi_settings_menu", "Wi-Fi 设置…")
-                else tr(context, "cc_bt_settings_menu", "蓝牙设置…")
+            val settings = when (effectiveKind) {
+                SlotKind.WIFI -> tr(context, "cc_wifi_settings_menu", "Wi-Fi 设置…")
+                SlotKind.CELL -> tr(context, "cc_cell_settings_menu", "移动网络设置…")
+                else -> tr(context, "cc_bt_settings_menu", "蓝牙设置…")
+            }
             fun add(label: String, checked: Boolean, action: () -> Unit) {
                 val row = TextView(context).apply {
                     text = if (checked) "✓   $label" else label

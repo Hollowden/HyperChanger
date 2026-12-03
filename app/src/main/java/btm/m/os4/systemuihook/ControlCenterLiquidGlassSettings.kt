@@ -7,14 +7,37 @@ import android.content.SharedPreferences
 import io.github.libxposed.service.XposedService
 
 internal const val KEY_CC_LIQUID_GLASS = "control_center_liquid_glass"
+internal const val KEY_LIQUID_GLASS_ENABLED = "liquid_glass_enabled"
 
-internal fun readControlCenterLiquidGlass(@Suppress("UNUSED_PARAMETER") preferences: SharedPreferences): Boolean =
-    ModuleSafetyRuntime.allows(SafetySection.GLASS) && ModuleSafetyRuntime.allows(SafetySection.CONTROL_CENTER)
+internal fun isLiquidGlassEnabled(preferences: SharedPreferences): Boolean {
+    if (!ModuleSafetyRuntime.allows(SafetySection.GLASS)) return false
+    if (preferences.getBoolean(KEY_CLEAR_FROST_ENABLED, false)) return false
+    return preferences.getBoolean(KEY_LIQUID_GLASS_ENABLED, true)
+}
+
+internal fun readControlCenterLiquidGlass(preferences: SharedPreferences): Boolean =
+    isLiquidGlassEnabled(preferences) && ModuleSafetyRuntime.allows(SafetySection.CONTROL_CENTER)
+
+internal fun setLiquidGlassEnabled(context: Context, service: XposedService?, enabled: Boolean) {
+    val prefs = context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE)
+    prefs.edit().apply {
+        putBoolean(KEY_LIQUID_GLASS_ENABLED, enabled)
+        if (enabled) putBoolean(KEY_CLEAR_FROST_ENABLED, false)
+    }.apply()
+    service?.getRemotePreferences(REMOTE_PREFERENCE_GROUP)?.edit()?.apply {
+        putBoolean(KEY_LIQUID_GLASS_ENABLED, enabled)
+        if (enabled) putBoolean(KEY_CLEAR_FROST_ENABLED, false)
+    }?.apply()
+}
 
 internal fun syncFixedGlassStyles(context: Context, service: XposedService) {
     val prefs = context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE)
     val remote = service.getRemotePreferences(REMOTE_PREFERENCE_GROUP)
+    val clearFrostEnabled = prefs.getBoolean(KEY_CLEAR_FROST_ENABLED, false)
+    val liquidGlassEnabled = !clearFrostEnabled && prefs.getBoolean(KEY_LIQUID_GLASS_ENABLED, true)
     val edit = remote.edit()
     for (slot in SoftGlassSlot.entries) edit.putString(slot.key, slot.read(prefs).id)
+    edit.putBoolean(KEY_LIQUID_GLASS_ENABLED, liquidGlassEnabled)
+    edit.putBoolean(KEY_CLEAR_FROST_ENABLED, clearFrostEnabled)
     edit.remove(KEY_CC_LIQUID_GLASS).apply()
 }

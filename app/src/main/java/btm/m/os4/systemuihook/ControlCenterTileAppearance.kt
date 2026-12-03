@@ -22,7 +22,7 @@ internal object CcConnectionAppearance {
     const val miniGlyph = 0.52f
 
     private val filled = mapOf("WIFI" to "wifi", "MISHARE" to "misharetile",
-        "CELL" to "cell", "HOTSPOT" to "hotspot", "AIRPLANE" to "airplane")
+        "BLUETOOTH" to "bt", "CELL" to "cell", "HOTSPOT" to "hotspot", "AIRPLANE" to "airplane")
 
     fun face(slot: String, state: Int): Int = when (state) {
         2 -> filled[slot]?.let(::ccTileAccent) ?: 0xFFF4FAFD.toInt()

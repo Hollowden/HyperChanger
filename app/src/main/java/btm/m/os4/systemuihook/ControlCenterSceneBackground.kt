@@ -40,14 +40,11 @@ internal class ControlCenterSceneBackground(private val backgrounds: ControlCent
     private fun draw(canvas: Canvas): Boolean {
         val view = target ?: return false
         val frame = source ?: return false
-        if (opacity == 0 || revealedWidth >= 1f) return true
+        val fade = (opacity * (1f - revealedWidth).coerceIn(0f, 1f)).roundToInt()
+        if (fade <= 0) return true
         destination.set(0f, 0f, view.width.toFloat(), view.height.toFloat())
-        val save = canvas.save()
-        try {
-            canvas.clipRect(destination.right * revealedWidth, 0f, destination.right, destination.bottom)
-            paint.alpha = opacity
-            canvas.drawBitmap(frame, null as Rect?, destination, paint)
-        } finally { canvas.restoreToCount(save) }
+        paint.alpha = fade
+        canvas.drawBitmap(frame, null as Rect?, destination, paint)
         return true
     }
 

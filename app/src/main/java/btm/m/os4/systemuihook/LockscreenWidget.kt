@@ -58,6 +58,8 @@ internal fun readRoProductMarketName(): String {
     return value.ifBlank { android.os.Build.MODEL.orEmpty().ifBlank { "Android" } }
 }
 
+internal const val KEY_LOCKSCREEN_WIDGET_POWER_SAVING = "lockscreen_widget_power_saving"
+
 private const val MODULE_PACKAGE = "btm.m.os4.systemuihook"
 private const val CLOCK_DATA_UTILS_CLASS = "com.miui.clock.utils.DataUtils"
 private const val WIDGET_WIDTH_DP = 360f
@@ -201,6 +203,12 @@ internal object LockscreenWidgetSceneState {
     private fun notifyControllers() {
         val snapshot = synchronized(controllers) { controllers.toList() }
         snapshot.forEach(LockscreenWidgetController::onSceneVisibilityChanged)
+    }
+
+    /** The spread just wrote this frame's card tops. Sit the widget on that same edge, this frame. */
+    fun followSpread() {
+        val snapshot = synchronized(controllers) { controllers.toList() }
+        snapshot.forEach(LockscreenWidgetController::followSpreadFrame)
     }
 }
 
@@ -1718,6 +1726,10 @@ internal class LockscreenWidgetController(
     private var displayedSignatureScale = -1
     private var displayedSignatureBackground = true
     private var positionPosted = false
+    /** Smoothed vertical place. A one-frame jump in the notification top must not shake the widget. */
+    private var widgetY = Float.NaN
+    private var widgetYNanos = 0L
+    private var lastEasedTargetY = Float.NaN
     private var followerPosted = false
     private var targetVisible = false
     private var appearanceAnimating = false
@@ -1791,10 +1803,18 @@ internal class LockscreenWidgetController(
     private var lastFollowerX = Float.NaN
     private var lastFollowerY = Float.NaN
 
+    private fun isPowerSavingEnabled(): Boolean =
+        preferences.getBoolean(KEY_LOCKSCREEN_WIDGET_POWER_SAVING, true)
+
     private val animationFollower = object : Runnable {
         override fun run() {
             val widget = view
+            val powerSaving = isPowerSavingEnabled()
+            val screenOffNonAod = powerSaving &&
+                host.context.getSystemService(android.os.PowerManager::class.java)?.isInteractive == false &&
+                !LockscreenWidgetSceneState.aodActive
             if (targetVisible &&
+                !screenOffNonAod &&
                 host.isAttachedToWindow &&
                 widget?.isAttachedToWindow == true &&
                 widget.visibility == View.VISIBLE &&
@@ -1804,14 +1824,17 @@ internal class LockscreenWidgetController(
                 if (!currentFollowClockBottom) position()
                 val curX = widget.translationX
                 val curY = widget.translationY
-                if (curX == lastFollowerX && curY == lastFollowerY) {
-                    followerIdleFrames++
-                } else {
+                val trackingSpread = LockscreenSpreadGeometry.screenTop(host.rootView).isFinite()
+                val easingPending = !widgetY.isNaN() && !lastEasedTargetY.isNaN() &&
+                    kotlin.math.abs(widgetY - lastEasedTargetY) >= 0.4f
+                if (trackingSpread || easingPending || curX != lastFollowerX || curY != lastFollowerY) {
                     lastFollowerX = curX
                     lastFollowerY = curY
                     followerIdleFrames = 0
+                } else {
+                    followerIdleFrames++
                 }
-                if (followerIdleFrames < 6) {
+                if (!powerSaving || followerIdleFrames < 6) {
                     host.postOnAnimation(this)
                 } else {
                     followerPosted = false
@@ -1852,6 +1875,9 @@ internal class LockscreenWidgetController(
         host.removeCallbacks(animationFollower)
         host.removeCallbacks(finishPresentationPositionAnimation)
         followerPosted = false
+        widgetY = Float.NaN
+        widgetYNanos = 0L
+        lastEasedTargetY = Float.NaN
         presentationPositionAnimating = false
         positionAnimationTargetX = Float.NaN
         positionAnimationTargetY = Float.NaN
@@ -2101,6 +2127,9 @@ internal class LockscreenWidgetController(
 
     private fun hideWidget(widget: LockscreenWidgetView, immediately: Boolean = false, blur: Boolean = false) {
         targetVisible = false
+        widgetY = Float.NaN
+        widgetYNanos = 0L
+        lastEasedTargetY = Float.NaN
         val targetScale = currentScaleFactor
         if (immediately) {
             cancelWidgetAppearance(widget)
@@ -2596,7 +2625,7 @@ internal class LockscreenWidgetController(
         val sunkenTargetY = centerY - widget.height / 2f - dp(WIDGET_VERTICAL_OFFSET_DP) +
             dp(currentVerticalOffsetDp.toFloat()) - widget.top
         val notificationTop = if (preferences.getBoolean(KEY_LOCKSCREEN_WIDGET_NOTIFICATION_AVOID, true)) {
-            firstVisibleNotificationTop()
+            firstVisibleNotificationTop(hostLocation[1])
         } else {
             null
         }
@@ -2607,13 +2636,25 @@ internal class LockscreenWidgetController(
             notificationTop?.let { minOf(sunkenTargetY, it - dp(NOTIFICATION_SAFE_GAP_DP) - widget.height - widget.top) }
                 ?: sunkenTargetY
         }
-        if (presentationPositionAnimating && !currentFollowClockBottom) {
+        lastEasedTargetY = targetY
+        // While the stack is spreading, the target is already the top card's drawn edge. A second
+        // ease lags behind that edge and the widget overlaps the card on the way up.
+        val trackingSpread = LockscreenSpreadGeometry.screenTop(host.rootView).isFinite()
+        if (trackingSpread) {
+            if (!appearanceAnimating) widget.animate().cancel()
+            widget.translationX = targetX
+            widgetY = targetY
+            widgetYNanos = 0L
+            widget.translationY = targetY
+        } else if (presentationPositionAnimating && !currentFollowClockBottom) {
             val targetChanged = positionAnimationTargetX.isNaN() ||
                 kotlin.math.abs(positionAnimationTargetX - targetX) > 1f ||
                 kotlin.math.abs(positionAnimationTargetY - targetY) > 1f
             if (targetChanged) {
                 positionAnimationTargetX = targetX
                 positionAnimationTargetY = targetY
+                widgetY = targetY
+                widgetYNanos = 0L
                 if (!appearanceAnimating) widget.animate().cancel()
                 widget.animate()
                     .translationX(targetX)
@@ -2624,9 +2665,40 @@ internal class LockscreenWidgetController(
             }
         } else {
             widget.translationX = targetX
-            widget.translationY = targetY
+            widget.translationY = easedWidgetY(targetY)
         }
         if (!appearanceAnimating && !currentFollowClockBottom) syncShortcutAppearance(widget)
+    }
+
+    /** Called from the spread after this frame's geometry is written, so the gap does not wait a frame. */
+    internal fun followSpreadFrame() {
+        if (targetVisible && view?.visibility == View.VISIBLE) {
+            position(fromPreDraw = true)
+            if (!followerPosted && host.isAttachedToWindow) {
+                followerIdleFrames = 0
+                followerPosted = true
+                host.postOnAnimation(animationFollower)
+            }
+        }
+    }
+
+    /**
+     * Closes part of the gap to [target] each frame and keeps no speed. A spring that remembers
+     * its speed runs past the resting place as the cards first leave it, which is the shake at
+     * the start of an upward pull.
+     */
+    private fun easedWidgetY(target: Float): Float {
+        val now = System.nanoTime()
+        val dt = if (widgetYNanos == 0L) 0f
+            else ((now - widgetYNanos) / 1e9f).coerceIn(0f, 0.034f)
+        widgetYNanos = now
+        if (widgetY.isNaN() || dt <= 0f) {
+            widgetY = target
+            return target
+        }
+        val value = widgetY + (target - widgetY) * (1f - kotlin.math.exp(-dt / 0.045f))
+        widgetY = if (kotlin.math.abs(value - target) < 0.4f) target else value
+        return widgetY
     }
 
     fun followsClockInNotificationCenter(): Boolean = currentFollowClockBottom
@@ -2836,7 +2908,9 @@ internal class LockscreenWidgetController(
         kotlin.math.abs(this - other) <= 0.01f
 
     /** Returns the top of the first real, visible notification relative to the widget host. */
-    private fun firstVisibleNotificationTop(): Float? {
+    private fun firstVisibleNotificationTop(hostScreenY: Int): Float? {
+        val spreadTop = LockscreenSpreadGeometry.screenTop(host.rootView)
+        if (spreadTop.isFinite()) return spreadTop - hostScreenY
         val stack = notificationStack?.get()?.takeIf { it.isAttachedToWindow }
             ?: findViewByIdName(host.rootView, setOf("notification_stack_scroller"))?.also {
                 notificationStack = WeakReference(it)
@@ -2871,10 +2945,22 @@ internal class LockscreenWidgetController(
         // Standard notifications are children of the stack. MIUI's media header is not an
         // ExpandableNotificationRow and may instead be hosted directly below the lockscreen root.
         stack?.takeIf(::isVisibleForNotificationAvoidance)?.let(::visitNotificationRow)
-        host.rootView?.let(::visitMediaHeader)
+        val root = host.rootView
+        val capsuleTop = btm.m.os4.systemuihook.hypermusiccover.next.island.MiniPlayerRuntime
+            .lockscreenCapsuleTop()
+        if (capsuleTop.isFinite()) {
+            val screenTop = capsuleTop.roundToInt()
+            top = top?.let { minOf(it, screenTop) } ?: screenTop
+        }
+        val morphTop = btm.m.os4.systemuihook.hypermusiccover.next.island.MediaCardMorphState.screenTop(root)
+        if (morphTop.isFinite()) {
+            val screenTop = morphTop.roundToInt()
+            top = top?.let { minOf(it, screenTop) } ?: screenTop
+        } else {
+            root?.let(::visitMediaHeader)
+        }
         val notificationScreenTop = top ?: return null
-        val hostLocation = IntArray(2).also(host::getLocationOnScreen)
-        return notificationScreenTop - hostLocation[1].toFloat()
+        return notificationScreenTop - hostScreenY.toFloat()
     }
 
     private fun View.isMediaHeaderForNotificationAvoidance(): Boolean {

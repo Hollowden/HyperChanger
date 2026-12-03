@@ -27,6 +27,10 @@ internal fun ModuleSafetyPage(openLogs: () -> Unit, onEnterOobe: () -> Unit, bac
     val service by HookApplication.service.collectAsStateWithLifecycle()
     val store = remember { ModuleSafetySettingsStore(context) }
     var settings by remember { mutableStateOf(store.settings) }
+    val remotePrefs = remember { context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, 0) }
+    var glassApplyLogEnabled by remember {
+        mutableStateOf(remotePrefs.getBoolean(KEY_LIQUID_GLASS_APPLY_LOG, true))
+    }
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var sectionsDialog by remember { mutableStateOf(false) }
     var clearDialog by remember { mutableStateOf(false) }
@@ -119,6 +123,20 @@ internal fun ModuleSafetyPage(openLogs: () -> Unit, onEnterOobe: () -> Unit, bac
                             if (settings.detailedLogs) 1 else 0,
                             enabled = !busy && settings.logEnabled,
                             onSelectedIndexChange = { value -> update { it.copy(detailedLogs = value == 1) } }
+                        )
+                        SwitchPreference(
+                            title = tr("液态玻璃生效日志", "液态玻璃生效日志"),
+                            summary = tr("记录负一屏、下拉搜索、侧边栏、传送门液态玻璃命中状态，确认生效后可关闭", "记录负一屏、下拉搜索、侧边栏、传送门液态玻璃命中状态，确认生效后可关闭"),
+                            checked = glassApplyLogEnabled,
+                            enabled = !busy,
+                            onCheckedChange = { value ->
+                                glassApplyLogEnabled = value
+                                remotePrefs.edit().putBoolean(KEY_LIQUID_GLASS_APPLY_LOG, value).apply()
+                                runCatching {
+                                    service?.getRemotePreferences(REMOTE_PREFERENCE_GROUP)
+                                        ?.edit()?.putBoolean(KEY_LIQUID_GLASS_APPLY_LOG, value)?.apply()
+                                }
+                            }
                         )
                         SharedViewArrowPreference(tr("safetyViewLogs", "查看日志"), onClick = openLogs)
                         ArrowPreference(

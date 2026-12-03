@@ -39,7 +39,7 @@ import kotlin.math.roundToInt
  */
 internal class ControlCenterTileLayoutHook(
     private val module: XposedModule,
-    private val onConnectivityCardReady: (ViewGroup, Any?) -> Unit = { _, _ -> },
+    private val onConnectivityCardReady: (ViewGroup, Any?, String, Int, Int) -> Unit = { _, _, _, _, _ -> },
 ) {
     private val scheduled = Collections.newSetFromMap(WeakHashMap<Class<*>, Boolean>())
     private val installed = Collections.newSetFromMap(WeakHashMap<Class<*>, Boolean>())
@@ -62,6 +62,7 @@ internal class ControlCenterTileLayoutHook(
     private var preferenceListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
     @Volatile private var settings = CcTileLayoutSettings()
     @Volatile private var landscapeSettings = CcTileLayoutLandscapeSettings()
+    @Volatile private var groupSettings = ControlCenterTileGroupSettings()
     private var selectionPreferences: SharedPreferences? = null
     private var selectedSpecs: Map<String, String> = emptyMap()
     private var styleControllerRef: WeakReference<Any>? = null
@@ -95,7 +96,9 @@ internal class ControlCenterTileLayoutHook(
     }
 
     private fun activeTiles(style: String?): List<CcTile> =
-        if (style == "HORIZONTAL") resolveCcLandscapeTiles(settings.tiles, landscapeSettings) else settings.tiles
+        groupSettings.availableTiles(
+            if (style == "HORIZONTAL") resolveCcLandscapeTiles(settings.tiles, landscapeSettings) else settings.tiles,
+        )
 
     fun install(loader: ClassLoader, p: SharedPreferences) {
         if (!p.getBoolean(KEY_CC_TILE_LAYOUT_ENABLED, false)) return
@@ -118,6 +121,7 @@ internal class ControlCenterTileLayoutHook(
         activeInstance = this
         settings = readCcTileLayoutSettings(p)
         landscapeSettings = readCcTileLayoutLandscapeSettings(p)
+        groupSettings = readControlCenterTileGroupSettings(p)
         selectionPreferences = p
         installTileSelection(clazz.classLoader!!, p)
         installDistributor(clazz.classLoader!!)
@@ -132,10 +136,13 @@ internal class ControlCenterTileLayoutHook(
             preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
                 if (key == null || key in setOf(KEY_CC_TILE_LAYOUT, KEY_CC_TILE_LAYOUT_ENABLED, KEY_CC_MEDIA_SOURCE_ICON_HIDDEN,
                         KEY_CC_SMALL_TILE_AUTO_FILL, KEY_CC_TILE_LAYOUT_LANDSCAPE_ADAPTIVE, KEY_CC_TILE_LAYOUT_LANDSCAPE,
-                        KEY_CONTROL_CENTER_5G_TILE_MODE, KEY_CONTROL_CENTER_GMS_TILE_ENABLED)) {
+                        KEY_CONTROL_CENTER_5G_TILE_MODE, KEY_CONTROL_CENTER_GMS_TILE_ENABLED, KEY_CC_TILE_GROUP)) {
                     handler.post {
                         settings = readCcTileLayoutSettings(p)
                         landscapeSettings = readCcTileLayoutLandscapeSettings(p)
+                        val previousIds = groupSettings.presets.map { it.id }.toSet()
+                        groupSettings = readControlCenterTileGroupSettings(p)
+                        if (key == KEY_CC_TILE_GROUP && previousIds == groupSettings.presets.map { it.id }.toSet()) return@post
                         if (!settings.enabled) adapted.entries.toList().filter { it.value.id == "media" }
                             .forEach { clearMedia(it.key) }
                         panels.entries.toList().forEach { (adapter, reference) ->
@@ -242,11 +249,13 @@ internal class ControlCenterTileLayoutHook(
                 chain.thisObject?.let { qsControllerRef = WeakReference(it) }
                 val context = call(chain.thisObject, "getContext") as? Context
                 val style = activeStyleForContext(context)
-                if (settings.enabled && activeTiles(style).any { it.connectivity } && original is List<*>) {
+                if (settings.enabled && isSupportedStyle(style) && activeTiles(style).any { it.connectivity } && original is List<*>) {
+                    val customGroupSpecs = groupSettings.presets.map { "custom_${it.id}" }
                     ArrayList((original.filterIsInstance<String>() + listOf(
                         "wifi", "cell", "airplane", "bt", "hotspot", "nfc", "misharetile", "mishare",
-                        "custom(com.miui.mishare.connectivity/.tile.MiShareTileService)", CC_CONNECTIVITY_TILE_SPEC,
-                    )).distinct())
+                        "custom(com.miui.mishare.connectivity/.tile.MiShareTileService)",
+                        CC_CONNECTIVITY_TILE_SPEC, CC_TILE_GROUP_SPEC,
+                    ) + customGroupSpecs).distinct())
                 } else original
             }
         }
@@ -902,7 +911,8 @@ internal class ControlCenterTileLayoutHook(
     private fun prepareChild(view: View, tile: CcTile, width: Int, height: Int) {
         adapted[view] = tile
         if (tile.connectivity && view is ViewGroup) {
-            onConnectivityCardReady(view, qsControllerRef?.get())
+            val spec = if (tile.id == "connectivity") CC_CONNECTIVITY_TILE_SPEC else "custom_${tile.id}"
+            onConnectivityCardReady(view, qsControllerRef?.get(), spec, tile.w, tile.h)
         }
         if (tile.id == "media") (view.parent as? ViewGroup)?.let { parent ->
             call(parent, "getChildViewHolder", view)?.let { mediaHolders[view] = WeakReference(it) }

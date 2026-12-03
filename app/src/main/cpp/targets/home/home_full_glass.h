@@ -111,6 +111,23 @@ inline constexpr auto kRelease308LightCallShape = [] {
     shape[12] = 0xf940fc84;
     return shape;
 }();
+// Verified against 8.01.03.311 (Build-ID 4f1bdaed3175e7aefb2dd5edbb96c62c).
+inline constexpr auto kRelease311DarkCallShape = [] {
+    auto shape = kDarkCallShape;
+    shape[7] = 0x91420f71;
+    shape[8] = 0xfd40e623;
+    shape[11] = 0x9143db64;
+    shape[12] = 0xf9405c84;
+    return shape;
+}();
+inline constexpr auto kRelease311LightCallShape = [] {
+    auto shape = kLightCallShape;
+    shape[7] = 0x91409771;
+    shape[8] = 0xfd47da23;
+    shape[11] = 0x9143db64;
+    shape[12] = 0xf9405c84;
+    return shape;
+}();
 struct Profile {
     uintptr_t v7, constructor, factory_tail, factory_call;
     uintptr_t dark_call, dark_return, light_call, light_return, factory;
@@ -127,6 +144,9 @@ inline constexpr std::array kProfiles{
     Profile{0x1885dd8, 0x1208398, 0x1208268, 0x12082ac,
         0x12079e8, 0x1207a20, 0x1208d70, 0x1208da8, 0x1207a30,
         kRelease308DarkCallShape, kRelease308LightCallShape, kRelease308FactoryTailShape},
+    Profile{0x18847b4, 0x1207270, 0x1207140, 0x1207184,
+        0x12068c0, 0x12068f8, 0x1207c48, 0x1207c80, 0x1206908,
+        kRelease311DarkCallShape, kRelease311LightCallShape, kRelease308FactoryTailShape},
 };
 // Only PC-relative BL displacements and Dart pool loads from x27 vary.
 inline bool matches(std::span<const uint32_t> code, std::span<const uint32_t> shape) {

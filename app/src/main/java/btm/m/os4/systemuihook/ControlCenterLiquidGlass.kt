@@ -39,6 +39,7 @@ import btm.m.os4.systemuihook.hypermusiccover.ShadeLayer
 import btm.m.os4.systemuihook.hypermusiccover.Xp
 import btm.m.os4.systemuihook.hypermusiccover.next.island.MediaCardMorphState
 import btm.m.os4.systemuihook.newnotificationcenter.IosShadeBackdropCapture
+import java.util.Collections
 import java.util.WeakHashMap
 import java.util.function.UnaryOperator
 import kotlin.math.roundToInt
@@ -61,21 +62,30 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
         suspendCaptureUntil = SystemClock.uptimeMillis() + 650L
     }
     private var session: PanelSession? = null
+    private val notificationSessions = Collections.newSetFromMap(WeakHashMap<PanelSession, Boolean>())
+    private val volumeSessions = Collections.newSetFromMap(WeakHashMap<PanelSession, Boolean>())
     private var notificationInstalled = false
     @Volatile private var lockscreenWallpaperDim = 0f
     private val lockscreenFaces = WeakHashMap<ImageView, SoftGlassSlot>()
 
     fun setLockscreenFace(view: ImageView, slot: SoftGlassSlot?): Boolean {
-        val fixedSlot = slot?.takeIf { notificationInstalled && !rendererFailed }
+        val liquidActive = preferences?.let(::isLiquidGlassEnabled) != false
+        val fixedSlot = slot?.takeIf { notificationInstalled && !rendererFailed && liquidActive }
         val previous = if (fixedSlot == null) lockscreenFaces.remove(view) else lockscreenFaces.put(view, fixedSlot)
         if (previous != fixedSlot) view.requestLayout()
         return fixedSlot != null
     }
     private var styles = SoftGlassSlot.entries.associateWith { it.default }
+    @Volatile private var controlRadiusSettings = ControlCenterRadiusSettings()
     private var rendererFailed = false
     private val preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == null || key.startsWith(FIXED_GLASS_PREFIX)) handler.post {
-            preferences?.let { p -> styles = SoftGlassSlot.entries.associateWith { it.read(p) } }
+        if (key == null || key.startsWith(FIXED_GLASS_PREFIX) ||
+            key.startsWith("control_center_radius_") ||
+            key == KEY_LIQUID_GLASS_ENABLED || key == KEY_CLEAR_FROST_ENABLED) handler.post {
+            preferences?.let { p ->
+                styles = SoftGlassSlot.entries.associateWith { it.read(p) }
+                controlRadiusSettings = ControlCenterRadiusPreferences.read(p)
+            }
             updateSession()
         }
     }
@@ -85,6 +95,7 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
         preferences?.unregisterOnSharedPreferenceChangeListener(preferenceListener)
         preferences = prefs
         styles = SoftGlassSlot.entries.associateWith { it.read(prefs) }
+        controlRadiusSettings = ControlCenterRadiusPreferences.read(prefs)
         prefs.registerOnSharedPreferenceChangeListener(preferenceListener)
     }
 
@@ -106,9 +117,16 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
                         var panel: PanelSession? = null
                         override fun onViewAttachedToWindow(v: View) {
                             val window = root.rootView as? ViewGroup ?: return
-                            panel = PanelSession(root, window, notifications = true).also { it.setActive(true) }
+                            val liquidActive = !rendererFailed && preferences?.let(::isLiquidGlassEnabled) == true
+                            panel = PanelSession(root, window, notifications = true).also {
+                                notificationSessions.add(it)
+                                it.setActive(liquidActive)
+                            }
                         }
-                        override fun onViewDetachedFromWindow(v: View) { panel?.dispose(); panel = null }
+                        override fun onViewDetachedFromWindow(v: View) {
+                            panel?.let { notificationSessions.remove(it); it.dispose() }
+                            panel = null
+                        }
                     })
                     result
                 }
@@ -129,10 +147,14 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
                 // Embedded volume columns share the control center's captured scene.
                 if (generateSequence(v.parent as? View) { it.parent as? View }
                         .any { it.resourceNamed("secondary_container_parent") }) return
-                panel = PanelSession(view, view, volumeDialog = true).also { it.setActive(true) }
+                val liquidActive = !rendererFailed && preferences?.let(::isLiquidGlassEnabled) == true
+                panel = PanelSession(view, view, volumeDialog = true).also {
+                    volumeSessions.add(it)
+                    it.setActive(liquidActive)
+                }
             }
             override fun onViewDetachedFromWindow(v: View) {
-                panel?.dispose()
+                panel?.let { volumeSessions.remove(it); it.dispose() }
                 panel = null
             }
         }
@@ -196,10 +218,12 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
     }
 
     private fun updateSession() {
+        val liquidActive = !rendererFailed && preferences?.let(::isLiquidGlassEnabled) == true
         session?.setActive(
-            !rendererFailed && preferences?.let(::readControlCenterLiquidGlass) == true &&
-                ModuleSafetyRuntime.allows(SafetySection.CONTROL_CENTER),
+            liquidActive && preferences?.let(::readControlCenterLiquidGlass) == true,
         )
+        notificationSessions.toList().forEach { it.setActive(liquidActive) }
+        volumeSessions.toList().forEach { it.setActive(liquidActive) }
     }
 
     private fun onRendererFailure(error: Exception) {
@@ -629,7 +653,7 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
             if (notifications) {
                 val window = root.rootView
                 lockscreenFaces.keys.forEach { face ->
-                    if (face.isAttachedToWindow && face.rootView === window) targets[face] = Surface.LOCKSCREEN_FACE
+                    if (face.isAttachedToWindow && face.isShown && face.rootView === window) targets[face] = Surface.LOCKSCREEN_FACE
                 }
             }
             if (!notifications && secondaryHost?.isShown == true) secondaryHost?.let(::visit)
@@ -953,9 +977,19 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
             } else if (surface == Surface.SLIDER || surface == Surface.VOLUME_TRACK || dnd) {
                 halfShortSide
             } else if (surface == Surface.CARD || surface == Surface.MEDIA) {
-                // The 419 px reference card has a 97 px continuous corner. Cap the
-                // radius on a shorter connectivity card so opposite corners meet cleanly.
-                minOf((right - left) * 0.232f, halfShortSide)
+                val shortSide = minOf(right - left, bottom - top)
+                // The 419 px reference card has a 97 px continuous corner. Scale from the
+                // short side so 4x2 / 2x4 wide cards keep the same corner radius as 2x2 cards.
+                val defaultContinuous = minOf(shortSide * 0.232f, halfShortSide)
+                val mediaOffsetDp = if (surface == Surface.MEDIA && controlRadiusSettings.enabled) {
+                    controlRadiusSettings.mediaCard
+                } else 0
+                if (surface == Surface.MEDIA && mediaOffsetDp != 0) {
+                    val nativeRadius = if (rounded) outline.radius else (view.background as? GradientDrawable)?.cornerRadius
+                    (nativeRadius?.takeIf { it >= 0f } ?: (defaultContinuous + mediaOffsetDp * density)).coerceIn(0f, halfShortSide)
+                } else {
+                    defaultContinuous
+                }
             } else {
                 val nativeRadius = if (rounded) outline.radius else (view.background as? GradientDrawable)?.cornerRadius
                 (nativeRadius?.takeIf { it > 0f } ?: surface.defaultRadiusDp * density).coerceIn(0f, halfShortSide)

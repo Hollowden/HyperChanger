@@ -410,34 +410,56 @@ void update_folder_background(const std::vector<nhk::ExecutableMapping> &mapping
     folder_background_enabled.store(enabled, std::memory_order_release);
     if (!enabled) return;
 
-    // 8.01.03.308 only. Verify the ELF build ID and each call-site neighborhood
+    // 8.01.03.308 / 8.01.03.311. Verify the ELF build ID and each call-site neighborhood
     // before making the children hook reachable. The three callback hooks stay
     // installed so an already-mounted backdrop can finish a transition.
     constexpr uintptr_t kBuildId = 0x1d8;
-    constexpr std::array<uint8_t, 16> build_id{0x4f, 0x1b, 0xda, 0xed, 0x4b, 0x58, 0x78, 0x38, 0xfb, 0x2d, 0xd5, 0xed, 0x66, 0xcb, 0x8d, 0x6a};
     struct FolderSite {
         uintptr_t rva;
         void (*entry)();
         std::array<uint32_t, 5> shape;
         const char *label;
     };
-    const std::array sites{
-        FolderSite{0x156e264, folder_background_progress, {0x6b10003f, 0x54000520, 0xb848b020, 0x8b1c8000, 0xf9402370}, "iOS folder progress"},
-        FolderSite{0x156e2b4, folder_background_transform, {0x6b16001f, 0x54000360, 0xfc407020, 0xfc1f83a0, 0x941867dd}, "iOS folder transform"},
-        FolderSite{0x156e2d0, folder_background_size, {0xf94f1361, 0xb8017001, 0x1e6e1000, 0xfc01b000, 0xf802b01f}, "iOS folder scale fallback"},
-        FolderSite{0x1573e90, folder_background_children, {0xb800f020, 0xd2800080, 0xb800b020, 0x9414351c, 0xaa0003e1}, "iOS folder background"},
+    struct FolderProfile {
+        std::array<uint8_t, 16> build_id;
+        std::array<FolderSite, 4> sites;
+    };
+    const std::array profiles{
+        FolderProfile{
+            {0x4f, 0x1b, 0xda, 0xed, 0x4b, 0x58, 0x78, 0x38, 0xfb, 0x2d, 0xd5, 0xed, 0x66, 0xcb, 0x8d, 0x6a},
+            {{
+                FolderSite{0x156e264, folder_background_progress, {0x6b10003f, 0x54000520, 0xb848b020, 0x8b1c8000, 0xf9402370}, "iOS folder progress"},
+                FolderSite{0x156e2b4, folder_background_transform, {0x6b16001f, 0x54000360, 0xfc407020, 0xfc1f83a0, 0x941867dd}, "iOS folder transform"},
+                FolderSite{0x156e2d0, folder_background_size, {0xf94f1361, 0xb8017001, 0x1e6e1000, 0xfc01b000, 0xf802b01f}, "iOS folder scale fallback"},
+                FolderSite{0x1573e90, folder_background_children, {0xb800f020, 0xd2800080, 0xb800b020, 0x9414351c, 0xaa0003e1}, "iOS folder background"},
+            }},
+        },
+        FolderProfile{
+            {0x4f, 0x1b, 0xda, 0xed, 0x31, 0x75, 0xe7, 0xae, 0xfb, 0x2d, 0xd5, 0xed, 0xbb, 0x96, 0xc6, 0x2c},
+            {{
+                FolderSite{0x156cc44, folder_background_progress, {0x6b10003f, 0x54000520, 0xb848b020, 0x8b1c8000, 0xf9402370}, "iOS folder progress"},
+                FolderSite{0x156cc94, folder_background_transform, {0x6b16001f, 0x54000360, 0xfc407020, 0xfc1f83a0, 0x94186714}, "iOS folder transform"},
+                FolderSite{0x156ccb0, folder_background_size, {0xf94f1361, 0xb8017001, 0x1e6e1000, 0xfc01b000, 0xf802b01f}, "iOS folder scale fallback"},
+                FolderSite{0x1572870, folder_background_children, {0xb800f020, 0xd2800080, 0xb800b020, 0x9414351e, 0xaa0003e1}, "iOS folder background"},
+            }},
+        },
     };
     for (const auto &map : mappings) {
-        if (map.file_offset > sites.front().rva - 8) continue;
+        if (map.file_offset > 0x156e264 - 8) continue;
         const auto generation = nhk::generation_key(map);
-        if (!generation || generation->load_bias > UINTPTR_MAX - sites.back().rva - 8) continue;
+        if (!generation) continue;
         const auto base = static_cast<uintptr_t>(generation->load_bias);
+        std::array<uint8_t, 16> live_id{};
+        if (!nhk::safe_read(base + kBuildId, std::as_writable_bytes(std::span(live_id)))) continue;
+        const auto profile_it = std::ranges::find_if(profiles, [&](const FolderProfile &p) { return p.build_id == live_id; });
+        if (profile_it == profiles.end()) continue;
+        const auto &sites = profile_it->sites;
+        if (map.file_offset > sites.front().rva - 8) continue;
+        if (generation->load_bias > UINTPTR_MAX - sites.back().rva - 8) continue;
         const auto anchor = map.source_at(base + sites.front().rva, sizeof(uint32_t));
         if (!anchor) continue;
-        std::array<uint8_t, build_id.size()> live_id{};
-        if (!nhk::safe_read(base + kBuildId, std::as_writable_bytes(std::span(live_id))) || live_id != build_id) continue;
 
-        std::array<size_t, sites.size()> gate_indices{};
+        std::array<size_t, 4> gate_indices{};
         bool ready = true;
         for (size_t i = 0; i < sites.size(); ++i) {
             const auto &site = sites[i];
@@ -758,8 +780,10 @@ void update_effects(const std::vector<nhk::ExecutableMapping> &mappings,
             modern_advanced_radii, modern_paddings;
         std::vector<uintptr_t> release308_gates, release308_strategies, release308_glass_radii,
             release308_advanced_radii, release308_paddings;
+        std::vector<uintptr_t> release311_strategies, release311_glass_radii,
+            release311_advanced_radii, release311_paddings;
         struct ModernPaddingRead { uintptr_t address; uint32_t original; uint32_t reg; };
-        std::vector<ModernPaddingRead> modern_padding_reads, release308_padding_reads;
+        std::vector<ModernPaddingRead> modern_padding_reads, release308_padding_reads, release311_padding_reads;
         for (const auto &mapping : generation) {
             std::vector<uint32_t> code((mapping.end - mapping.begin) / 4);
             if (!nhk::safe_read(mapping.begin, std::as_writable_bytes(std::span(code)))) continue;
@@ -806,6 +830,14 @@ void update_effects(const std::vector<nhk::ExecutableMapping> &mappings,
                             unbox->reg,
                         });
                 }
+                if (need_native && code[i] == kRelease311PaddingReadShape[0] && matches(candidate, kRelease311PaddingReadShape)) {
+                    if (const auto unbox = find_padding_unbox(candidate.subspan(kRelease311PaddingReadShape.size())))
+                        release311_padding_reads.push_back({
+                            mapping.begin + (i + kRelease311PaddingReadShape.size() + unbox->offset) * 4,
+                            unbox->word,
+                            unbox->reg,
+                        });
+                }
                 if (need_native && (code[i] & 0xfc000000) == 0x94000000 && i + 1 < code.size()) {
                     for (size_t role = 0; role < no_label_shapes.size(); ++role) {
                         const auto &shape = no_label_shapes[role];
@@ -841,6 +873,10 @@ void update_effects(const std::vector<nhk::ExecutableMapping> &mappings,
                     if (matches(candidate, kRelease308GlassRadiusShape)) release308_glass_radii.push_back(mapping.begin + i * 4);
                     if (matches(candidate, kRelease308AdvancedRadiusShape)) release308_advanced_radii.push_back(mapping.begin + i * 4);
                     if (matches(candidate, kRelease308PaddingShape)) release308_paddings.push_back(mapping.begin + i * 4);
+                    if (matches(candidate, kRelease311StrategyShape)) release311_strategies.push_back(mapping.begin + i * 4);
+                    if (matches(candidate, kRelease311GlassRadiusShape)) release311_glass_radii.push_back(mapping.begin + i * 4);
+                    if (matches(candidate, kRelease311AdvancedRadiusShape)) release311_advanced_radii.push_back(mapping.begin + i * 4);
+                    if (matches(candidate, kRelease311PaddingShape)) release311_paddings.push_back(mapping.begin + i * 4);
                 }
             }
         }
@@ -1046,7 +1082,15 @@ void update_effects(const std::vector<nhk::ExecutableMapping> &mappings,
             add_gate(base + selected->position, 0x372000a0,
                 home_native_dock::kNoLabelFallthrough, "no-label-position", home_native_dock::kNoLabelPositionShape);
         }
-        const bool release308_layout = need_native && release8583_supports.size() == 1
+        const bool release311_layout = need_native && release8583_supports.size() == 1
+            && release308_gates.size() == 1 && modern_backgrounds.size() == 1
+            && release311_strategies.size() == 1 && release311_glass_radii.size() == 1
+            && release311_advanced_radii.size() == 1 && release311_paddings.size() == 1
+            && no_label_calls[0].size() == 1 && r308_no_label_offset_calls.size() == 1 && no_label_calls[2].size() == 1
+            && no_label_calls[0][0].second == r308_no_label_offset_calls[0].second
+            && no_label_calls[0][0].second == no_label_calls[2][0].second
+            && source_at(generation, no_label_calls[0][0].second);
+        const bool release308_layout = !release311_layout && need_native && release8583_supports.size() == 1
             && release308_gates.size() == 1 && modern_backgrounds.size() == 1
             && release308_strategies.size() == 1 && release308_glass_radii.size() == 1
             && release308_advanced_radii.size() == 1 && release308_paddings.size() == 1
@@ -1054,8 +1098,9 @@ void update_effects(const std::vector<nhk::ExecutableMapping> &mappings,
             && no_label_calls[0][0].second == r308_no_label_offset_calls[0].second
             && no_label_calls[0][0].second == no_label_calls[2][0].second
             && source_at(generation, no_label_calls[0][0].second);
-        if (release308_layout) {
-            __android_log_print(ANDROID_LOG_INFO, kTag, "Native Dock layout matched 8.01.03.308 by code signatures");
+        if (release311_layout || release308_layout) {
+            __android_log_print(ANDROID_LOG_INFO, kTag, "Native Dock layout matched %s by code signatures",
+                release311_layout ? "8.01.03.311" : "8.01.03.308");
             add_gate(release8583_supports[0] + 8, kRelease8583SupportShape[2], 0x14000001, "support");
             add_gate(modern_backgrounds[0], kModernBackgroundShape[2], 0x14000008, "background");
             add_gate(no_label_calls[0][0].first, r308_no_label_shapes[0][1], kNoLabelFallthrough,
@@ -1068,7 +1113,7 @@ void update_effects(const std::vector<nhk::ExecutableMapping> &mappings,
         // The three Dock label callers must share a predicate in this image.
         // Unique layout and material signatures let compatible builds move
         // functions without requiring a new set of release offsets.
-        const bool modern_layout = !release308_layout && need_native && release8583_supports.size() == 1
+        const bool modern_layout = !release311_layout && !release308_layout && need_native && release8583_supports.size() == 1
             && gates.size() == 1 && modern_backgrounds.size() == 1
             && modern_strategies.size() == 1 && modern_glass_radii.size() == 1
             && modern_advanced_radii.size() == 1 && modern_paddings.size() == 1
@@ -1088,7 +1133,7 @@ void update_effects(const std::vector<nhk::ExecutableMapping> &mappings,
         // 8583 and 8593 share the support bytes. Choose exactly one complete
         // layout; a shared predicate alone must never select another image's RVAs.
         bool release8593 = false;
-        if (need_native && !release308_layout && !modern_layout && release8583_supports.size() == 1) {
+        if (need_native && !release311_layout && !release308_layout && !modern_layout && release8583_supports.size() == 1) {
             struct Layout {
                 uintptr_t support, background, layout, offset, position;
                 const char *name;
@@ -1160,7 +1205,13 @@ void update_effects(const std::vector<nhk::ExecutableMapping> &mappings,
                 home_native_dock::kNoLabelFallthrough, "no-label-position", home_native_dock::kNoLabelPositionShape);
         }
         const bool release8583 = release8583_supports.size() == 1;
-        if (release308_layout) {
+        if (release311_layout) {
+            gates = std::move(release308_gates);
+            strategies = std::move(release311_strategies);
+            glass_radii = std::move(release311_glass_radii);
+            advanced_radii = std::move(release311_advanced_radii);
+            paddings = std::move(release311_paddings);
+        } else if (release308_layout) {
             gates = std::move(release308_gates);
             strategies = std::move(release308_strategies);
             glass_radii = std::move(release308_glass_radii);
@@ -1182,20 +1233,24 @@ void update_effects(const std::vector<nhk::ExecutableMapping> &mappings,
             advanced_radii = std::move(release8583_advanced_radii);
             paddings = std::move(release8583_paddings);
         }
-        const auto &gate_shape = release308_layout ? kRelease308GateShape : kGateShape;
-        const auto &strategy_shape = release308_layout ? kRelease308StrategyShape
+        const auto &gate_shape = (release311_layout || release308_layout) ? kRelease308GateShape : kGateShape;
+        const auto &strategy_shape = release311_layout ? kRelease311StrategyShape
+            : release308_layout ? kRelease308StrategyShape
             : modern_layout ? kModernStrategyShape
             : release8593 ? kRelease8593StrategyShape
             : release8583 ? kRelease8583StrategyShape : kStrategyShape;
-        const auto &glass_shape = release308_layout ? kRelease308GlassRadiusShape
+        const auto &glass_shape = release311_layout ? kRelease311GlassRadiusShape
+            : release308_layout ? kRelease308GlassRadiusShape
             : modern_layout ? kModernGlassRadiusShape
             : release8593 ? kRelease8593GlassRadiusShape
             : release8583 ? kRelease8583GlassRadiusShape : kGlassRadiusShape;
-        const auto &advanced_shape = release308_layout ? kRelease308AdvancedRadiusShape
+        const auto &advanced_shape = release311_layout ? kRelease311AdvancedRadiusShape
+            : release308_layout ? kRelease308AdvancedRadiusShape
             : modern_layout ? kModernAdvancedRadiusShape
             : release8593 ? kRelease8593AdvancedRadiusShape
             : release8583 ? kRelease8583AdvancedRadiusShape : kAdvancedRadiusShape;
-        const auto &padding_shape = release308_layout ? kRelease308PaddingShape
+        const auto &padding_shape = release311_layout ? kRelease311PaddingShape
+            : release308_layout ? kRelease308PaddingShape
             : modern_layout ? kModernPaddingShape
             : release8583 ? kRelease8583PaddingShape : kPaddingShape;
         if (need_native && gates.size()==1 && strategies.size()==1 && glass_radii.size()==1 && advanced_radii.size()==1 && paddings.size()==1) {
@@ -1250,8 +1305,9 @@ void update_effects(const std::vector<nhk::ExecutableMapping> &mappings,
             add_native(glass_radii[0]+22*4,glass_shape[22],2);
             add_native(advanced_radii[0]+28*4,advanced_shape[28],3);
             add_native(paddings[0]+9*4,padding_shape[9],4);
-            const auto &live_padding_reads = release308_layout ? release308_padding_reads : modern_padding_reads;
-            if ((release308_layout || modern_layout) && !live_padding_reads.empty()) {
+            const auto &live_padding_reads = release311_layout ? release311_padding_reads
+                : release308_layout ? release308_padding_reads : modern_padding_reads;
+            if ((release311_layout || release308_layout || modern_layout) && !live_padding_reads.empty()) {
                 __android_log_print(ANDROID_LOG_INFO, kTag,
                     "Native Dock live padding reads matched: %zu sites", live_padding_reads.size());
                 for (const auto &site : live_padding_reads)

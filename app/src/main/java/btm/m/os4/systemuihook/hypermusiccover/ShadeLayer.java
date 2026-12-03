@@ -345,9 +345,8 @@ public final class ShadeLayer {
         } else {
             opacity = IosNotificationCenterPresentation.visualAlpha();
         }
-        float cover = iosHorizontalWallpaperCover();
-        updateIosSwitchClip(sFrame, cover);
-        if (sFrame.getAlpha() != (cover > 0f ? 1f : opacity)) sFrame.setAlpha(cover > 0f ? 1f : opacity);
+        updateIosSwitchClip(sFrame, 0f);
+        if (sFrame.getAlpha() != opacity) sFrame.setAlpha(opacity);
         if (sFrame.getVisibility() != View.VISIBLE) sFrame.setVisibility(View.VISIBLE);
         sEffectOn = showWallpaper;
         boolean landscape = isLandscapeFrame();

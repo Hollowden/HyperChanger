@@ -182,6 +182,7 @@ class HyperSystemUiModule : XposedModule() {
             tr = ::tr,
             readContext = ::readContext,
             applicationContext = { systemUiApplicationContext },
+            showGlobalActions = ::showCachedGlobalActions,
         )
     }
     private val notificationHooks by lazy {
@@ -1055,6 +1056,14 @@ class HyperSystemUiModule : XposedModule() {
                 applyMiniPlayerMaterial(view, miniPlayerAppearance(getRemotePreferences(REMOTE_PREFERENCE_GROUP)), loader)
             }
         }.onFailure { HookModuleLogger.log(this, android.util.Log.ERROR, "HyperMusicCover", "Runtime installation failed in ${param.packageName}", it) }
+        if (param.packageName == DOUYIN_PACKAGE_NAME) {
+            runCatching {
+                DouyinAudioMixGuardHooks.install(this, getRemotePreferences(REMOTE_PREFERENCE_GROUP))
+            }.onFailure { error ->
+                HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install Douyin AudioMix guard hooks", error)
+            }
+            return
+        }
         if (param.packageName == "com.xiaomi.trustservice") {
             val preferences = getRemotePreferences(REMOTE_PREFERENCE_GROUP)
             if (preferences.isEnvironmentDetectionEnabled() && preferences.getBoolean(KEY_TRUSTSERVICE_DIAGNOSTICS, false)) {
@@ -2758,25 +2767,36 @@ class HyperSystemUiModule : XposedModule() {
                 root.addView(button, ViewGroup.LayoutParams(size, size))
             }
         }
+        val newlyAdded = existingPlus == null || existingPower == null
         addButton(existingPlus, CONTROL_CENTER_PLUS_TAG, CONTROL_CENTER_PLUS_PATH, Gravity.TOP or Gravity.START)
         addButton(existingPower, CONTROL_CENTER_POWER_TAG, CONTROL_CENTER_POWER_PATH, Gravity.TOP or Gravity.END)
         synchronized(controlCenterButtonsLock) {
             controlCenterPlusButton = existingPlus ?: root.findViewWithTag(CONTROL_CENTER_PLUS_TAG)
             controlCenterPowerButton = existingPower ?: root.findViewWithTag(CONTROL_CENTER_POWER_TAG)
         }
-        synchronized(controlCenterButtonsLock) {
-            listOf(controlCenterPlusButton, controlCenterPowerButton).forEach { button ->
-                button?.let { target ->
-                    applyControlCenterTopButtonIconScale(target, preferences)
-                    val materialLayer = (target as? ViewGroup)
-                        ?.findViewWithTag<View>("${target.tag}.background") as? ImageView
-                        ?: target as? ImageView
-                    materialLayer?.let {
-                        applyControlCenterTopButtonBackground(
-                            it,
-                            preferences,
-                            controlCenterTopButtonsMaterialClassLoader(root),
-                        )
+        val topButtonsStyleKey = listOf(
+            readControlCenterTopButtonsGlassSettings(preferences),
+            readControlCenterTopButtonsGeometry(preferences),
+            referenceTopButtonFace(preferences),
+            readControlCenterLiquidGlass(preferences),
+        )
+        val styleChanged = newlyAdded || topButtonsStyleKey != lastControlCenterTopButtonsStyleKey
+        if (styleChanged) {
+            lastControlCenterTopButtonsStyleKey = topButtonsStyleKey
+            synchronized(controlCenterButtonsLock) {
+                listOf(controlCenterPlusButton, controlCenterPowerButton).forEach { button ->
+                    button?.let { target ->
+                        applyControlCenterTopButtonIconScale(target, preferences)
+                        val materialLayer = (target as? ViewGroup)
+                            ?.findViewWithTag<View>("${target.tag}.background") as? ImageView
+                            ?: target as? ImageView
+                        materialLayer?.let {
+                            applyControlCenterTopButtonBackground(
+                                it,
+                                preferences,
+                                controlCenterTopButtonsMaterialClassLoader(root),
+                            )
+                        }
                     }
                 }
             }
@@ -2804,7 +2824,9 @@ class HyperSystemUiModule : XposedModule() {
                 preferences.getBoolean(KEY_HIDE_CONTROL_CENTER_EDIT_BUTTON, false),
                 readControlCenterTopButtonsGeometry(preferences).spacingDp)
         }
-        btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.INFO, TAG, "Control-center top buttons injected into ${root.javaClass.name}")
+        if (newlyAdded) {
+            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.INFO, TAG, "Control-center top buttons injected into ${root.javaClass.name}")
+        }
     }
 
     private fun referenceTopButtonFace(preferences: SharedPreferences): Boolean =
@@ -3561,6 +3583,7 @@ class HyperSystemUiModule : XposedModule() {
         classLoader: ClassLoader,
         preferences: SharedPreferences,
     ) {
+        installControlCenterHideDynamicIslandHook(classLoader, preferences)
         if (!ModuleSafetyRuntime.allows(SafetySection.ISLAND)) return
         installDynamicIslandBackgroundHooks(classLoader, preferences)
         systemUiHooks.installDynamicIslandLayoutHooks(classLoader, preferences)
@@ -3980,6 +4003,11 @@ class HyperSystemUiModule : XposedModule() {
                             dynamicIslandHooksInstalled = false
                             btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not initialize dynamic-island hooks from plugin loader", error)
                         }
+                    }
+                }
+                if (loadedClass.name == "miui.systemui.dynamicisland.window.DynamicIslandWindowViewController") {
+                    loadedClass.classLoader?.let { pluginClassLoader ->
+                        installControlCenterHideDynamicIslandHook(pluginClassLoader, preferences)
                     }
                 }
                 if (loadedClass.name == PLUGIN_NOTIFICATION_SETTINGS_MANAGER_CLASS &&
@@ -7568,43 +7596,66 @@ class HyperSystemUiModule : XposedModule() {
                 0,
                 FrameLayout.LayoutParams(diameter, diameter, Gravity.CENTER),
             )
+            LockscreenShortcutGlassOwnership.setBackgroundMode(shortcutContainer, backgroundMode)
+            LockscreenShortcutGlassOwnership.onBackgroundAdded(shortcutContainer, glassBackground)
             glassBackground.invalidateOutline()
-            if (backgroundMode == SHORTCUT_BACKGROUND_SOFT_GLASS &&
-                liquidGlass.setLockscreenFace(glassBackground, SoftGlassSlot.LOCKSCREEN_SHORTCUT)) {
-                applyShortcutIconColorMode(shortcutContainer, shortcutIconColorMode(preferences))
-                return@forEach
-            }
             // Match the platform's layout-bound material initialization: SDF dimensions
             // are zero before layout and cannot describe a usable glass surface.
-            val applyMaterial = {
+            val applyMaterial: (ImageView) -> Unit = { surface ->
                 runCatching {
+                    surface.tag = SHORTCUT_GLASS_TAG
                     when (backgroundMode) {
-                        SHORTCUT_BACKGROUND_ADVANCED_MATERIAL -> applyLegacyBackdropMaterial(
-                            view = glassBackground,
-                            opacity = shortcutSettings.advancedOpacity,
-                            blurRadius = shortcutSettings.advancedBlur,
-                            color = shortcutSettings.advancedColor,
-                            showHighlight = shortcutSettings.advancedHighlight,
-                            classLoader = classLoader,
-                        )
+                        SHORTCUT_BACKGROUND_NONE -> {
+                            liquidGlass.setLockscreenFace(surface, null)
+                            surface.background = null
+                            surface.setImageDrawable(GradientDrawable().apply { setColor(Color.TRANSPARENT) })
+                        }
+                        SHORTCUT_BACKGROUND_PURE_COLOR -> {
+                            liquidGlass.setLockscreenFace(surface, null)
+                            surface.setImageDrawable(null)
+                            surface.setBackgroundColor(shortcutSettings.pureColor)
+                        }
+                        SHORTCUT_BACKGROUND_ADVANCED_MATERIAL -> {
+                            liquidGlass.setLockscreenFace(surface, null)
+                            surface.background = null
+                            surface.setImageDrawable(GradientDrawable().apply { setColor(Color.argb(1, 255, 255, 255)) })
+                            applyLegacyBackdropMaterial(
+                                view = surface,
+                                opacity = shortcutSettings.advancedOpacity,
+                                blurRadius = shortcutSettings.advancedBlur,
+                                color = shortcutSettings.advancedColor,
+                                showHighlight = shortcutSettings.advancedHighlight,
+                                classLoader = classLoader,
+                            )
+                        }
                         SHORTCUT_BACKGROUND_SOFT_GLASS -> {
-                            applyLockscreenSoftGlassMaterial(glassBackground, classLoader, shortcutSettings.activeGlass(preferences))
+                            surface.background = null
+                            surface.setImageDrawable(GradientDrawable().apply { setColor(Color.argb(1, 255, 255, 255)) })
+                            if (!liquidGlass.setLockscreenFace(surface, SoftGlassSlot.LOCKSCREEN_SHORTCUT)) {
+                                applyLockscreenSoftGlassMaterial(surface, classLoader, shortcutSettings.activeGlass(preferences))
+                            }
                         }
                     }
                 }.onFailure { btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not initialize shortcut material", it) }
                 Unit
             }
+            LockscreenShortcutGlassOwnership.setMaterial(shortcutContainer) { surface -> applyMaterial(surface) }
+            if (backgroundMode == SHORTCUT_BACKGROUND_SOFT_GLASS &&
+                liquidGlass.setLockscreenFace(glassBackground, SoftGlassSlot.LOCKSCREEN_SHORTCUT)) {
+                applyShortcutIconColorMode(shortcutContainer, shortcutIconColorMode(preferences))
+                return@forEach
+            }
             glassBackground.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
                 if (right > left && bottom > top &&
-                    (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop)) applyMaterial()
+                    (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop)) applyMaterial(glassBackground)
             }
             glassBackground.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
                 override fun onViewAttachedToWindow(view: View) {
-                    view.post { if (view.isAttachedToWindow && view.width > 0 && view.height > 0) applyMaterial() }
+                    view.post { if (view.isAttachedToWindow && view.width > 0 && view.height > 0) applyMaterial(glassBackground) }
                 }
                 override fun onViewDetachedFromWindow(view: View) = Unit
             })
-            if (glassBackground.isAttachedToWindow && glassBackground.width > 0 && glassBackground.height > 0) applyMaterial()
+            if (glassBackground.isAttachedToWindow && glassBackground.width > 0 && glassBackground.height > 0) applyMaterial(glassBackground)
             applyShortcutIconColorMode(shortcutContainer, shortcutIconColorMode(preferences))
         }
         btm.m.os4.systemuihook.HookModuleLogger.log(this,
@@ -11010,6 +11061,107 @@ class HyperSystemUiModule : XposedModule() {
                 btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.DEBUG, TAG, "Deferred corner-radius target unavailable: $className", error)
             }
         }
+        installControlCenterHideDynamicIslandHook(classLoader, preferences)
+    }
+
+    private val dynamicIslandCcHiddenControllers = Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<Any, Boolean>()))
+    private val dynamicIslandRealNotifAppearance = Collections.synchronizedMap(WeakHashMap<Any, Boolean>())
+    private val dynamicIslandCcHookedClasses = Collections.synchronizedSet(HashSet<Class<*>>())
+    private val dynamicIslandCcInternalDispatch = ThreadLocal<Boolean>()
+
+    private fun installControlCenterHideDynamicIslandHook(classLoader: ClassLoader, preferences: SharedPreferences) {
+        if (!ModuleSafetyRuntime.allows(SafetySection.CONTROL_CENTER)) return
+        runCatching {
+            val vcClass = classLoader.loadClass("miui.systemui.dynamicisland.window.DynamicIslandWindowViewController")
+            if (!dynamicIslandCcHookedClasses.add(vcClass)) return
+            val ccExpandedMethod = vcClass.getDeclaredMethod("controlCenterExpanded", Boolean::class.javaPrimitiveType).apply { isAccessible = true }
+            val getWindowState = vcClass.getMethod("getWindowState")
+            val notifAppearanceMethod = runCatching {
+                vcClass.getDeclaredMethod("notificationAppearance", Boolean::class.javaPrimitiveType).apply { isAccessible = true }
+            }.getOrNull()
+
+            // 记录系统真实的通知中心显隐状态，防止控制中心 <-> 通知中心互滑时互相覆盖
+            if (notifAppearanceMethod != null) {
+                hookDeoptimized(notifAppearanceMethod)
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .setId("cc-hide-dynamic-island:notification-appearance-guard")
+                    .intercept { chain ->
+                        if (dynamicIslandCcInternalDispatch.get() == true) {
+                            return@intercept chain.proceed()
+                        }
+                        val controller = chain.thisObject
+                        val showing = chain.getArg(0) as? Boolean
+                        if (controller != null && showing != null) {
+                            dynamicIslandRealNotifAppearance[controller] = showing
+                            if (!showing && dynamicIslandCcHiddenControllers.contains(controller)) {
+                                // 控制中心仍展开并处于自动隐藏超级岛状态，延后到控制中心收起时再恢复
+                                return@intercept null
+                            }
+                        }
+                        chain.proceed()
+                    }
+            }
+
+            hookDeoptimized(ccExpandedMethod)
+                .setExceptionMode(ExceptionMode.PROTECTIVE)
+                .setId("cc-hide-dynamic-island:control-center-expanded")
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    val controller = chain.thisObject ?: return@intercept result
+                    val expanded = chain.getArg(0) as? Boolean ?: return@intercept result
+                    val enabled = ModuleSafetyRuntime.allows(SafetySection.CONTROL_CENTER) &&
+                        preferences.getBoolean(KEY_CONTROL_CENTER_HIDE_DYNAMIC_ISLAND, false)
+                    val shouldApply = if (expanded) {
+                        enabled
+                    } else {
+                        dynamicIslandCcHiddenControllers.remove(controller) &&
+                            dynamicIslandRealNotifAppearance[controller] != true
+                    }
+                    if (!shouldApply) return@intercept result
+                    if (expanded) dynamicIslandCcHiddenControllers.add(controller)
+                    runCatching {
+                        val windowState = getWindowState.invoke(controller)
+                        // 同步写入 TempHiddenType.NOTIFICATION_APPEARANCE，触发原生丝滑临时隐藏过渡
+                        if (windowState != null) {
+                            runCatching {
+                                val setTempHiddenType = windowState.javaClass.methods.firstOrNull { m ->
+                                    m.name == "setTempHiddenType" && m.parameterCount == 1
+                                }
+                                val enumType = setTempHiddenType?.parameterTypes?.firstOrNull()
+                                val notifEnum = enumType?.enumConstants?.firstOrNull { c ->
+                                    (c as? Enum<*>)?.name == "NOTIFICATION_APPEARANCE"
+                                }
+                                if (setTempHiddenType != null && notifEnum != null) {
+                                    setTempHiddenType.invoke(windowState, notifEnum)
+                                }
+                            }
+                        }
+                        val notifFlow = windowState?.javaClass?.getMethod("getNotificationAppearance")?.invoke(windowState)
+                        // 精确匹配 StateFlow#setValue(Object) / 混淆名 i(Object)，直接驱动原生状态流，不受第三方通知中心拦截影响
+                        val setValueMethod = notifFlow?.javaClass?.methods?.firstOrNull { m ->
+                            m.parameterCount == 1 &&
+                                m.parameterTypes[0] == Any::class.java &&
+                                (m.name == "setValue" || m.name == "i")
+                        }
+                        if (setValueMethod != null) {
+                            setValueMethod.invoke(notifFlow, expanded)
+                        } else if (notifAppearanceMethod != null) {
+                            dynamicIslandCcInternalDispatch.set(true)
+                            try {
+                                notifAppearanceMethod.invoke(controller, expanded)
+                            } finally {
+                                dynamicIslandCcInternalDispatch.remove()
+                            }
+                        }
+                    }.onFailure { err ->
+                        HookModuleLogger.log(this, Log.WARN, TAG, "Could not toggle dynamic island on control-center expand", err)
+                    }
+                    result
+                }
+            HookModuleLogger.log(this, Log.INFO, TAG, "Installed control-center auto-hide dynamic island hook on ${vcClass.classLoader}")
+        }.onFailure { error ->
+            HookModuleLogger.log(this, Log.DEBUG, TAG, "DynamicIslandWindowViewController unavailable for control-center hide hook", error)
+        }
     }
 
     private fun installThirdPartyWallpaperDepthHook(
@@ -12957,6 +13109,7 @@ class HyperSystemUiModule : XposedModule() {
         private var globalActionsImpl: Any? = null
         private var commandQueue: Any? = null
         private val controlCenterButtonsLock = Any()
+        private var lastControlCenterTopButtonsStyleKey: Any? = null
         private var controlCenterRoot: ViewGroup? = null
         private var controlCenterEditTarget: View? = null
         private var systemUiClassLoader: ClassLoader? = null

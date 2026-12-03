@@ -87,6 +87,9 @@ internal class QuickSearchTranslateHooks(
 
     @Volatile private var settings = QuickSearchTranslateSettings()
     @Volatile private var softGlass = SoftGlassSettings(enabled = true).normalized()
+    @Volatile private var liquidGlassActive = true
+    @Volatile private var applyLogEnabled = true
+    @Volatile private var clearFrost = ClearFrostSettings()
     private var prefListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
 
     private companion object {
@@ -113,13 +116,23 @@ internal class QuickSearchTranslateHooks(
         if (installed) return
         settings = readQuickSearchTranslateSettings(preferences)
         softGlass = resolveCardSoftGlass(preferences)
+        liquidGlassActive = isLiquidGlassEnabled(preferences)
+        applyLogEnabled = preferences.getBoolean(KEY_LIQUID_GLASS_APPLY_LOG, true)
+        clearFrost = readClearFrostSettings(preferences)
         if (prefListener == null) {
             prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
                 if (key == null || key.startsWith("quick_search_translate_")) {
                     settings = readQuickSearchTranslateSettings(preferences)
                 }
-                if (key == null || key == SoftGlassSlot.SEARCH.key) {
+                if (key == null || key == KEY_LIQUID_GLASS_APPLY_LOG) {
+                    applyLogEnabled = preferences.getBoolean(KEY_LIQUID_GLASS_APPLY_LOG, true)
+                }
+                if (key == null || key == SoftGlassSlot.SEARCH.key ||
+                    key == KEY_LIQUID_GLASS_ENABLED || key == KEY_CLEAR_FROST_ENABLED ||
+                    key.startsWith(CLEAR_FROST_PREFIX)) {
                     softGlass = resolveCardSoftGlass(preferences)
+                    liquidGlassActive = isLiquidGlassEnabled(preferences)
+                    clearFrost = readClearFrostSettings(preferences)
                     mainHandler.post {
                         synchronized(controllers) {
                             controllers.values.forEach { it.refreshMaterial() }
@@ -1086,6 +1099,8 @@ internal class QuickSearchTranslateHooks(
             runCatching { root.removeOnAttachStateChangeListener(attachListener) }
             runCatching { root.viewTreeObserver.removeOnPreDrawListener(preDrawListener) }
             runCatching { cardContainer.removeOnLayoutChangeListener(cardLayoutListener) }
+            LocalWindowLiquidGlass.detach(cardContainer)
+            LocalWindowLiquidGlass.detach(inputContainer)
             PortalGlassMaterial.clear(cardContainer)
             boundWatchers.forEach { (et, w) -> runCatching { et.removeTextChangedListener(w) } }
             boundWatchers.clear()
@@ -1104,19 +1119,40 @@ internal class QuickSearchTranslateHooks(
             disablePassWindowBlur(cardContainer)
             View::class.java.getMethod("setMiBackgroundBlurMode", Int::class.javaPrimitiveType)
                 .invoke(cardContainer, 1)
-            val tuned = softGlass.copy(
-                refractionBlur = maxOf(softGlass.refractionBlur, 84),
-            ).normalized()
-            PortalGlassMaterial.apply(cardContainer, tuned)
-            View::class.java.getMethod("setMiBackgroundBlurRadius", Int::class.javaPrimitiveType)
-                .invoke(cardContainer, 116)
+            val isClear = softGlass.fixedStyle == FixedGlassStyle.CLEAR
+            val tuned = if (isClear) {
+                softGlass.normalized()
+            } else {
+                softGlass.copy(refractionBlur = maxOf(softGlass.refractionBlur, 84)).normalized()
+            }
+            PortalGlassMaterial.apply(cardContainer, tuned, if (isClear) 0 else 116)
             true
         }.getOrDefault(false)
 
         private fun applyCardSurface() {
             cardContainer.clipToOutline = true
             cardContainer.elevation = 0f
-            val glassApplied = applyUnifiedGlassMaterial()
+            LocalWindowLiquidGlass.detach(cardContainer)
+            LocalWindowLiquidGlass.detach(inputContainer)
+            if (clearFrost.enabled) {
+                disablePassWindowBlur(cardContainer)
+                runCatching { PortalGlassMaterial.applyClearFrost(cardContainer, clearFrost, 116) }
+                cardContainer.background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(24f).toFloat()
+                    setColor(Color.TRANSPARENT)
+                }
+                return
+            }
+            val glassApplied = if (liquidGlassActive) applyUnifiedGlassMaterial() else false
+            if (glassApplied && applyLogEnabled) {
+                HookModuleLogger.log(
+                    module,
+                    Log.INFO,
+                    logTag,
+                    "Applied QuickSearchBox native liquid glass (style=${softGlass.fixedStyle?.id})",
+                )
+            }
             // 柔雾清晰半透明玻璃底：既保留 OS4 42 槽位液态折射高光边框，又大幅提升文字对比度不晃眼
             val bgColor = if (glassApplied) Color.argb(122, 20, 24, 36) else Color.argb(208, 24, 28, 38)
             val strokeColor = if (glassApplied) Color.argb(46, 255, 255, 255) else Color.argb(56, 255, 255, 255)

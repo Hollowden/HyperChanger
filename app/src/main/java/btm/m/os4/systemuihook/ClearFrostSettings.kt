@@ -61,6 +61,7 @@ internal fun writeClearFrostSettings(p: SharedPreferences, value: ClearFrostSett
     val s = value.normalized()
     p.edit().apply {
         putBoolean(KEY_CLEAR_FROST_ENABLED, s.enabled)
+        if (s.enabled) putBoolean(KEY_LIQUID_GLASS_ENABLED, false)
         putInt("${CLEAR_FROST_PREFIX}cc_theme_mode", s.controlCenterThemeMode)
         putBoolean("${CLEAR_FROST_PREFIX}separate_scopes", s.separateScopes)
         putString("${CLEAR_FROST_PREFIX}light_style", s.lightStyle)

@@ -820,8 +820,8 @@ private fun categorySearchItems(): List<CategorySearchItem> = listOf(
         PageId.STATUS,
     ),
     CategorySearchItem(
-        tr("cc_focus_default_dnd_name", "勿扰模式"),
-        tr("cc_dnd_capsule_hint", "点按整张卡片即可打开或关闭系统勿扰模式。"),
+        tr("cc_focus_mode_title", "专注模式"),
+        tr("category_search_cc_focus_mode_description", "当勿扰模式磁贴调整为 2×1 或更宽时启用类似 iOS 专注模式胶囊样式与模式选择面板，支持自定义图标与文本。"),
         setOf(ScopeApplication.SYSTEM_UI),
         PageId.CONTROL_CENTER_FOCUS_MODE,
     ),
@@ -926,7 +926,9 @@ private fun categoryDeepSearchItems(): List<CategorySearchItem> {
         entry("移动网络类型参数微调", "移动网络类型参数微调", PageId.STATUS_MOBILE_NETWORK_TYPE_TUNING, ui),
         entry("锁屏小组件背景设置", "锁屏小组件背景设置", PageId.LOCKSCREEN_WIDGET_BACKGROUND, ui, ScopeApplication.AOD),
         entry("歌词库", "歌词库", PageId.LYRIC_LIBRARY, ui),
-        entry("fixedGlassStyles", "玻璃样式", PageId.SOFT_GLASS_PARAMETERS, ui),
+        entry("fixedGlassStyles", "液态玻璃样式", PageId.SOFT_GLASS_PARAMETERS, ui),
+        entry("clearFrostTitle", "清透磨砂材质参数调整", PageId.CLEAR_FROST_PARAMETERS, ui),
+        entry("clearFrostPresets", "清透磨砂材质预设", PageId.CLEAR_FROST_PRESETS, ui),
         entry("导航与通知预设", "导航与通知预设", PageId.SHADE_PRESETS, ui),
         entry("联系人与拨号背景", "联系人与拨号背景", PageId.CONTACTS_DIALER_BACKGROUND, ScopeApplication.CONTACTS_DIALER),
         entry("侧边栏玻璃参数", "侧边栏玻璃参数", PageId.SIDEBAR_GLASS, ScopeApplication.SECURITY_CENTER),
@@ -3242,24 +3244,73 @@ private fun OtherSectionPage(
             }
         }
         if (section == PageId.OTHER_EXPERIMENTAL) item {
-            Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
-                SharedViewArrowPreference(
-                    title = tr("quick_search_translate_title", "下拉搜索增强"),
-                    summary = tr("quick_search_translate_entry_summary", "实时学术查词翻译、欧路/DeepL联动与自定义搜索引擎/Edge"),
-                    onClick = { open(PageId.QUICK_SEARCH_TRANSLATE) },
+            val localPowerPrefs = remember(context) { context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, 0) }
+            var douyinAudioMixGuard by remember(service) {
+                mutableStateOf(
+                    scopedPrefs.getBoolean(
+                        KEY_DOUYIN_BG_AUDIOMIX_GUARD,
+                        localPowerPrefs.getBoolean(KEY_DOUYIN_BG_AUDIOMIX_GUARD, true),
+                    ),
                 )
-                SharedViewArrowPreference(
-                    title = tr("环境检测", "环境检测"),
-                    onClick = { open(PageId.ENVIRONMENT_DETECTION) },
+            }
+            var secondsScreenOffPause by remember(service) {
+                mutableStateOf(
+                    scopedPrefs.getBoolean(
+                        KEY_STATUS_BAR_SECONDS_SCREEN_OFF_PAUSE,
+                        localPowerPrefs.getBoolean(KEY_STATUS_BAR_SECONDS_SCREEN_OFF_PAUSE, true),
+                    ),
                 )
-                SharedViewArrowPreference(
-                    title = tr("cloudControlTitle", "云控"),
-                    onClick = { open(PageId.CLOUD_CONTROL) },
-                )
-                SharedViewArrowPreference(
-                    title = tr("privacyGuardTitle", "预装隐私拦截"),
-                    onClick = { open(PageId.PRIVACY_GUARD) },
-                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+                    SharedViewArrowPreference(
+                        title = tr("quick_search_translate_title", "下拉搜索增强"),
+                        summary = tr("quick_search_translate_entry_summary", "实时学术查词翻译、欧路/DeepL联动与自定义搜索引擎/Edge"),
+                        onClick = { open(PageId.QUICK_SEARCH_TRANSLATE) },
+                    )
+                    SharedViewArrowPreference(
+                        title = tr("环境检测", "环境检测"),
+                        onClick = { open(PageId.ENVIRONMENT_DETECTION) },
+                    )
+                    SharedViewArrowPreference(
+                        title = tr("cloudControlTitle", "云控"),
+                        onClick = { open(PageId.CLOUD_CONTROL) },
+                    )
+                    SharedViewArrowPreference(
+                        title = tr("privacyGuardTitle", "预装隐私拦截"),
+                        onClick = { open(PageId.PRIVACY_GUARD) },
+                    )
+                }
+                Group(tr("powerSavingGuardsTitle", "省电守护")) {
+                    SwitchPreference(
+                        title = tr("douyinAudioMixGuardTitle", "抖音后台 AudioMix 防唤醒锁泄漏"),
+                        summary = tr(
+                            "douyinAudioMixGuardSummary",
+                            "抖音退至后台或息屏超过 8 秒后自动暂停并冲刷残留音频轨道，防止阻止 Deep Doze 导致夜间偷电；切回前台自动恢复。",
+                        ),
+                        checked = douyinAudioMixGuard,
+                        onCheckedChange = { enabled ->
+                            douyinAudioMixGuard = enabled
+                            localPowerPrefs.edit().putBoolean(KEY_DOUYIN_BG_AUDIOMIX_GUARD, enabled).apply()
+                            service?.getRemotePreferences(REMOTE_PREFERENCE_GROUP)
+                                ?.edit()?.putBoolean(KEY_DOUYIN_BG_AUDIOMIX_GUARD, enabled)?.apply()
+                        },
+                    )
+                    SwitchPreference(
+                        title = tr("statusBarSecondsScreenOffPauseTitle", "状态栏显秒息屏暂停轮询"),
+                        summary = tr(
+                            "statusBarSecondsScreenOffPauseSummary",
+                            "屏幕关闭后自动停止状态栏显秒每秒刷新，亮屏后立即恢复，降低息屏唤醒功耗。",
+                        ),
+                        checked = secondsScreenOffPause,
+                        onCheckedChange = { enabled ->
+                            secondsScreenOffPause = enabled
+                            localPowerPrefs.edit().putBoolean(KEY_STATUS_BAR_SECONDS_SCREEN_OFF_PAUSE, enabled).apply()
+                            service?.getRemotePreferences(REMOTE_PREFERENCE_GROUP)
+                                ?.edit()?.putBoolean(KEY_STATUS_BAR_SECONDS_SCREEN_OFF_PAUSE, enabled)?.apply()
+                        },
+                    )
+                }
             }
         }
     }
@@ -4510,8 +4561,13 @@ private fun RestartScopesPage(
     )
     val systemFeatureTargets = listOf(
         ScopeApplication.SETTINGS,
-        ScopeApplication.GOOGLE_PLAY_SERVICES,
         ScopeApplication.PERSONAL_ASSISTANT,
+        ScopeApplication.SECURITY_CENTER,
+        ScopeApplication.PORTAL,
+        ScopeApplication.QUICK_SEARCH_BOX,
+        ScopeApplication.AIRDROP,
+        ScopeApplication.MILINK_SERVICE,
+        ScopeApplication.GOOGLE_PLAY_SERVICES,
         ScopeApplication.SUBSCREEN_CENTER,
         ScopeApplication.SYSTEM_UPDATE,
         ScopeApplication.SOUND_EFFECT,
@@ -4523,25 +4579,28 @@ private fun RestartScopesPage(
         ScopeApplication.GALLERY,
         ScopeApplication.CAMERA,
         ScopeApplication.MEDIA_EDITOR,
+        ScopeApplication.CONTACTS_DIALER,
+        ScopeApplication.HTML_VIEWER,
+        ScopeApplication.JOYOSE,
     )
     val otherTargets = listOf(
-        ScopeApplication.SECURITY_CENTER,
-        ScopeApplication.CONTACTS_DIALER,
-        ScopeApplication.PORTAL,
         ScopeApplication.APPLE_MUSIC,
+        ScopeApplication.NETEASE_MUSIC,
+        ScopeApplication.XIAOHEIHE,
+        ScopeApplication.DOUYIN,
         ScopeApplication.WEIBO,
         ScopeApplication.XIAOHONGSHU,
         ScopeApplication.XIAOMI_STORE,
         ScopeApplication.XIAOMI_WALLET,
         ScopeApplication.MI_SMART_CARD,
         ScopeApplication.XIAOMI_HEALTH,
+        ScopeApplication.LUCKIN_COFFEE,
         ScopeApplication.REDDIT,
         ScopeApplication.TENCENT_MEETING,
         ScopeApplication.DOUSHENGSHENG,
         ScopeApplication.MEITUAN,
         ScopeApplication.MEITUAN_TAKEOUT,
         ScopeApplication.CMB_BANK,
-        ScopeApplication.WECHAT,
         ScopeApplication.QQ,
         ScopeApplication.PINDUODUO,
         ScopeApplication.INSTAGRAM,
@@ -5082,49 +5141,18 @@ private fun DesktopDockPage(
                 exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = .96f),
             ) {
                 Group(tr("Dock 背景材质", "Dock 背景材质")) {
-                    if (settings.material != 1) {
-                        SwitchPreference(
-                            title = tr("dockUnlockEntryAnimation", "解锁入场动画"),
-                            checked = settings.entryAnimation,
-                            onCheckedChange = { value -> update { it.copy(entryAnimation = value) } },
-                        )
-                    }
-                    OverlayDropdownPreference(
-                        title = tr("Dock 背景材质", "Dock 背景材质"),
-                        items = listOf(tr("纯色", "纯色"), tr("高级材质", "高级材质"), tr("柔光玻璃", "柔光玻璃")),
-                        selectedIndex = settings.material,
-                        onSelectedIndexChange = { value -> update { it.copy(material = value) } },
+                    SwitchPreference(
+                        title = tr("dockUnlockEntryAnimation", "解锁入场动画"),
+                        checked = settings.entryAnimation,
+                        onCheckedChange = { value -> update { it.copy(entryAnimation = value, material = 2) } },
                     )
                     ParameterIntSlide(tr("Dock 水平边距", "Dock 水平边距"), settings.margin, 0..150, " dp", defaultValue = 25) { value ->
-                        update { it.copy(margin = value) }
+                        update { it.copy(margin = value, material = 2) }
                     }
                     ParameterIntSlide(tr("Dock 圆角", "Dock 圆角"), settings.radius, 0..60, " dp", defaultValue = 30) { value ->
-                        update { it.copy(radius = value) }
+                        update { it.copy(radius = value, material = 2) }
                     }
-                    when (settings.material) {
-                        0 -> ShortcutBackgroundColorPreference(
-                            color = settings.solidColor,
-                            onColorChange = { value -> update { it.copy(solidColor = value) } },
-                        )
-                        1 -> Column {
-                            ShortcutBackgroundColorPreference(
-                                color = settings.advancedColor,
-                                onColorChange = { value -> update { it.copy(advancedColor = value) } },
-                            )
-                            ParameterIntSlide(tr("不透明度", "不透明度"), settings.advancedOpacity, 0..100, "%", defaultValue = 14) { value ->
-                                update { it.copy(advancedOpacity = value) }
-                            }
-                            ParameterIntSlide(tr("背景模糊度", "背景模糊度"), settings.advancedBlur, 0..100, " px", defaultValue = 40) { value ->
-                                update { it.copy(advancedBlur = value) }
-                            }
-                            SwitchPreference(
-                                title = tr("显示高光", "显示高光"),
-                                checked = settings.advancedHighlight,
-                                onCheckedChange = { value -> update { it.copy(advancedHighlight = value) } },
-                            )
-                        }
-                        else -> HomeGlassMaterialControls(dock = true)
-                    }
+                    HomeGlassMaterialControls(dock = true)
                 }
             }
         }
@@ -5216,7 +5244,7 @@ private fun HomeGlassMaterialControls(dock: Boolean) =
 private fun HomeMaterialPage(back: () -> Unit) = AppPage(tr("桌面材质调整", "桌面材质调整"), back, restartScopes = setOf(ScopeApplication.DESKTOP)) { padding, scroll ->
     AppList(padding, scroll) {
         item {
-            Group(tr("柔光玻璃", "柔光玻璃")) {
+            Group(tr("liquidGlassEntry", "液态玻璃")) {
                 HomeGlassMaterialControls(dock = false)
             }
         }
@@ -5381,6 +5409,15 @@ private fun FrameworkSectionPage(section: PageId, back: () -> Unit) {
                         summary = tr("跳过修改设备名称与蓝牙名称时的合规校验。", "跳过修改设备名称与蓝牙名称时的合规校验。"),
                         checked = framework.disableDeviceNameCheck,
                         onCheckedChange = { value -> apply { it.copy(disableDeviceNameCheck = value) } },
+                    )
+                    SwitchPreference(
+                        title = tr("阻止三方应用在 Wi-Fi 下抢占蜂窝网络", "阻止三方应用在 Wi-Fi 下抢占蜂窝网络"),
+                        summary = tr(
+                            "全天候将第三方应用的无超时常驻 5G/流量请求降级为被动监听，防止外出期间挂上的常驻进程在切回 Wi-Fi 后继续死吊 5G 耗电与反复弹出 5GA；不影响正常 5G 上网、系统自动切流量与运营商一键登录。",
+                            "全天候将第三方应用的无超时常驻 5G/流量请求降级为被动监听，防止外出期间挂上的常驻进程在切回 Wi-Fi 后继续死吊 5G 耗电与反复弹出 5GA；不影响正常 5G 上网、系统自动切流量与运营商一键登录。",
+                        ),
+                        checked = framework.blockThirdPartyCellularOnWifi,
+                        onCheckedChange = { value -> apply { it.copy(blockThirdPartyCellularOnWifi = value) } },
                     )
                 }
             }
@@ -6625,7 +6662,21 @@ private fun SettingsAppearancePage(
                         defaultValue = 100f,
                         enabled = enabled,
                     )
-OverlayDropdownPreference(
+                    val cardOpacity = if (home) appearance.homeCardOpacity else appearance.deviceCardOpacity
+                    EditableSliderPreference(
+                        value = cardOpacity.toFloat(),
+                        onValueChange = { value ->
+                            change { if (home) it.copy(homeCardOpacity = value.toInt()) else it.copy(deviceCardOpacity = value.toInt()) }
+                        },
+                        onValueChangeFinished = {},
+                        title = tr("卡片不透明度", "卡片不透明度"),
+                        valueText = "$cardOpacity%",
+                        valueRange = 0f..100f,
+                        steps = 99,
+                        defaultValue = (if (home) DEFAULT_HOME_CARD_OPACITY else DEFAULT_DEVICE_CARD_OPACITY).toFloat(),
+                        enabled = enabled,
+                    )
+                    OverlayDropdownPreference(
                         title = tr("字体颜色", "字体颜色"),
                         items = listOf(tr("默认", "默认"), tr("浅色", "浅色"), tr("深色", "深色")),
                         selectedIndex = font,
@@ -6916,16 +6967,23 @@ private fun Detail(
         PageId.CONTROL_CENTER_TOP_BUTTONS -> ControlCenterTopButtonsPage(back)
         PageId.CONTROL_CENTER_TILE_LAYOUT -> ControlCenterTileLayoutPage(
             { openPage(PageId.CONTROL_CENTER_TILE_LAYOUT_LANDSCAPE) },
+            { openPage(PageId.CONTROL_CENTER_TILE_GROUP) },
             back,
         )
         PageId.CONTROL_CENTER_TILE_GROUP -> ControlCenterTileGroupPage(back)
         PageId.CONTROL_CENTER_TILE_LAYOUT_LANDSCAPE -> ControlCenterTileLayoutLandscapePage(back)
         PageId.CONTROL_CENTER_MULTI_PAGE -> ControlCenterMultiPagePage(back)
         PageId.CONTROL_CENTER_FOCUS_MODE -> ControlCenterFocusModePage(
-            back,
-            { _ -> openPage(PageId.CONTROL_CENTER_FOCUS_MODE_EDITOR) },
+            back = back,
+            openEditor = { modeId ->
+                pendingFocusModeEditId = modeId
+                openPage(PageId.CONTROL_CENTER_FOCUS_MODE_EDITOR)
+            },
         )
         PageId.STATUS -> Status(openPage, back)
+        PageId.STATUS_BAR_SECTION,
+        PageId.CONTROL_CENTER_SECTION -> StatusSectionPage(page, settings, update, openPage, back)
+        PageId.STATUS_BAR_LEFT_ICONS -> StatusBarLeftIconsPage(back)
         PageId.STATUS_ADJUSTMENT -> StatusAdjustment(settings, update, openPage, back)
         PageId.STATUS_SIGNAL_CUSTOMIZATION -> StatusSignalCustomization(settings, update, openPage, back)
         PageId.STATUS_SIGNAL_TUNING -> StatusStackedSignalTuning(settings, update, back)
@@ -7048,7 +7106,10 @@ private fun Detail(
         PageId.HOME_LAUNCH_ANIMATION_PRESETS -> HomeLaunchAnimationPresetsPage(back)
         PageId.CLEAR_FROST_PARAMETERS -> ClearFrostParametersPage({ openPage(PageId.CLEAR_FROST_PRESETS) }, back)
         PageId.CLEAR_FROST_PRESETS -> ClearFrostPresetsPage(back)
-        PageId.CONTROL_CENTER_FOCUS_MODE_EDITOR -> ControlCenterFocusModeEditorPage(null, back)
+        PageId.CONTROL_CENTER_FOCUS_MODE_EDITOR -> ControlCenterFocusModeEditorPage(
+            modeId = pendingFocusModeEditId,
+            back = back,
+        )
         PageId.CLASSIC_CONTROL_CENTER -> ClassicControlCenterPage({ openPage(PageId.CLASSIC_CONTROL_CENTER_PRESETS) }, back)
         PageId.CLASSIC_CONTROL_CENTER_PRESETS -> ClassicControlCenterPresetsPage(back)
         else -> back()
@@ -7622,7 +7683,7 @@ private fun SuperXiaoAiSectionPage(
         if (section == PageId.SUPER_XIAOAI_ASSISTANT) item {
             Group(tr("xiaoaiFloatingInput", "超级小爱悬浮输入框")) {
                 SwitchPreference(
-                    title = tr("xiaoaiInputGlass", "为悬浮输入框添加柔光玻璃效果"),
+                    title = tr("xiaoaiInputGlass", "为悬浮输入框添加液态玻璃效果"),
                     checked = floating.enabled,
                     onCheckedChange = { value -> updateFloating { it.copy(enabled = value) } },
                 )
@@ -7630,7 +7691,7 @@ private fun SuperXiaoAiSectionPage(
         }
         if (section == PageId.SUPER_XIAOAI_ASSISTANT && floating.enabled) {
             item {
-                Group(tr("xiaoaiInputParameters", "超级小爱悬浮输入框柔光玻璃参数")) {
+                Group(tr("xiaoaiInputParameters", "超级小爱悬浮输入框液态玻璃样式")) {
                     UnifiedSoftGlassLinkRow(SoftGlassSlot.XIAOAI)
                 }
             }
@@ -7988,7 +8049,7 @@ private fun IosNotificationCenterPage(
                             onClick = { openPage(PageId.IOS_NOTIFICATION_HEADER_SETTINGS) },
                         )
                         SharedViewArrowPreference(
-                            title = tr("iosNotificationClockGlass", "通知中心大时钟柔光玻璃"),
+                            title = tr("iosNotificationClockGlass", "通知中心大时钟液态玻璃"),
                             onClick = { openPage(PageId.IOS_NOTIFICATION_CLOCK_GLASS) },
                         )
                         EditableSliderPreference(
@@ -8036,7 +8097,7 @@ private fun IosNotificationCenterPage(
 
 @Composable
 private fun IosNotificationClockGlassPage(back: () -> Unit) {
-    AppPage(tr("iosNotificationClockGlass", "通知中心大时钟柔光玻璃"), back,
+    AppPage(tr("iosNotificationClockGlass", "通知中心大时钟液态玻璃"), back,
         restartScopes = setOf(ScopeApplication.SYSTEM_UI, ScopeApplication.AOD, ScopeApplication.THEME_MANAGER)) { padding, scroll ->
         AppList(padding, scroll, 28) {
             item {
@@ -8144,7 +8205,7 @@ private fun IosNotificationHeaderSettingsPage(back: () -> Unit) {
                             OverlayDropdownPreference(
                                 title = tr("iosNotificationClearMaterial", "清除按钮背景"),
                                 items = listOf(
-                                    tr("iosNotificationMaterialSoftGlass", "柔光玻璃"),
+                                    tr("iosNotificationMaterialSoftGlass", "液态玻璃"),
                                     tr("iosNotificationMaterialAdvanced", "高级材质"),
                                     tr("iosNotificationMaterialSolid", "纯色"),
                                 ),
@@ -8310,11 +8371,13 @@ private fun Shade(
         item {
             Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
                 SharedViewArrowPreference(
-                    title = tr("柔光玻璃", "柔光玻璃"),
+                    title = tr("liquidGlassEntry", "液态玻璃"),
+                    summary = tr("liquidGlassEntrySummary", "新一代液态玻璃材质，与清透磨砂互斥（二者仅可开启一个）"),
                     onClick = { openPage(PageId.SHADE_SOFT_GLASS) },
                 )
                 SharedViewArrowPreference(
                     title = tr("shadeClearFrostEntry", "清透磨砂"),
+                    summary = tr("clearFrostEntrySummary", "上游清透磨砂材质与预设，与液态玻璃互斥（二者仅可开启一个）"),
                     onClick = { openPage(PageId.SHADE_CLEAR_FROST) },
                 )
                 SharedViewArrowPreference(
@@ -8340,7 +8403,7 @@ private fun ShadeSectionPage(
     back: () -> Unit,
 ) = AppPage(
     title = when (section) {
-        PageId.SHADE_SOFT_GLASS -> tr("柔光玻璃", "柔光玻璃")
+        PageId.SHADE_SOFT_GLASS -> tr("liquidGlassEntry", "液态玻璃")
         PageId.SHADE_CLEAR_FROST -> tr("shadeClearFrostEntry", "清透磨砂")
         PageId.SHADE_INTERFACE -> tr("shadeInterfaceEntry", "界面与手势")
         else -> tr("音量面板", "音量面板")
@@ -8356,16 +8419,91 @@ private fun ShadeSectionPage(
     val service by HookApplication.service.collectAsStateWithLifecycle()
     val gesturePrefs = remember(context) { context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE) }
     var hideGlobalGestureHandle by remember { mutableStateOf(gesturePrefs.getBoolean(KEY_HIDE_GLOBAL_GESTURE_HANDLE, false)) }
+    val clearFrostStore = remember(context) { ClearFrostSettingsStore(context) }
+    var clearFrost by remember { mutableStateOf(clearFrostStore.settings) }
+    var liquidGlassEnabled by remember { mutableStateOf(isLiquidGlassEnabled(gesturePrefs)) }
+    val glassChanged = LocalNotificationSettingsChanged.current
     LaunchedEffect(service) {
         service?.getRemotePreferences(REMOTE_PREFERENCE_GROUP)?.edit()
             ?.putBoolean(KEY_HIDE_GLOBAL_GESTURE_HANDLE, gesturePrefs.getBoolean(KEY_HIDE_GLOBAL_GESTURE_HANDLE, false))
             ?.apply()
+        clearFrostStore.reload()
+        service?.let(clearFrostStore::syncRemote)
+        clearFrost = clearFrostStore.settings
+        liquidGlassEnabled = isLiquidGlassEnabled(gesturePrefs)
+        service?.let { syncFixedGlassStyles(context, it) }
     }
     AppList(p, scroll, 28) {
-        item {
-            Group(tr("fixedGlassStyles", "玻璃样式")) {
-                SharedViewArrowPreference(title = tr("fixedGlassLocations", "各位置的玻璃样式"),
-                    onClick = { openPage(PageId.SOFT_GLASS_PARAMETERS) })
+        if (section == PageId.SHADE_SOFT_GLASS) item {
+            Group(tr("liquidGlassGroupTitle", "液态玻璃")) {
+                SwitchPreference(
+                    title = tr("liquidGlassEnableTitle", "启用液态玻璃"),
+                    summary = if (clearFrost.enabled) {
+                        tr("liquidGlassMutexFromClearFrost", "当前已开启清透磨砂；开启液态玻璃将自动关闭清透磨砂（二者底层材质不同，仅可启用一个）。")
+                    } else {
+                        tr("liquidGlassScope", "统一为控制中心、通知中心、锁屏与桌面启用新一代液态玻璃材质，与清透磨砂互斥。")
+                    },
+                    checked = liquidGlassEnabled,
+                    onCheckedChange = { enabled ->
+                        if (enabled && clearFrost.enabled) {
+                            clearFrostStore.update(service) { it.copy(enabled = false) }
+                            clearFrost = clearFrostStore.settings
+                        }
+                        setLiquidGlassEnabled(context, service, enabled)
+                        liquidGlassEnabled = isLiquidGlassEnabled(gesturePrefs)
+                        glassChanged()
+                    },
+                )
+                AnimatedVisibility(
+                    visible = liquidGlassEnabled,
+                    enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = .96f),
+                    exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = .96f),
+                ) {
+                    Column {
+                        SharedViewArrowPreference(
+                            title = tr("fixedGlassLocations", "各位置的液态玻璃样式"),
+                            onClick = { openPage(PageId.SOFT_GLASS_PARAMETERS) },
+                        )
+                    }
+                }
+            }
+        }
+        if (section == PageId.SHADE_CLEAR_FROST) item {
+            Group(tr("clearFrostTitle", "清透磨砂材质参数调整")) {
+                SwitchPreference(
+                    title = tr("clearFrostTitle", "清透磨砂材质参数调整"),
+                    summary = if (liquidGlassEnabled) {
+                        tr("clearFrostMutexFromLiquidGlass", "当前已开启液态玻璃；开启清透磨砂将自动关闭液态玻璃（二者底层材质不同，仅可启用一个）。")
+                    } else {
+                        tr("clearFrostScope", "统一调整通知、控制中心与悬浮通知的清透磨砂材质，支持混色预设、自定义混色、高光描边、阴影与背景调节。")
+                    },
+                    checked = clearFrost.enabled,
+                    onCheckedChange = { enabled ->
+                        if (enabled) {
+                            setLiquidGlassEnabled(context, service, false)
+                        }
+                        clearFrostStore.update(service) { it.copy(enabled = enabled) }
+                        clearFrost = clearFrostStore.settings
+                        liquidGlassEnabled = isLiquidGlassEnabled(gesturePrefs)
+                        glassChanged()
+                    },
+                )
+                AnimatedVisibility(
+                    visible = clearFrost.enabled,
+                    enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = .96f),
+                    exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = .96f),
+                ) {
+                    Column {
+                        SharedViewArrowPreference(
+                            title = tr("clearFrostTitle", "清透磨砂材质参数调整"),
+                            onClick = { openPage(PageId.CLEAR_FROST_PARAMETERS) },
+                        )
+                        SharedViewArrowPreference(
+                            title = tr("clearFrostPresets", "清透磨砂材质预设"),
+                            onClick = { openPage(PageId.CLEAR_FROST_PRESETS) },
+                        )
+                    }
+                }
             }
         }
 
@@ -8482,9 +8620,9 @@ internal fun SoftGlassHeaderTabs(tabs: List<String>, selected: Int, widthScale: 
 
 @Composable
 private fun SoftGlassParametersPage(back: () -> Unit) =
-    AppPage(tr("fixedGlassStyles", "玻璃样式"), back) { padding, scroll ->
+    AppPage(tr("fixedGlassStyles", "液态玻璃样式"), back) { padding, scroll ->
         AppList(padding, scroll, 28) {
-            item { Group(tr("fixedGlassLocations", "各位置的玻璃样式")) {
+            item { Group(tr("fixedGlassLocations", "各位置的液态玻璃样式")) {
                 SoftGlassSlot.entries.forEach { slot -> UnifiedSoftGlassLinkRow(slot) }
             } }
         }
@@ -9739,21 +9877,8 @@ private fun IslandExpandedBackgroundPage(back: () -> Unit) {
     AppPage(tr("超级岛展开态背景参数", "超级岛展开态背景参数"), back, restartScopes = setOf(ScopeApplication.SYSTEM_UI)) { p, scroll ->
         AppList(p, scroll, 28) {
             item {
-                Group(tr("柔光玻璃", "柔光玻璃")) {
-                    SwitchPreference(
-                        title = tr("使用全局柔光玻璃参数", "使用全局柔光玻璃参数"),
-                        checked = state.useGlobal,
-                        onCheckedChange = { value -> updateGlass { it.copy(useGlobal = value) } },
-                    )
-                    AnimatedVisibility(
-                        visible = !state.useGlobal,
-                        enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = .96f),
-                        exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = .96f),
-                    ) {
-                        SoftGlassMaterialSliders(state.glass, includeBackdrop = false) { transform ->
-                            updateGlass { it.copy(glass = transform(it.glass)) }
-                        }
-                    }
+                Group(tr("liquidGlassEntry", "液态玻璃")) {
+                    UnifiedSoftGlassLinkRow(SoftGlassSlot.EXPANDED_ISLAND)
                 }
             }
             item {
@@ -10123,7 +10248,7 @@ private fun StatusSectionPage(
                     onClick = { open(PageId.CONTROL_CENTER_TILE_LAYOUT) },
                 )
                 SharedViewArrowPreference(
-                    title = tr("cc_focus_default_dnd_name", "勿扰模式"),
+                    title = tr("cc_focus_mode_title", "专注模式"),
                     onClick = { open(PageId.CONTROL_CENTER_FOCUS_MODE) },
                 )
                 if (CONTROL_CENTER_MULTI_PAGE_FEATURE_ENABLED) {
@@ -10176,6 +10301,17 @@ private fun StatusSectionPage(
                 SharedViewArrowPreference(
                     title = tr("\u63a7\u5236\u4e2d\u5fc3\u5706\u89d2\u8be6\u7ec6\u8bbe\u7f6e", "\u63a7\u5236\u4e2d\u5fc3\u5706\u89d2\u8be6\u7ec6\u8bbe\u7f6e"),
                     onClick = { open(PageId.CONTROL) },
+                )
+                SwitchPreference(
+                    title = tr("cc_hide_dynamic_island_title", "进入控制中心时自动隐藏超级岛"),
+                    summary = tr(
+                        "cc_hide_dynamic_island_summary",
+                        "下拉控制中心时自动临时收起顶部媒体岛 / 超级岛，退出控制中心后恢复，避免媒体岛实时动画拖慢控制中心媒体卡片缩放。",
+                    ),
+                    checked = adjustmentSettings.controlCenterHideDynamicIsland,
+                    onCheckedChange = { enabled ->
+                        updateAdjustment { it.copy(controlCenterHideDynamicIsland = enabled) }
+                    },
                 )
                 EditableSliderPreference(
                     title = tr("controlCenterHeaderHeight", "自定义控制中心顶栏高度"),
@@ -10539,7 +10675,7 @@ private fun ControlCenterTopButtonsPage(back: () -> Unit) {
                         ) { value -> updateGeometry(CcButtonGeometryParameter.ICON_SCALE, value) }
                         OverlayDropdownPreference(
                             title = tr("顶部按钮背景材质", "顶部按钮背景材质"),
-                            items = listOf(tr("不显示", "不显示"), tr("纯色", "纯色"), tr("高级材质", "高级材质"), tr("柔光玻璃", "柔光玻璃")),
+                            items = listOf(tr("不显示", "不显示"), tr("纯色", "纯色"), tr("高级材质", "高级材质"), tr("液态玻璃", "液态玻璃")),
                             selectedIndex = state.backgroundMode,
                             onSelectedIndexChange = { value -> update { it.copy(backgroundMode = value) } },
                         )
@@ -10574,20 +10710,7 @@ private fun ControlCenterTopButtonsPage(back: () -> Unit) {
                                     }
                                     CONTROL_CENTER_TOP_BUTTONS_MODE_SOFT_GLASS -> {
                                         ParameterDpSlide(tr("顶部按钮背景圆形半径", "顶部按钮背景圆形半径"), geometry.softRadius, 0f..22f, 22f) { value -> updateGeometry(CcButtonGeometryParameter.SOFT_RADIUS, value) }
-                                        SwitchPreference(
-                                            title = tr("使用全局柔光玻璃参数", "使用全局柔光玻璃参数"),
-                                            checked = state.useGlobal,
-                                            onCheckedChange = { value -> update { it.copy(useGlobal = value) } },
-                                        )
-                                        AnimatedVisibility(
-                                            visible = !state.useGlobal,
-                                            enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = .96f),
-                                            exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = .96f),
-                                        ) {
-                                            SoftGlassMaterialSliders(state.glass, includeBackdrop = true) { transform ->
-                                                update { it.copy(glass = transform(it.glass)) }
-                                            }
-                                        }
+                                        UnifiedSoftGlassLinkRow(SoftGlassSlot.CONTROL_CENTER_TOP_BUTTONS)
                                     }
                                 }
                             }
@@ -11525,6 +11648,18 @@ OverlayDropdownPreference(
             }
         }
         if (section == PageId.LOCK_WIDGETS) item {
+            val localWidgetPowerPrefs = remember(context) { context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, 0) }
+            val remoteWidgetPowerPrefs = remember(shortcutGestureService) {
+                shortcutGestureService?.getRemotePreferences(REMOTE_PREFERENCE_GROUP)
+            }
+            var widgetPowerSaving by remember(shortcutGestureService) {
+                mutableStateOf(
+                    (remoteWidgetPowerPrefs ?: localWidgetPowerPrefs).getBoolean(
+                        KEY_LOCKSCREEN_WIDGET_POWER_SAVING,
+                        localWidgetPowerPrefs.getBoolean(KEY_LOCKSCREEN_WIDGET_POWER_SAVING, true),
+                    ),
+                )
+            }
             Group(tr("\u9501\u5c4f\u5c0f\u7ec4\u4ef6", "\u9501\u5c4f\u5c0f\u7ec4\u4ef6")) {
                 SwitchPreference(
                     title = tr("\u5f00\u542f\u9501\u5c4f\u5c0f\u7ec4\u4ef6", "\u5f00\u542f\u9501\u5c4f\u5c0f\u7ec4\u4ef6"),
@@ -11538,6 +11673,20 @@ OverlayDropdownPreference(
                     checked = s.lockscreenWidgetHideOnAod,
                     onCheckedChange = { value ->
                         update { it.copy(lockscreenWidgetHideOnAod = value) }
+                    },
+                )
+                SwitchPreference(
+                    title = tr("lockscreenWidgetPowerSavingTitle", "锁屏小组件省电优化"),
+                    summary = tr(
+                        "lockscreenWidgetPowerSavingSummary",
+                        "锁屏静止或息屏非 AOD 时自动停止位置跟随帧回调，减少 SystemUI 主线程空转功耗。",
+                    ),
+                    checked = widgetPowerSaving,
+                    onCheckedChange = { enabled ->
+                        widgetPowerSaving = enabled
+                        localWidgetPowerPrefs.edit().putBoolean(KEY_LOCKSCREEN_WIDGET_POWER_SAVING, enabled).apply()
+                        shortcutGestureService?.getRemotePreferences(REMOTE_PREFERENCE_GROUP)
+                            ?.edit()?.putBoolean(KEY_LOCKSCREEN_WIDGET_POWER_SAVING, enabled)?.apply()
                     },
                 )
                 AnimatedVisibility(
@@ -11922,7 +12071,7 @@ private fun LockscreenShortcutBackgroundPage(back: () -> Unit) {
                     })
                     AnimatedVisibility(state.enabled, enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = .96f), exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = .96f)) {
                         Column {
-                            OverlayDropdownPreference(title = tr("快捷功能按钮背景材质", "快捷功能按钮背景材质"), items = listOf(tr("柔光玻璃", "柔光玻璃"), tr("高级材质", "高级材质"), tr("纯色", "纯色")), selectedIndex = when (state.backgroundMode) { 3 -> 0; 2 -> 1; else -> 2 }, onSelectedIndexChange = { index -> updateBackground { it.copy(backgroundMode = when (index) { 0 -> 3; 1 -> 2; else -> 1 }) } })
+                            OverlayDropdownPreference(title = tr("快捷功能按钮背景材质", "快捷功能按钮背景材质"), items = listOf(tr("液态玻璃", "液态玻璃"), tr("高级材质", "高级材质"), tr("纯色", "纯色")), selectedIndex = when (state.backgroundMode) { 3 -> 0; 2 -> 1; else -> 2 }, onSelectedIndexChange = { index -> updateBackground { it.copy(backgroundMode = when (index) { 0 -> 3; 1 -> 2; else -> 1 }) } })
                             FloatSlide(tr("快捷功能按钮背景圆形半径", "快捷功能按钮背景圆形半径"), state.circleRadius, 10f..60f, defaultValue = 48f) { value -> updateBackground { it.copy(circleRadius = value) } }
                             Dim(title = tr("快捷功能按钮背景圆角半径", "快捷功能按钮背景圆角半径"), enabled = state.radiusEnabled, changeEnabled = { value -> updateBackground { it.copy(radiusEnabled = value) } }, value = state.radius, range = 0f..60f, defaultValue = 24f) { value -> updateBackground { it.copy(radius = value) } }
                             Dim(title = tr("快捷功能按钮间距", "快捷功能按钮间距"), enabled = state.spacingEnabled, changeEnabled = { value -> updateBackground { it.copy(spacingEnabled = value) } }, value = state.spacing, range = 0f..48f, defaultValue = 0f) { value -> updateBackground { it.copy(spacing = value) } }
@@ -11944,16 +12093,7 @@ private fun LockscreenShortcutBackgroundPage(back: () -> Unit) {
                                     ParameterIntSlide(tr("softGlassBackgroundBlur", "背景模糊度"), state.advancedBlur, 0..120, defaultValue = 80) { value -> updateBackground { it.copy(advancedBlur = value) } }
                                     SwitchPreference(title = tr("显示高光", "显示高光"), checked = state.advancedHighlight, onCheckedChange = { value -> updateBackground { it.copy(advancedHighlight = value) } })
                                 }
-                                else -> Column {
-                                    SwitchPreference(title = tr("使用全局柔光玻璃参数", "使用全局柔光玻璃参数"), checked = state.useGlobalGlass, onCheckedChange = { value -> updateBackground { it.copy(useGlobalGlass = value) } })
-                                    AnimatedVisibility(!state.useGlobalGlass, enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = .96f), exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = .96f)) {
-                                        Column {
-                                            SoftGlassMaterialSliders(state.glass) { transform ->
-                                                updateBackground { it.copy(glass = transform(it.glass)) }
-                                            }
-                                        }
-                                    }
-                                }
+                                else -> UnifiedSoftGlassLinkRow(SoftGlassSlot.LOCKSCREEN_SHORTCUT)
                             }
                         }
                     }
@@ -12561,7 +12701,7 @@ private fun LockscreenCapsule(
                         Group(tr("背景材质", "背景材质")) {
                             OverlayDropdownPreference(
                                 title = tr("锁屏胶囊背景", "锁屏胶囊背景"),
-                                items = listOf(tr("跟随快捷功能背景", "跟随快捷功能背景"), tr("纯色", "纯色"), tr("高级材质", "高级材质"), tr("柔光玻璃", "柔光玻璃")),
+                                items = listOf(tr("跟随快捷功能背景", "跟随快捷功能背景"), tr("纯色", "纯色"), tr("高级材质", "高级材质"), tr("液态玻璃", "液态玻璃")),
                                 selectedIndex = capsule.backgroundMode,
                                 onSelectedIndexChange = { value -> update { it.copy(backgroundMode = value) } },
                             )
@@ -12593,23 +12733,7 @@ private fun LockscreenCapsule(
                             enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = .96f),
                             exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = .96f),
                         ) {
-                            Column {
-                                SmallTitle(tr("锁屏胶囊柔光玻璃参数", "锁屏胶囊柔光玻璃参数"))
-                                SwitchPreference(
-                                    title = tr("使用全局柔光玻璃参数", "使用全局柔光玻璃参数"),
-                                    checked = glassState.useGlobal,
-                                    onCheckedChange = { value -> updateGlass { it.copy(useGlobal = value) } },
-                                )
-                                AnimatedVisibility(
-                                    visible = !glassState.useGlobal,
-                                    enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = .96f),
-                                    exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = .96f),
-                                ) {
-                                    SoftGlassMaterialSliders(glassState.glass) { transform ->
-                                        updateGlass { it.copy(glass = transform(it.glass)) }
-                                    }
-                                }
-                            }
+                            UnifiedSoftGlassLinkRow(SoftGlassSlot.LOCKSCREEN_CAPSULE)
                         }
                         }
                     }
@@ -12866,7 +12990,7 @@ private fun lockscreenWidgetEffectiveSummary(
 private fun lockscreenWidgetBackgroundModeLabel(mode: Int): String = when (mode) {
     LOCKSCREEN_WIDGET_BACKGROUND_PURE -> tr("纯色", "纯色")
     LOCKSCREEN_WIDGET_BACKGROUND_ADVANCED -> tr("高级材质", "高级材质")
-    LOCKSCREEN_WIDGET_BACKGROUND_SOFT_GLASS -> tr("柔光玻璃", "柔光玻璃")
+    LOCKSCREEN_WIDGET_BACKGROUND_SOFT_GLASS -> tr("液态玻璃", "液态玻璃")
     else -> tr("跟随快捷按钮背景", "跟随锁屏快捷功能背景")
 }
 

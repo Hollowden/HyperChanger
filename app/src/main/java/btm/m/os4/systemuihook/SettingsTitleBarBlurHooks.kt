@@ -85,7 +85,9 @@ internal class SettingsTitleBarBlurHooks(
         val apk = param.applicationInfo.sourceDir
         val cacheFile = resolveCacheFile(param)
         val fingerprint = apkFingerprint(apk)
-        val cached = loadCachedMask(cacheFile, fingerprint, type)
+        // 优先 0ms 直接反射标准 MIUIX 方法与字段（drawOverlayMask + mMaskAlpha），彻底避免冷启动异步扫描竞态导致顶栏出现大色块
+        val directMask = resolveDirectMask(type)
+        val cached = directMask ?: loadCachedMask(cacheFile, fingerprint, type)
         preferences = prefs
         installed = true
 
@@ -266,6 +268,14 @@ internal class SettingsTitleBarBlurHooks(
             detach()
         }
     }
+
+    private fun resolveDirectMask(type: Class<*>): DiscoveredMask? = runCatching {
+        val painter = type.getDeclaredMethod("drawOverlayMask", Canvas::class.java).apply { isAccessible = true }
+        val alphaField = type.getDeclaredField("mMaskAlpha").apply { isAccessible = true }
+        if (painter.returnType == Void.TYPE && alphaField.type == Float::class.javaPrimitiveType) {
+            DiscoveredMask(painter, alphaField)
+        } else null
+    }.getOrNull()
 
     private fun resolveCacheFile(param: PackageLoadedParam): File? {
         val base = param.applicationInfo.deviceProtectedDataDir?.takeIf { it.isNotEmpty() }
