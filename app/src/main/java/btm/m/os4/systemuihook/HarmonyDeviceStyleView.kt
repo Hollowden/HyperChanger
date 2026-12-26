@@ -309,6 +309,7 @@ class HarmonyInfoCardsView(
     private var decodedImageKey = ""
     private var currentScale = 100
     private var cardOpacity = 100
+    private var lastBgState: Pair<Boolean, Int>? = null
     private val updateListener = android.view.ViewTreeObserver.OnPreDrawListener {
         refresh(currentScale)
         true
@@ -355,6 +356,19 @@ class HarmonyInfoCardsView(
             setColor(if (night) 0x223E7FEA else 0x154D83E8)
             shape = GradientDrawable.OVAL
         }
+        val bgState = night to cardOpacity
+        if (lastBgState != bgState) {
+            lastBgState = bgState
+            (nameTitle.parent?.parent as? View)?.background = cardBackground()
+            (storageTitle.parent?.parent as? View)?.background = cardBackground()
+        }
+    }
+
+    fun setCardOpacity(opacity: Int) {
+        val clamped = opacity.coerceIn(0, 100)
+        if (cardOpacity == clamped) return
+        cardOpacity = clamped
+        lastBgState = isNight() to cardOpacity
         (nameTitle.parent?.parent as? View)?.background = cardBackground()
         (storageTitle.parent?.parent as? View)?.background = cardBackground()
     }

@@ -43,6 +43,10 @@ internal object LocalWindowLiquidGlass {
         uniform float uEdgeLight;
         uniform float uTintAlpha;
         uniform float uDarkMode;
+        uniform float uMeiloxMode;
+        uniform float uDiffusion;
+        uniform float uDensity;
+        $MEILOX_AIR_OPTICS_FUNCTIONS_AGSL
 
         float sdRoundedBox(float2 p, float2 b, float r) {
             float2 q = abs(p) - b + float2(r);
@@ -58,17 +62,93 @@ internal object LocalWindowLiquidGlass {
             return l > 0.0001 ? g / l : float2(0.0, 1.0);
         }
 
+        half4 sampleLocalBlur(float2 uv, float spread) {
+            float2 lo = float2(0.5);
+            float2 hi = max(uSize - float2(0.5), float2(0.5));
+            float diag = spread * 0.70710678;
+            half4 c0 = backdrop.eval(clamp(uv, lo, hi));
+            half4 c1 = backdrop.eval(clamp(uv + float2(spread, 0.0), lo, hi));
+            half4 c2 = backdrop.eval(clamp(uv - float2(spread, 0.0), lo, hi));
+            half4 c3 = backdrop.eval(clamp(uv + float2(0.0, spread), lo, hi));
+            half4 c4 = backdrop.eval(clamp(uv - float2(0.0, spread), lo, hi));
+            half4 d1 = backdrop.eval(clamp(uv + float2(diag, diag), lo, hi));
+            half4 d2 = backdrop.eval(clamp(uv + float2(-diag, diag), lo, hi));
+            half4 d3 = backdrop.eval(clamp(uv + float2(diag, -diag), lo, hi));
+            half4 d4 = backdrop.eval(clamp(uv + float2(-diag, -diag), lo, hi));
+            return c0 * half(0.24) + (c1 + c2 + c3 + c4) * half(0.11) + (d1 + d2 + d3 + d4) * half(0.08);
+        }
+
         half4 main(float2 fragCoord) {
             float2 halfSize = uSize * 0.5;
             float2 p = fragCoord - halfSize;
             float r = clamp(uRadius, 1.0, min(halfSize.x, halfSize.y));
+
+            // 1:1 正宗 MeiloX (iOS 27 AIR) 局部窗口玻璃
+            if (uMeiloxMode > 0.5) {
+                float safeDensity = max(uDensity, 0.5);
+                float edgeGuard = 0.55 * safeDensity;
+                float2 bodyHalf = max(halfSize - float2(edgeGuard), float2(1.0));
+                float bodyRadius = min(max(r - edgeGuard, 0.0), min(bodyHalf.x, bodyHalf.y));
+                float3 mField = meiloxBoundaryField(p, bodyHalf, bodyRadius);
+                float sd = mField.z;
+                float2 normal = mField.xy;
+                if (sd > 0.5333333333 * safeDensity + 1.5) return half4(0.0);
+
+                float minExtentDp = (min(bodyHalf.x, bodyHalf.y) * 2.0) / safeDensity;
+                float innerH = min(minExtentDp * 0.25, 20.0) * safeDensity;
+                float innerAmt = -min(minExtentDp * 0.5, 60.0) * safeDensity;
+                float outerH = max(16.0, minExtentDp * 0.2) * safeDensity;
+                float outerAmt = max(16.0, minExtentDp * 0.25) * safeDensity;
+
+                float2 lo = float2(0.5);
+                float2 hi = max(uSize - float2(0.5), float2(0.5));
+                float3 fallbackBg = uDarkMode > 0.5 ? float3(0.125) : float3(0.95);
+                half4 origS = backdrop.eval(clamp(fragCoord, lo, hi));
+                float origAlpha = clamp(float(origS.a), 0.0, 1.0);
+                float3 original = mix(fallbackBg, float3(origS.rgb), origAlpha);
+
+                float innerDisp = meiloxDisplacement(sd, 1.0 / max(innerH, 0.001), innerAmt);
+                float2 innerPt = fragCoord + normal * innerDisp;
+                float innerMainWeight = meiloxMainBlurMix(sd + innerDisp, minExtentDp, safeDensity);
+                half4 rawS = backdrop.eval(clamp(innerPt, lo, hi));
+                half4 mainS = sampleLocalBlur(innerPt, 2.5 * safeDensity);
+                half4 fillS = sampleLocalBlur(fragCoord, 4.2 * safeDensity);
+                float sampleAlpha = clamp(float(max(max(rawS.a, mainS.a), fillS.a)), 0.0, 1.0);
+                float3 innerRaw = mix(fallbackBg, float3(rawS.rgb), clamp(float(rawS.a), 0.0, 1.0));
+                float3 innerMain = mix(fallbackBg, float3(mainS.rgb), clamp(float(mainS.a), 0.0, 1.0));
+                float3 innerColor = mix(innerRaw, innerMain, innerMainWeight);
+                float3 fillColor = mix(fallbackBg, float3(fillS.rgb), clamp(float(fillS.a), 0.0, 1.0));
+
+                float outerWeight = meiloxRefractionWeight(sd, -safeDensity, 0.0, 0.6);
+                float3 outerColor = innerColor;
+                if (outerWeight > 0.001) {
+                    float outerDisp = meiloxDisplacement(sd, 1.0 / max(outerH, 0.001), outerAmt);
+                    half4 outS = sampleLocalBlur(fragCoord + normal * outerDisp, 2.5 * safeDensity);
+                    outerColor = mix(fallbackBg, float3(outS.rgb), clamp(float(outS.a), 0.0, 1.0));
+                }
+
+                float shiftedSd = 0.0;
+                if (sd < 1.0 && sd >= -36.0 * safeDensity) {
+                    shiftedSd = meiloxBoundaryField(p - float2(0.0, 8.0 * safeDensity), bodyHalf, bodyRadius).z;
+                }
+
+                float4 glassRgba = meiloxEvaluateAirGlass(
+                    innerColor, fillColor, outerColor, original, float4(0.0), outerWeight,
+                    sd, shiftedSd, normal, minExtentDp, safeDensity,
+                    uDarkMode, uDiffusion, 1.0, 0.0
+                );
+                float alphaScale = mix(0.45, 1.0, sampleAlpha);
+                return half4(glassRgba * alphaScale);
+            }
+
             float d = sdRoundedBox(p, halfSize, r);
             if (d > 0.5) return half4(0.0);
 
             float aa = 1.0 - smoothstep(-0.75, 0.5, d);
+            float2 n = boxNormal(p, halfSize, r);
+
             float edgeDist = clamp(-d, 0.0, 48.0);
             float rimFactor = exp(-edgeDist / 16.0);
-            float2 n = boxNormal(p, halfSize, r);
 
             // 边缘液态折射与轻微色散偏移
             float2 refrOffset = -n * (rimFactor * uRefraction);
@@ -235,12 +315,21 @@ internal object LocalWindowLiquidGlass {
                 val dark = (view.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
                     android.content.res.Configuration.UI_MODE_NIGHT_YES
                 val clear = style == FixedGlassStyle.CLEAR
+                val meilox = style == FixedGlassStyle.MEILOX
+                val density = view.resources.displayMetrics.density
                 sh.setFloatUniform("uSize", w, h)
                 sh.setFloatUniform("uRadius", radius)
                 sh.setFloatUniform("uRefraction", if (clear) 16f else 13f)
                 sh.setFloatUniform("uEdgeLight", if (clear) 0.72f else 0.56f)
                 sh.setFloatUniform("uTintAlpha", if (clear) (if (dark) 0.08f else 0.10f) else (if (dark) 0.24f else 0.22f))
                 sh.setFloatUniform("uDarkMode", if (dark) 1f else 0f)
+                sh.setFloatUniform("uMeiloxMode", if (meilox) 1f else 0f)
+                val liveDiffusion = runCatching {
+                    val sp = view.context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, android.content.Context.MODE_PRIVATE)
+                    readMeiloxGlassDiffusion(sp)
+                }.getOrDefault(DEFAULT_MEILOX_GLASS_DIFFUSION)
+                sh.setFloatUniform("uDiffusion", liveDiffusion)
+                sh.setFloatUniform("uDensity", density)
                 paint.shader = sh
                 canvas.drawRect(0f, 0f, w, h, paint)
             }
@@ -398,7 +487,11 @@ internal object LocalWindowLiquidGlass {
                 capturing = false
             }
 
-            val bmpShader = BitmapShader(targetBmp, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+            val bmpShader = BitmapShader(targetBmp, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    setFilterMode(BitmapShader.FILTER_MODE_LINEAR)
+                }
+            }
             shaderMatrix.setScale(DOWNSAMPLE.toFloat(), DOWNSAMPLE.toFloat())
             bmpShader.setLocalMatrix(shaderMatrix)
             shader?.setInputShader("backdrop", bmpShader)

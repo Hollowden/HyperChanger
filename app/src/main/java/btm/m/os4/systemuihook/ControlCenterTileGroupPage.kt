@@ -96,6 +96,7 @@ internal fun ControlCenterTileGroupPage(back: () -> Unit) = AppPage(
     var previewTab by remember { mutableIntStateOf(0) }
     var previewGrid by remember { mutableStateOf(2 to 2) }
     var editingSlot by remember { mutableStateOf<Int?>(null) }
+    var editingInExpanded by remember { mutableStateOf(false) }
     var showAllSlots by remember { mutableStateOf(false) }
     var showSavedPresets by remember { mutableStateOf(false) }
     var showSaveSheet by remember { mutableStateOf(false) }
@@ -190,10 +191,16 @@ internal fun ControlCenterTileGroupPage(back: () -> Unit) = AppPage(
                                     gridW = previewGrid.first,
                                     gridH = previewGrid.second,
                                     onGridChange = { w, h -> previewGrid = w to h },
-                                    onPick = { editingSlot = it },
+                                    onPick = {
+                                        editingInExpanded = false
+                                        editingSlot = it
+                                    },
                                 )
                             } else {
-                                TileGroupExpandedPreview(draft, byId, icons) { editingSlot = it }
+                                TileGroupExpandedPreview(draft, byId, icons) {
+                                    editingInExpanded = true
+                                    editingSlot = it
+                                }
                             }
                         }
                     }
@@ -320,11 +327,13 @@ internal fun ControlCenterTileGroupPage(back: () -> Unit) = AppPage(
 
     TileGroupSlotEditorSheet(
         slot = editingSlot,
+        editingInExpanded = editingInExpanded,
         group = draft,
         available = available,
         byId = byId,
         icons = icons,
         onDismiss = { editingSlot = null },
+        onSelectSlot = { editingSlot = it },
         onUpdateGroup = { draft = it },
     )
 
@@ -336,6 +345,7 @@ internal fun ControlCenterTileGroupPage(back: () -> Unit) = AppPage(
         onDismiss = { showAllSlots = false },
         onSelectSlot = { index ->
             showAllSlots = false
+            editingInExpanded = false
             editingSlot = index
         },
     )
@@ -746,11 +756,13 @@ private fun TileGroupIcon(drawable: Drawable?, modifier: Modifier, tint: Color =
 @Composable
 private fun TileGroupSlotEditorSheet(
     slot: Int?,
+    editingInExpanded: Boolean,
     group: CcTileGroup,
     available: List<CcCatalogTile>,
     byId: Map<String, CcCatalogTile>,
     icons: Map<String, Drawable?>,
     onDismiss: () -> Unit,
+    onSelectSlot: (Int) -> Unit,
     onUpdateGroup: (CcTileGroup) -> Unit,
 ) {
     var previousSlot by remember { mutableIntStateOf(0) }
@@ -841,7 +853,13 @@ private fun TileGroupSlotEditorSheet(
                                 }
                             },
                             onClick = {
-                                onUpdateGroup(group.assign(index, tile.id))
+                                if (editingInExpanded) {
+                                    val (updated, nextSlot) = group.assignInExpanded(index, tile.id)
+                                    onUpdateGroup(updated)
+                                    onSelectSlot(nextSlot)
+                                } else {
+                                    onUpdateGroup(group.assign(index, tile.id))
+                                }
                                 pickingTile = false
                             },
                         )
@@ -941,6 +959,52 @@ private fun TileGroupSlotEditorSheet(
                                 )
                             }
                         }
+                    }
+                }
+
+                // Collapsed (external) slot position controls — independent from expanded layout
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(scheme.onSurface.copy(alpha = .06f))
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column {
+                        Text(
+                            tr("cc_tile_group_collapsed_position", "收起位置（外部）"),
+                            style = MiuixTheme.textStyles.body1,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Text(
+                            "${tileGroupSlotTitle(index)} · ${index + 1} / $CC_TILE_GROUP_SLOT_COUNT",
+                            style = MiuixTheme.textStyles.footnote1,
+                            color = scheme.onSurfaceVariantSummary,
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val canMovePrev = index > 0
+                        val canMoveNext = index < CC_TILE_GROUP_SLOT_COUNT - 1
+                        SheetIconChip(
+                            icon = MiuixIcons.Symbol.ChevronBackward,
+                            enabled = canMovePrev,
+                            onClick = {
+                                val target = index - 1
+                                onUpdateGroup(group.swapCollapsedSlots(index, target))
+                                onSelectSlot(target)
+                            },
+                        )
+                        SheetIconChip(
+                            icon = MiuixIcons.Symbol.ChevronForward,
+                            enabled = canMoveNext,
+                            onClick = {
+                                val target = index + 1
+                                onUpdateGroup(group.swapCollapsedSlots(index, target))
+                                onSelectSlot(target)
+                            },
+                        )
                     }
                 }
 

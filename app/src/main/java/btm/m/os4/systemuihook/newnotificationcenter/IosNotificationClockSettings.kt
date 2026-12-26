@@ -10,17 +10,20 @@ import btm.m.os4.systemuihook.softGlassParameters
 import io.github.libxposed.service.XposedService
 
 const val KEY_IOS_NOTIFICATION_HEADER_GAP = "ios_notification_header_gap_dp"
+const val KEY_IOS_NOTIFICATION_CLOCK_USE_LOCKSCREEN_FLOW_GLASS = "ios_notification_clock_use_lockscreen_flow_glass"
 private const val CLOCK_PREFIX = "ios_notification_clock_glass_"
 
 internal data class IosNotificationClockSettings(
     val enabled: Boolean = false,
     val useGlobal: Boolean = true,
+    val useLockscreenFlowGlass: Boolean = false,
     val glass: SoftGlassSettings = SoftGlassSettings(),
 )
 
 internal fun readIosNotificationClockSettings(p: SharedPreferences) = IosNotificationClockSettings(
     enabled = true,
     useGlobal = false,
+    useLockscreenFlowGlass = p.getBoolean(KEY_IOS_NOTIFICATION_CLOCK_USE_LOCKSCREEN_FLOW_GLASS, false),
     glass = btm.m.os4.systemuihook.SoftGlassSlot.IOS_NOTIFICATION_CLOCK.read(p).nativeSettings,
 )
 
@@ -53,6 +56,7 @@ internal class IosNotificationLayoutSettingsStore(context: Context) {
         val value = clock
         p.edit().apply {
             putInt(KEY_IOS_NOTIFICATION_HEADER_GAP, headerGapDp)
+            putBoolean(KEY_IOS_NOTIFICATION_CLOCK_USE_LOCKSCREEN_FLOW_GLASS, value.useLockscreenFlowGlass)
             putBoolean("${CLOCK_PREFIX}enabled", value.enabled)
             putBoolean("${CLOCK_PREFIX}use_global", value.useGlobal)
             putInt("${CLOCK_PREFIX}refraction_blur", value.glass.refractionBlur)
@@ -73,7 +77,7 @@ internal class IosNotificationClockGlassRuntime(
     @Volatile var settings = readIosNotificationClockSettings(preferences)
         private set
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == null || key == KEY_IOS_NOTIFICATION_HEADER_GAP || key.startsWith(CLOCK_PREFIX) || key == btm.m.os4.systemuihook.SoftGlassSlot.IOS_NOTIFICATION_CLOCK.key) {
+        if (key == null || key == KEY_IOS_NOTIFICATION_HEADER_GAP || key == KEY_IOS_NOTIFICATION_CLOCK_USE_LOCKSCREEN_FLOW_GLASS || key.startsWith(CLOCK_PREFIX) || key == btm.m.os4.systemuihook.SoftGlassSlot.IOS_NOTIFICATION_CLOCK.key) {
             settings = readIosNotificationClockSettings(preferences)
             onChanged()
         }

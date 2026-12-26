@@ -20,8 +20,10 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <poll.h>
 #include <pthread.h>
 #include <string>
+#include <sys/inotify.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -1325,6 +1327,17 @@ void *worker(void *) {
     bool previous_native_dock = false;
     unsigned tick = 0;
     const std::string cfg_path = config_file_path();
+    const auto slash_pos = cfg_path.find_last_of('/');
+    const std::string cfg_dir = (slash_pos != std::string::npos) ? cfg_path.substr(0, slash_pos) : std::string{};
+    int inotify_fd = ::inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    int watch_fd = -1;
+    if (inotify_fd >= 0 && !cfg_dir.empty()) {
+        watch_fd = ::inotify_add_watch(
+            inotify_fd,
+            cfg_dir.c_str(),
+            IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE | IN_DELETE | IN_MODIFY
+        );
+    }
     bool has_last_stat = false;
     off_t last_size = -1;
     time_t last_mtime_sec = 0;
@@ -1396,8 +1409,27 @@ void *worker(void *) {
             update_effects(mappings, material, snapshot.multi_split, cfg_changed ? 0u : tick);
         }
         ++tick;
-        // 冷启动前 20 次使用 100ms 快速捕捉，之后恒定 500ms（杜绝匹配失败时 50ms 死循环空转）
-        usleep(tick < 20 ? 100000 : 500000);
+        // 冷启动前 20 次（约 2 秒）100ms 快速捕捉异步加载的 libapp.so；
+        // 进入稳态后改用 inotify + poll 事件驱动：配置修改 0ms 立即唤醒，平时 0 轮询，
+        // 仅在有激活项时每 20 秒做一次低频 COW 护卫，无激活项时彻底休眠。
+        if (tick < 20) {
+            usleep(100000);
+        } else if (tick < 40) {
+            usleep(500000);
+        } else if (inotify_fd >= 0 && watch_fd >= 0) {
+            struct pollfd pfd{};
+            pfd.fd = inotify_fd;
+            pfd.events = POLLIN;
+            const int timeout_ms = any_active ? 20000 : -1;
+            const int ready = ::poll(&pfd, 1, timeout_ms);
+            if (ready > 0 && (pfd.revents & POLLIN)) {
+                alignas(struct inotify_event) char buf[1024];
+                while (::read(inotify_fd, buf, sizeof(buf)) > 0) {}
+            }
+        } else {
+            // 降级兜底：无法创建 inotify 时使用 5 秒低频休眠
+            usleep(5000000);
+        }
     }
     return nullptr;
 }

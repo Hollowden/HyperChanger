@@ -21,8 +21,10 @@ internal const val CAMERA_CUSTOM_FOCAL_LENGTHS = "camera_custom_focal_lengths"
 internal const val CAMERA_FOCAL_LENGTH_SOURCE = "camera_focal_length_source"
 internal const val CAMERA_FOCAL_LENGTH_PRESET = "camera_focal_length_preset"
 private const val CAMERA_REMOVE_MODEL_LIMITATION = "camera_remove_model_limitation"
+internal const val CAMERA_ADAPTER_MODE = "camera_adapter_mode"
 
 data class CameraSettings(
+    val adapterMode: Int = 0,
     val masterEnabled: Boolean = true,
     val leicaUi: Boolean = true,
     val preserveNativeFocalLengths: Boolean = true,
@@ -52,35 +54,39 @@ data class CameraSettings(
 class CameraSettingsStore(context: Context) {
     private val appContext = context.applicationContext
     private val local = appContext.getSharedPreferences(CAMERA_PREFERENCE_GROUP, Context.MODE_PRIVATE)
-    var settings: CameraSettings = CameraVersionCompatibility.constrain(appContext, local.toCameraSettings())
+    private fun constrainByMode(value: CameraSettings): CameraSettings =
+        if (value.adapterMode == 1) CameraVersionCompatibility.constrain(appContext, value) else value
+
+    var settings: CameraSettings = constrainByMode(local.toCameraSettings())
         private set
 
     init {
-        if (!CameraVersionCompatibility.isSupported(appContext)) {
+        if (settings.adapterMode == 1 && !CameraVersionCompatibility.isSupported(appContext)) {
             local.edit().putBoolean(CAMERA_MASTER_ENABLED, false).apply()
         }
     }
 
     fun reload() {
-        settings = CameraVersionCompatibility.constrain(appContext, local.toCameraSettings())
+        settings = constrainByMode(local.toCameraSettings())
     }
 
     fun syncRemote(service: XposedService) {
         val remote = service.getRemotePreferences(CAMERA_PREFERENCE_GROUP)
         settings = if (remote.contains(CAMERA_INITIALIZED)) remote.toCameraSettings() else settings.also { remote.writeCameraSettings(it) }
-        settings = CameraVersionCompatibility.constrain(appContext, settings)
+        settings = constrainByMode(settings)
         if (!settings.masterEnabled) remote.edit().putBoolean(CAMERA_MASTER_ENABLED, false).apply()
         local.writeCameraSettings(settings)
     }
 
     fun update(service: XposedService?, transform: (CameraSettings) -> CameraSettings) {
-        settings = CameraVersionCompatibility.constrain(appContext, transform(settings))
+        settings = constrainByMode(transform(settings))
         local.writeCameraSettings(settings)
         service?.getRemotePreferences(CAMERA_PREFERENCE_GROUP)?.writeCameraSettings(settings)
     }
 }
 
 private fun SharedPreferences.toCameraSettings() = CameraSettings(
+    adapterMode = getInt(CAMERA_ADAPTER_MODE, 0).coerceIn(0, 1),
     masterEnabled = getBoolean(CAMERA_MASTER_ENABLED, true),
     leicaUi = getBoolean(CAMERA_LEICA_UI, true),
     preserveNativeFocalLengths = getBoolean(CAMERA_PRESERVE_FOCAL_LENGTHS, true),
@@ -110,6 +116,7 @@ private fun SharedPreferences.toCameraSettings() = CameraSettings(
 private fun SharedPreferences.writeCameraSettings(value: CameraSettings) {
     edit()
         .putBoolean(CAMERA_INITIALIZED, true)
+        .putInt(CAMERA_ADAPTER_MODE, value.adapterMode.coerceIn(0, 1))
         .putBoolean(CAMERA_MASTER_ENABLED, value.masterEnabled)
         .putBoolean(CAMERA_LEICA_UI, value.leicaUi)
         .putBoolean(CAMERA_PRESERVE_FOCAL_LENGTHS, value.preserveNativeFocalLengths)

@@ -47,11 +47,74 @@ internal data class CcTileGroup(
     val miniDirect: Boolean = true,
     val hideMiniCluster: Boolean = false,
 ) {
-    fun assign(index: Int, id: String?): CcTileGroup = copy(slots = slots.toMutableList().apply {
-        val oldIndex = indexOf(id)
-        if (id != null && oldIndex >= 0) this[oldIndex] = this[index]
-        this[index] = id
-    })
+    /**
+     * 调整收起态（外部）槽位分配。若目标磁贴已存在于其他槽位，则仅互换两者的外部槽位，
+     * 同时同步交换它们在展开顺序、展开样式与自定义颜色中的索引，确保展开面板布局纹丝不动。
+     */
+    fun assign(index: Int, id: String?): CcTileGroup {
+        val oldIndex = if (id != null) slots.indexOf(id) else -1
+        if (oldIndex >= 0 && oldIndex != index) {
+            return swapCollapsedSlots(index, oldIndex)
+        }
+        return copy(slots = slots.toMutableList().apply { this[index] = id })
+    }
+
+    /** 仅交换两个收起态外部槽位的位置，保持展开面板顺序、样式与颜色完全不变。 */
+    fun swapCollapsedSlots(a: Int, b: Int): CcTileGroup {
+        if (a == b || a !in slots.indices || b !in slots.indices) return this
+        val nextSlots = slots.toMutableList().apply {
+            val tmp = this[a]
+            this[a] = this[b]
+            this[b] = tmp
+        }
+        val nextStyles = expandedStyles.toMutableList().apply {
+            val tmp = this[a]
+            this[a] = this[b]
+            this[b] = tmp
+        }
+        val nextColors = activeColors.toMutableList().apply {
+            val tmp = this[a]
+            this[a] = this[b]
+            this[b] = tmp
+        }
+        val nextOrder = expandedOrder.map {
+            when (it) {
+                a -> b
+                b -> a
+                else -> it
+            }
+        }
+        return copy(
+            slots = nextSlots,
+            expandedStyles = nextStyles,
+            expandedOrder = nextOrder,
+            activeColors = nextColors,
+        )
+    }
+
+    /**
+     * 在「展开布局」中更换磁贴：若目标磁贴已在组合内，则仅互换两者在展开面板中的位置与展开样式，
+     * 完全不改动收起态（外部）大按钮与小槽位的位置。
+     */
+    fun assignInExpanded(index: Int, id: String?): Pair<CcTileGroup, Int> {
+        val oldIndex = if (id != null) slots.indexOf(id) else -1
+        if (oldIndex >= 0 && oldIndex != index) {
+            val nextOrder = expandedOrder.map {
+                when (it) {
+                    index -> oldIndex
+                    oldIndex -> index
+                    else -> it
+                }
+            }
+            val nextStyles = expandedStyles.toMutableList().apply {
+                val tmp = this[index]
+                this[index] = this[oldIndex]
+                this[oldIndex] = tmp
+            }
+            return copy(expandedOrder = nextOrder, expandedStyles = nextStyles) to oldIndex
+        }
+        return assign(index, id) to index
+    }
 
     fun expandedRows(): List<List<Int>> {
         val rows = mutableListOf<List<Int>>()

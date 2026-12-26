@@ -57,6 +57,7 @@ internal object CcTileCatalog {
         CcCatalogTile("airplane", "飞行模式"),
         CcCatalogTile("autobrightness", "自动亮度"),
         CcCatalogTile("misharetile", "小米互传"),
+        CcCatalogTile("quickshare", "快速分享", "custom(com.google.android.gms/.nearby.sharing.SharingTileService)"),
         CcCatalogTile("rotation", "方向锁定"),
         CcCatalogTile("gps", "定位服务"),
         CcCatalogTile("quietmode", "勿扰模式"),
@@ -131,7 +132,9 @@ internal object CcTileCatalog {
         "superpower" to context.getDrawable(R.drawable.hc_cc_preview_superpower),
         "custom_5G" to context.getDrawable(R.drawable.ic_control_center_5g_regular),
         "custom_GMS" to context.getDrawable(R.drawable.ic_control_center_google),
-    ) + serviceBindings(context).filterValues { it.second != null }.mapValues { it.value.second }
+    ) + serviceBindings(context).filterValues { it.second != null }.mapValues { it.value.second } + mapOf(
+        "quickshare" to context.getDrawable(R.drawable.hc_cc_connect_quickshare),
+    )
     fun available(p: SharedPreferences) = entries.filter {
         it.id != "brightness" && it.id != "volume" &&
             (it.id != "custom_5G" || p.getInt(KEY_CONTROL_CENTER_5G_TILE_MODE, 0) != 0) &&
@@ -152,6 +155,7 @@ internal object CcTileCatalog {
                     s.packageName == "com.miui.calculator" -> "calculator"
                     s.packageName == "com.android.quicksearchbox" -> "search"
                     s.packageName in setOf("com.miui.carlink", "com.xiaomi.carlink", "com.miui.carwith") -> "carwith"
+                    s.packageName == "com.google.android.gms" && s.name.endsWith(".SharingTileService") -> "quickshare"
                     else -> return@mapNotNull null
                 }
                 id to ("custom(${ComponentName(s.packageName, s.name).flattenToShortString()})" to

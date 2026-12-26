@@ -50,7 +50,9 @@ internal class ControlCenterFocusModeHook(private val module: XposedModule) {
     private val cardStates = WeakHashMap<ViewGroup, FocusCardState>()
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
     private var preferenceListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
+    private var glassPreferences: SharedPreferences? = null
     private var activeOverlay: ActiveFocusOverlay? = null
+    private var dismissingOverlay: ActiveFocusOverlay? = null
 
     @Volatile private var focusSettings = ControlCenterFocusModeSettings()
     @Volatile private var localActiveModeId: String? = null
@@ -71,12 +73,35 @@ internal class ControlCenterFocusModeHook(private val module: XposedModule) {
     }
 
     private class ActiveFocusOverlay(
+        val cardRef: WeakReference<ViewGroup>,
+        val cardState: FocusCardState,
         val host: ViewGroup,
         val overlayRoot: FrameLayout,
+        val scrollView: ScrollView,
         val stack: LinearLayout,
+        val sourceShell: GlasmioCardShellOverlayView,
         val hiddenPanelTarget: View?,
+        val collapseDeltaX: Float,
         val collapseDeltaY: Float,
-    )
+    ) {
+        var morphRunner: GlasmioMorphRunner? = null
+        var panelFlex: GlasmioMenuPanelFlex? = null
+        var portalLens: GlasmioPortalLensEffect? = null
+        var sourceCardRestored: Boolean = false
+
+        fun restoreSourceCard() {
+            if (sourceCardRestored) return
+            sourceCardRestored = true
+            cardRef.get()?.let { card ->
+                card.visibility = View.VISIBLE
+                card.alpha = 1f
+                card.scaleX = 1f
+                card.scaleY = 1f
+                card.invalidate()
+            }
+            notifyControlCenterOverlayMutated()
+        }
+    }
 
     fun install(classLoader: ClassLoader, preferences: SharedPreferences) {
         syncPreferenceState(preferences)
@@ -94,6 +119,7 @@ internal class ControlCenterFocusModeHook(private val module: XposedModule) {
     }
 
     private fun syncPreferenceState(preferences: SharedPreferences) {
+        glassPreferences = preferences
         val nextFocus = readControlCenterFocusModeSettings(preferences)
         focusSettings = nextFocus
         if (localActiveModeId == null || nextFocus.modes.none { it.id == localActiveModeId }) {
@@ -602,9 +628,12 @@ internal class ControlCenterFocusModeHook(private val module: XposedModule) {
         val hostLoc = IntArray(2)
         card.getLocationOnScreen(cardLoc)
         host.getLocationOnScreen(hostLoc)
+        val hostCenterX = hostLoc[0] + host.width / 2f
+        val cardCenterX = cardLoc[0] + card.width / 2f
         val hostCenterY = hostLoc[1] + host.height / 2f
         val cardCenterY = cardLoc[1] + card.height / 2f
-        val initialDeltaY = ((cardCenterY - hostCenterY) * 0.22f).coerceIn(-96f * d, 96f * d)
+        val initialDeltaX = ((cardCenterX - hostCenterX) * 0.65f).coerceIn(-160f * d, 160f * d)
+        val initialDeltaY = ((cardCenterY - hostCenterY) * 0.72f).coerceIn(-220f * d, 220f * d)
 
         val overlayRoot = FrameLayout(context).apply {
             setBackgroundColor(Color.TRANSPARENT)
@@ -613,7 +642,7 @@ internal class ControlCenterFocusModeHook(private val module: XposedModule) {
             isFocusableInTouchMode = true
             clipChildren = false
             clipToPadding = false
-            alpha = 0f
+            alpha = 1f
             elevation = 24f * d
             setOnClickListener { dismissFocusPicker(immediate = false) }
             setOnKeyListener { _, keyCode, event ->
@@ -626,7 +655,12 @@ internal class ControlCenterFocusModeHook(private val module: XposedModule) {
             }
         }
 
-        val scrollView = ScrollView(context).apply {
+        val scrollView = object : ScrollView(context) {
+            override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+                activeOverlay?.panelFlex?.onTouch(ev)
+                return super.dispatchTouchEvent(ev)
+            }
+        }.apply {
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
             isFillViewport = false
@@ -635,10 +669,12 @@ internal class ControlCenterFocusModeHook(private val module: XposedModule) {
         }
 
         val maxCardWidth = minOf(dp(336), (host.width - dp(44)).coerceAtLeast(dp(240)))
+        val stackPadX = dp(12)
+        val stackPadY = dp(24)
         val stack = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(0, dp(24), 0, dp(24))
+            setPadding(stackPadX, stackPadY, stackPadX, stackPadY)
             clipChildren = false
             clipToPadding = false
         }
@@ -646,7 +682,10 @@ internal class ControlCenterFocusModeHook(private val module: XposedModule) {
         val locale = context.resources.configuration.locales[0] ?: Locale.getDefault()
         val modes = focusSettings.modes
         val activeModeId = currentMode().id
-        val useNativeMaterial = isNativeTileMaterialEnabled(pluginLoader, context)
+        // 开启液态玻璃时禁止 applyNativeTileMaterial 将 background 置 null，确保 6 个专注胶囊真正走 ControlCenterLiquidGlass 液态玻璃；
+        // 关闭液态玻璃时才使用系统原版柔光玻璃材质。
+        val useNativeMaterial = glassPreferences?.let(::readControlCenterLiquidGlass) != true &&
+            isNativeTileMaterialEnabled(pluginLoader, context)
 
         modes.forEachIndexed { index, mode ->
             val isSelectedAndOn = cardState.dndActive && mode.id == activeModeId
@@ -675,6 +714,15 @@ internal class ControlCenterFocusModeHook(private val module: XposedModule) {
                 Gravity.CENTER_HORIZONTAL,
             ),
         )
+        val liquidGlassEnabled = glassPreferences?.let(::readControlCenterLiquidGlass) == true
+        val sourceShell = GlasmioCardShellOverlayView(context, host, useLiquidGlass = liquidGlassEnabled).apply {
+            setSourceForeground(capturePureForegroundBitmap(cardState.overlayRow, card.width, card.height))
+        }
+        overlayRoot.addView(
+            sourceShell,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+        )
+        scrollView.alpha = 0f
         overlayRoot.addView(
             scrollView,
             FrameLayout.LayoutParams(
@@ -694,8 +742,34 @@ internal class ControlCenterFocusModeHook(private val module: XposedModule) {
         )
         overlayRoot.requestFocus()
 
-        val overlayRecord = ActiveFocusOverlay(host, overlayRoot, stack, hiddenPanelTarget, initialDeltaY)
+        // 精确 measure stack 真实高度（含对称安全内边距，避免按压缩放擦边）
+        val scrollMeasureW = maxCardWidth + stackPadX * 2
+        val scrollMaxH = (host.height - dp(24)).coerceAtLeast(dp(200))
+        stack.measure(
+            View.MeasureSpec.makeMeasureSpec(scrollMeasureW, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(scrollMaxH, View.MeasureSpec.AT_MOST),
+        )
+        val measuredScrollH = stack.measuredHeight.coerceIn(dp(200), scrollMaxH).toFloat()
+        val measuredContentH = (measuredScrollH - stackPadY * 2).coerceAtLeast(dp(120).toFloat())
+
+        // 【严格单层交接】：展开瞬间隐藏原专注模式胶囊卡片，由唯一 sourceShell 接管过渡
+        card.visibility = View.INVISIBLE
+        notifyControlCenterOverlayMutated()
+
+        val overlayRecord = ActiveFocusOverlay(
+            cardRef = WeakReference(card),
+            cardState = cardState,
+            host = host,
+            overlayRoot = overlayRoot,
+            scrollView = scrollView,
+            stack = stack,
+            sourceShell = sourceShell,
+            hiddenPanelTarget = hiddenPanelTarget,
+            collapseDeltaX = initialDeltaX,
+            collapseDeltaY = initialDeltaY,
+        )
         activeOverlay = overlayRecord
+        setActiveControlCenterFolderOverlay(overlayRoot)
         ControlCenterOverlayBackRouter.setActiveOverlay(
             module = module,
             classLoader = card.javaClass.classLoader,
@@ -704,17 +778,13 @@ internal class ControlCenterFocusModeHook(private val module: XposedModule) {
             onForceClose = { dismissFocusPicker(immediate = true) },
         )
 
-        // Match HyperOS MainPanelAnimController hide animation: alpha -> 0f, scale -> 0.95f.
+        val smoothEase = android.view.animation.PathInterpolator(0.22f, 1f, 0.36f, 1f)
         hiddenPanelTarget?.let { target ->
             target.animate().cancel()
-            target.pivotX = target.width / 2f
-            target.pivotY = target.height / 2f
             target.animate()
                 .alpha(0f)
-                .scaleX(0.95f)
-                .scaleY(0.95f)
-                .setDuration(180L)
-                .setInterpolator(DecelerateInterpolator())
+                .setDuration(200L)
+                .setInterpolator(smoothEase)
                 .withEndAction {
                     if (activeOverlay === overlayRecord) {
                         target.visibility = View.INVISIBLE
@@ -723,21 +793,58 @@ internal class ControlCenterFocusModeHook(private val module: XposedModule) {
                 .start()
         }
 
-        stack.scaleX = 0.88f
-        stack.scaleY = 0.88f
-        stack.translationY = initialDeltaY
-        overlayRoot.animate()
-            .alpha(1f)
-            .setDuration(200L)
-            .setInterpolator(DecelerateInterpolator())
-            .start()
-        stack.animate()
-            .scaleX(1f)
-            .scaleY(1f)
-            .translationY(0f)
-            .setDuration(240L)
-            .setInterpolator(DecelerateInterpolator())
-            .start()
+        // 扣除按压瞬时缩放，确保原胶囊起点与收回落位 100% 精准重合
+        val cardW = card.width.coerceAtLeast(1).toFloat()
+        val cardH = card.height.coerceAtLeast(1).toFloat()
+        val cardLeft = (cardLoc[0] - hostLoc[0]) + (cardW * card.scaleX - cardW) * 0.5f
+        val cardTop = (cardLoc[1] - hostLoc[1]) + (cardH * card.scaleY - cardH) * 0.5f
+        val srcRect = android.graphics.RectF(cardLeft, cardTop, cardLeft + cardW, cardTop + cardH)
+        val dstLeft = (host.width - maxCardWidth) * 0.5f
+        val dstTop = (host.height - measuredContentH) * 0.5f
+        val dstRect = android.graphics.RectF(dstLeft, dstTop, dstLeft + maxCardWidth, dstTop + measuredContentH)
+        // 专注模式原卡片是全胶囊（真实圆角 = cardH / 2）
+        val focusMotion = GlasmioLiquidMorphMotion().apply {
+            initialize(srcRect, dstRect, 36f * d, d, sourceRadius = cardH * 0.5f)
+        }
+        // 将弹性平移与缩放直接施加在全屏 overlayRoot 下的 scrollView 自身，且不对多胶囊群强套单矩形 portalLens，
+        // 彻底消除 ScrollView 固定边界与离屏 RenderEffect 裁切动画边缘的问题
+        val panelFlex = GlasmioMenuPanelFlex(scrollView, d, pivotFractionY = 0f)
+        overlayRecord.panelFlex = panelFlex
+        overlayRecord.portalLens = null
+        val focusRunner = GlasmioMorphRunner(
+            motion = focusMotion,
+            onFrame = { f ->
+                sourceShell.updateFrame(f)
+                val svW = scrollView.width.takeIf { it > 0 }?.toFloat() ?: scrollMeasureW.toFloat()
+                val svH = scrollView.height.takeIf { it > 0 }?.toFloat() ?: measuredScrollH
+                scrollView.pivotX = svW * 0.5f
+                scrollView.pivotY = svH * 0.5f
+                scrollView.scaleX = (f.bounds.width() / dstRect.width().coerceAtLeast(1f)) * f.contentZoom
+                scrollView.scaleY = (f.bounds.height() / dstRect.height().coerceAtLeast(1f)) * f.contentZoom
+                scrollView.translationX = f.bounds.centerX() - dstRect.centerX()
+                scrollView.translationY = f.bounds.centerY() - dstRect.centerY()
+                scrollView.alpha = f.contentProgress
+            },
+            onSettled = { isExpanded ->
+                if (!isExpanded) {
+                    panelFlex.cancel()
+                    overlayRecord.restoreSourceCard()
+                    sourceShell.release()
+                    if (dismissingOverlay === overlayRecord) dismissingOverlay = null
+                    runCatching { host.removeView(overlayRoot) }
+                    if (activeOverlay == null && dismissingOverlay == null) setActiveControlCenterFolderOverlay(null)
+                } else {
+                    sourceShell.visibility = View.GONE
+                    scrollView.scaleX = 1f
+                    scrollView.scaleY = 1f
+                    scrollView.translationX = 0f
+                    scrollView.translationY = 0f
+                    scrollView.alpha = 1f
+                }
+            },
+        )
+        overlayRecord.morphRunner = focusRunner
+        focusRunner.animateTo(expand = true)
     }
 
     private fun buildFocusPickerRow(
@@ -763,18 +870,15 @@ internal class ControlCenterFocusModeHook(private val module: XposedModule) {
                     outline.setRoundRect(0, 0, view.width, view.height, cornerRadiusPx)
                 }
             }
-            setOnTouchListener { v, event ->
-                when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> v.animate().scaleX(0.97f).scaleY(0.97f).setDuration(90L).start()
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
-                        v.animate().scaleX(1f).scaleY(1f).setDuration(120L).start()
-                }
-                false
-            }
+            attachGlasmioPressFeedback(this, cornerRadiusPx, pressScale = 1.035f)
             setOnClickListener { onClick() }
         }
 
         val nativeMaterialApplied = useNativeMaterial && applyNativeTileMaterial(pluginLoader, pill, active)
+        if (!active) {
+            // 未选中态接入控制中心统一液态玻璃/磨砂玻璃材质（与苹果风控制中心背景一致）
+            pill.tag = CC_FOLDER_GLASS_TAG
+        }
         if (!nativeMaterialApplied) {
             pill.background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
@@ -928,46 +1032,70 @@ internal class ControlCenterFocusModeHook(private val module: XposedModule) {
     }
 
     private fun dismissFocusPicker(immediate: Boolean) {
+        if (immediate) {
+            dismissingOverlay?.let { prev ->
+                dismissingOverlay = null
+                prev.panelFlex?.cancel()
+                prev.morphRunner?.cancel()
+                prev.portalLens?.clear(prev.stack)
+                applyGlasmioBlurEffect(prev.stack, 0f)
+                prev.overlayRoot.animate().cancel()
+                prev.scrollView.animate().cancel()
+                prev.stack.animate().cancel()
+                prev.restoreSourceCard()
+                prev.sourceShell.release()
+                runCatching { prev.host.removeView(prev.overlayRoot) }
+            }
+        }
         val current = activeOverlay ?: return
+        current.panelFlex?.cancel()
         activeOverlay = null
         ControlCenterOverlayBackRouter.clearActiveOverlay(current)
         current.overlayRoot.animate().cancel()
+        current.scrollView.animate().cancel()
         current.stack.animate().cancel()
+        // 若刚选中新专注模式，收回前刷新 sourceShell 前景，使飞回原位的胶囊立刻显示最新图标与文字
+        current.cardRef.get()?.let { card ->
+            current.sourceShell.setSourceForeground(
+                capturePureForegroundBitmap(current.cardState.overlayRow, card.width, card.height),
+            )
+        }
+        val smoothEase = android.view.animation.PathInterpolator(0.22f, 1f, 0.36f, 1f)
         current.hiddenPanelTarget?.let { target ->
             target.animate().cancel()
             target.visibility = View.VISIBLE
+            target.scaleX = 1f
+            target.scaleY = 1f
             if (immediate) {
                 target.alpha = 1f
-                target.scaleX = 1f
-                target.scaleY = 1f
             } else {
                 target.animate()
                     .alpha(1f)
-                    .scaleX(1f)
-                    .scaleY(1f)
-                    .setDuration(180L)
-                    .setInterpolator(DecelerateInterpolator())
+                    .setDuration(210L)
+                    .setInterpolator(smoothEase)
                     .start()
             }
         }
         if (immediate) {
+            current.morphRunner?.cancel()
+            current.portalLens?.clear(current.stack)
+            applyGlasmioBlurEffect(current.stack, 0f)
+            current.restoreSourceCard()
+            current.sourceShell.release()
+            setActiveControlCenterFolderOverlay(null)
             runCatching { current.host.removeView(current.overlayRoot) }
             return
         }
-        current.stack.animate()
-            .scaleX(0.90f)
-            .scaleY(0.90f)
-            .translationY(current.collapseDeltaY)
-            .setDuration(150L)
-            .setInterpolator(DecelerateInterpolator())
-            .start()
-        current.overlayRoot.animate()
-            .alpha(0f)
-            .setDuration(150L)
-            .withEndAction {
-                runCatching { current.host.removeView(current.overlayRoot) }
-            }
-            .start()
+        val runner = current.morphRunner
+        if (runner != null) {
+            dismissingOverlay = current
+            runner.animateTo(expand = false)
+        } else {
+            current.restoreSourceCard()
+            current.sourceShell.release()
+            setActiveControlCenterFolderOverlay(null)
+            runCatching { current.host.removeView(current.overlayRoot) }
+        }
     }
 
     private fun find(view: View, name: String): View? {

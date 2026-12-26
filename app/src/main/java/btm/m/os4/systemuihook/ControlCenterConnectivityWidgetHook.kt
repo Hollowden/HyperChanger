@@ -65,6 +65,7 @@ internal class ControlCenterConnectivityWidgetHook(
     private var glassPreferences: SharedPreferences? = null
     private var iconContext: Context? = null
     private var activeOverlay: ActiveConnectivityOverlay? = null
+    private var dismissingOverlay: ActiveConnectivityOverlay? = null
     private var detailPopup: ConnectivityTileMorph? = null
     private val connectionReader by lazy { java.util.concurrent.Executors.newSingleThreadExecutor() }
     private var preferenceListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
@@ -185,9 +186,12 @@ internal class ControlCenterConnectivityWidgetHook(
 
     private class ActiveConnectivityOverlay(
         val cardRef: WeakReference<ViewGroup>,
+        val cardState: ConnectivityCardState,
         val host: ViewGroup,
         val overlayRoot: FrameLayout,
+        val scrollView: ScrollView,
         val stack: LinearLayout,
+        val sourceShell: GlasmioCardShellOverlayView,
         val hiddenPanelTarget: View?,
         val collapseDeltaX: Float,
         val collapseDeltaY: Float,
@@ -195,6 +199,23 @@ internal class ControlCenterConnectivityWidgetHook(
     ) {
         var saved: Map<SlotKind, List<SavedConnection>>? = null
         var whenReady: (() -> Unit)? = null
+        var morphRunner: GlasmioMorphRunner? = null
+        var panelFlex: GlasmioMenuPanelFlex? = null
+        var portalLens: GlasmioPortalLensEffect? = null
+        var sourceCardRestored: Boolean = false
+
+        fun restoreSourceCard() {
+            if (sourceCardRestored) return
+            sourceCardRestored = true
+            cardRef.get()?.let { card ->
+                card.visibility = View.VISIBLE
+                card.alpha = 1f
+                card.scaleX = 1f
+                card.scaleY = 1f
+                card.invalidate()
+            }
+            notifyControlCenterOverlayMutated()
+        }
     }
 
     private class SavedConnection(val name: String, val connected: Boolean, val connect: () -> Boolean)
@@ -1029,6 +1050,10 @@ internal class ControlCenterConnectivityWidgetHook(
     private fun groupTile(state: ConnectivityCardState, slot: SlotKind): CcCatalogTile? =
         state.boundGroup?.slots?.get(slot.ordinal)?.let(groupsById::get)
 
+    private fun isQuickShareSlot(state: ConnectivityCardState, kind: SlotKind): Boolean =
+        groupTile(state, kind)?.id == "quickshare" ||
+            state.bindings[kind]?.spec?.contains("SharingTileService") == true
+
     private fun effectiveSlotKind(state: ConnectivityCardState, kind: SlotKind): SlotKind {
         val group = state.boundGroup ?: return kind
         return when (groupTile(state, kind)?.id) {
@@ -1046,6 +1071,10 @@ internal class ControlCenterConnectivityWidgetHook(
         val prefs = groupPreferences ?: return emptyList()
         return when (tile.id) {
             "misharetile" -> SlotKind.MISHARE.candidates
+            "quickshare" -> listOf(
+                "custom(com.google.android.gms/.nearby.sharing.SharingTileService)",
+                "custom(com.google.android.gms/com.google.android.gms.nearby.sharing.SharingTileService)",
+            )
             "custom_5G" -> if (prefs.getInt(KEY_CONTROL_CENTER_5G_TILE_MODE, 0) != 0) listOfNotNull(tile.spec) else emptyList()
             "custom_GMS" -> if (prefs.getBoolean(KEY_CONTROL_CENTER_GMS_TILE_ENABLED, false)) listOfNotNull(tile.spec) else emptyList()
             else -> listOfNotNull(tile.spec ?: CcTileCatalog.serviceBindings(resolveSystemUiContext(card, null))[tile.id]?.first)
@@ -1085,7 +1114,7 @@ internal class ControlCenterConnectivityWidgetHook(
                 val tile = groupTile(state, kind) ?: return@forEach
                 groupCandidates(tile, card)
             }
-            val resolved = resolveTile(controller, getTileMethod, createTileMethod, hostTileMap, candidates) ?: return@forEach
+            val resolved = resolveTile(controller, host, getTileMethod, createTileMethod, hostTileMap, candidates) ?: return@forEach
             val (spec, tile, owned) = resolved
             val entry = BoundTileEntry(
                 kind = kind,
@@ -1105,6 +1134,7 @@ internal class ControlCenterConnectivityWidgetHook(
 
     private fun resolveTile(
         controller: Any,
+        host: Any?,
         getTileMethod: Method?,
         createTileMethod: Method?,
         hostTileMap: Map<String, Any>,
@@ -1120,17 +1150,17 @@ internal class ControlCenterConnectivityWidgetHook(
                 if (available) return Triple(spec, tile, false)
             }
         }
-        // 2. Lazily create missing tile via QSController.createTile(spec).
-        if (createTileMethod != null) {
-            for (spec in candidates) {
-                val created = runCatching { createTileMethod.invoke(controller, spec) }.getOrNull()
-                if (created != null) {
-                    val available = (call(created, "isAvailable") as? Boolean) ?: true
-                    if (available) {
-                        return Triple(spec, created, true)
-                    } else {
-                        runCatching { call(created, "destroy") }
-                    }
+        // 2. Lazily create missing tile via QSController.createTile(spec) or MiuiQSHost.createTile(spec).
+        val hostCreateMethod = host?.let { method(it.javaClass, "createTile", 1) }
+        for (spec in candidates) {
+            val created = createTileMethod?.let { runCatching { it.invoke(controller, spec) }.getOrNull() }
+                ?: hostCreateMethod?.let { runCatching { it.invoke(host, spec) }.getOrNull() }
+            if (created != null) {
+                val available = (call(created, "isAvailable") as? Boolean) ?: true
+                if (available) {
+                    return Triple(spec, created, true)
+                } else {
+                    runCatching { call(created, "destroy") }
                 }
             }
         }
@@ -1251,7 +1281,13 @@ internal class ControlCenterConnectivityWidgetHook(
         val entry = state.bindings[kind] ?: run {
             ensureTileBindings(card, state)
             state.bindings[kind]
-        } ?: return
+        }
+        if (entry == null) {
+            if (isQuickShareSlot(state, kind)) {
+                launchQuickShareActivity(card.context, "com.google.android.gms.nearby.sharing.QUICK_SETTINGS")
+            }
+            return
+        }
         runCatching {
             val click0 = entry.tile.javaClass.methods.firstOrNull { it.name == "click" && it.parameterCount == 0 }
             val click1 = entry.tile.javaClass.methods.firstOrNull { it.name == "click" && it.parameterCount == 1 }
@@ -1318,11 +1354,11 @@ internal class ControlCenterConnectivityWidgetHook(
             activeDetailTile = WeakReference(entry.tile)
             activeDetailFromView = null
             activeDetailCircle = null
-            state.collapsedSlots[kind]?.circle?.let { circle ->
-                if (circle.isAttachedToWindow && circle.width > 0 && circle.height > 0) {
-                    activeDetailFromView = createSlotDetailFromView(holder, circle)
-                    activeDetailCircle = WeakReference(circle)
-                }
+            // 使用整张组合卡片作为原生详情过渡源，避免 DetailPanelAnimator 按独立大磁贴裁切内部小圆按钮产生半圆残影
+            val cardOrigin = (state.widgetRoot?.parent as? ViewGroup) ?: state.widgetRoot
+            if (cardOrigin != null && cardOrigin.isAttachedToWindow && cardOrigin.width > 0 && cardOrigin.height > 0) {
+                activeDetailFromView = createSlotDetailFromView(holder, cardOrigin)
+                activeDetailCircle = WeakReference(cardOrigin)
             }
             // QSController owns detailRecord, setDetailListening and the toggle/scan
             // callbacks. Routing only the adapter creates an empty WLAN/BT page.
@@ -1344,10 +1380,9 @@ internal class ControlCenterConnectivityWidgetHook(
                 "hashCode" -> System.identityHashCode(proxy)
                 "toString" -> "ConnectivitySlotDetailFromView"
                 "getItemFrame", "getChangeFrame" -> circle
-                // Treat the whole circle as the source surface, including its icon.
-                // Returning the card's native icon frame would restore card-sized bounds.
+                // Return the whole combination card as the source surface with its card corner radius.
                 "getIconFrame" -> null
-                "getCornerRadius" -> minOf(circle.width, circle.height) / 2f
+                "getCornerRadius" -> minOf(circle.width, circle.height) * 0.232f
                 "setCornerRadius" -> null
                 else -> target.invoke(holder, *(args ?: emptyArray()))
             }
@@ -1357,6 +1392,12 @@ internal class ControlCenterConnectivityWidgetHook(
     }.getOrNull()
 
     private fun invokeSlotLongClick(state: ConnectivityCardState, kind: SlotKind): Boolean {
+        if (isQuickShareSlot(state, kind)) {
+            val ctx = sysUiContextRef?.get() ?: activeOverlay?.overlayRoot?.context
+            if (ctx != null && launchQuickShareActivity(ctx, "com.google.android.gms.nearby.sharing.QUICK_SETTINGS")) {
+                return true
+            }
+        }
         val entry = state.bindings[kind] ?: return false
         return runCatching {
             val long1 = entry.tile.javaClass.methods.firstOrNull { it.name == "longClick" && it.parameterCount == 1 }
@@ -1381,19 +1422,21 @@ internal class ControlCenterConnectivityWidgetHook(
     private fun renderSlot(card: ViewGroup, state: ConnectivityCardState, kind: SlotKind, tileState: Any?) {
         val entry = state.bindings[kind]
         val sysContext = resolveSystemUiContext(card, entry?.tile)
-        val stateInt = (field(tileState, "state") as? Int) ?: 0
+        val isQuickShare = isQuickShareSlot(state, kind)
+        val stateInt = (field(tileState, "state") as? Int) ?: if (isQuickShare) 1 else 0
         val active = stateInt == 2
         val unavailable = stateInt == 0
 
         val group = state.boundGroup
         val groupTile = groupTile(state, kind)
         val displayKind = effectiveSlotKind(state, kind)
+        val appearanceKey = if (isQuickShareSlot(state, kind)) "QUICKSHARE" else displayKind.name
         val circleColor = if (group != null && active) {
-            group.activeColors[kind.ordinal] ?: CcConnectionAppearance.face(displayKind.name, stateInt)
+            group.activeColors[kind.ordinal] ?: CcConnectionAppearance.face(appearanceKey, stateInt)
         } else {
-            CcConnectionAppearance.face(displayKind.name, stateInt)
+            CcConnectionAppearance.face(appearanceKey, stateInt)
         }
-        val iconTint = CcConnectionAppearance.ink(displayKind.name, stateInt)
+        val iconTint = CcConnectionAppearance.ink(appearanceKey, stateInt)
 
         // 1. Update collapsed 2x2 circle
         state.collapsedSlots[kind]?.let { views ->
@@ -1416,7 +1459,7 @@ internal class ControlCenterConnectivityWidgetHook(
                 views.icon.drawable != null
             val sameIcon = (iconObj != null && iconObj == views.lastIconKey && views.lastStateInt == stateInt && views.lastTint == iconTint && views.icon.drawable != null)
             if (!stableMiShare && !sameIcon) {
-                bindThemedTileIcon(views.icon, card, entry?.tile, iconObj, iconTint, displayKind, active)
+                bindThemedTileIcon(views.icon, card, entry?.tile, iconObj, iconTint, displayKind, active, appearanceKey)
                 views.lastIconKey = iconObj
                 views.lastStateInt = stateInt
                 views.lastTint = iconTint
@@ -1448,7 +1491,7 @@ internal class ControlCenterConnectivityWidgetHook(
                     views.icon.drawable != null
                 val sameIcon = (iconObj != null && iconObj == views.lastIconKey && views.lastStateInt == stateInt && views.lastTint == iconTint && views.icon.drawable != null)
                 if (!stableMiShare && !sameIcon) {
-                    bindThemedTileIcon(views.icon, card, entry?.tile, iconObj, iconTint, displayKind, active)
+                    bindThemedTileIcon(views.icon, card, entry?.tile, iconObj, iconTint, displayKind, active, appearanceKey)
                     views.lastIconKey = iconObj
                     views.lastStateInt = stateInt
                     views.lastTint = iconTint
@@ -1510,8 +1553,9 @@ internal class ControlCenterConnectivityWidgetHook(
         tintColor: Int,
         kind: SlotKind,
         active: Boolean,
+        appearanceKey: String = kind.name,
     ) {
-        val resource = CcConnectionAppearance.icon(kind.name, active)
+        val resource = CcConnectionAppearance.icon(appearanceKey, active)
         if (resource != null) {
             val drawable = runCatching {
                 val context = iconContext ?: card.context.createPackageContext(BuildConfig.APPLICATION_ID, 0)
@@ -1752,7 +1796,14 @@ internal class ControlCenterConnectivityWidgetHook(
             }
         }
 
-        val scrollView = ScrollView(context).apply {
+        val scrollView = object : ScrollView(context) {
+            override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+                if (detailPopup == null) {
+                    activeOverlay?.panelFlex?.onTouch(ev)
+                }
+                return super.dispatchTouchEvent(ev)
+            }
+        }.apply {
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
             isFillViewport = false
@@ -1770,10 +1821,12 @@ internal class ControlCenterConnectivityWidgetHook(
             isNativeTileMaterialEnabled(pluginLoader, context)
         val expandedSlots = HashMap<SlotKind, ExpandedSlotViews>()
 
+        val stackPadX = dp(12)
+        val stackPadY = dp(16)
         val stack = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(0, 0, 0, dp(24))
+            setPadding(stackPadX, stackPadY, stackPadX, stackPadY)
             clipChildren = false
             clipToPadding = false
         }
@@ -1897,6 +1950,17 @@ internal class ControlCenterConnectivityWidgetHook(
                 Gravity.CENTER_HORIZONTAL,
             ),
         )
+        val liquidGlassEnabled = glassPreferences?.let(::readControlCenterLiquidGlass) == true
+        val sourceShell = GlasmioCardShellOverlayView(context, host, useLiquidGlass = liquidGlassEnabled).apply {
+            setSourceForeground(capturePureForegroundBitmap(cardState.widgetRoot, card.width, card.height))
+        }
+        overlayRoot.alpha = 1f
+        overlayRoot.addView(
+            sourceShell,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+        )
+        scrollView.alpha = 0f
+        val actualTopMargin = (topMarginPx - stackPadY).coerceAtLeast(0)
         overlayRoot.addView(
             scrollView,
             FrameLayout.LayoutParams(
@@ -1904,7 +1968,7 @@ internal class ControlCenterConnectivityWidgetHook(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP or Gravity.CENTER_HORIZONTAL,
             ).apply {
-                topMargin = topMarginPx
+                topMargin = actualTopMargin
             },
         )
 
@@ -1918,11 +1982,27 @@ internal class ControlCenterConnectivityWidgetHook(
         )
         overlayRoot.requestFocus()
 
+        val scrollMeasureW = totalWidth + stackPadX * 2
+        val scrollMaxH = (host.height - actualTopMargin - dp(8)).coerceAtLeast(totalWidth)
+        stack.measure(
+            View.MeasureSpec.makeMeasureSpec(scrollMeasureW, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(scrollMaxH, View.MeasureSpec.AT_MOST),
+        )
+        val measuredScrollH = stack.measuredHeight.coerceIn(totalWidth, scrollMaxH).toFloat()
+        val measuredContentH = (measuredScrollH - stackPadY * 2).coerceAtLeast(totalWidth * 0.5f)
+
+        // 【严格单层交接】：展开瞬间隐藏原 2x2 快捷中心卡片，由唯一 sourceShell 接管过渡
+        card.visibility = View.INVISIBLE
+        notifyControlCenterOverlayMutated()
+
         val overlayRecord = ActiveConnectivityOverlay(
             cardRef = WeakReference(card),
+            cardState = cardState,
             host = host,
             overlayRoot = overlayRoot,
+            scrollView = scrollView,
             stack = stack,
+            sourceShell = sourceShell,
             hiddenPanelTarget = hiddenPanelTarget,
             collapseDeltaX = initialDeltaX,
             collapseDeltaY = initialDeltaY,
@@ -1965,17 +2045,16 @@ internal class ControlCenterConnectivityWidgetHook(
         )
         refreshAllSlots(card, cardState)
 
-        // Match HyperOS MainPanelAnimController hide animation: alpha -> 0f, scale -> 0.95f.
+        // 使用 1:1 Glasmio 多通道二阶物理弹簧 + GPU RenderEffect 动态模糊聚焦（从 2x2 快捷中心卡片锚点水滴弹展）
+        val smoothEase = android.view.animation.PathInterpolator(0.22f, 1f, 0.36f, 1f)
         hiddenPanelTarget?.let { target ->
             target.animate().cancel()
-            target.pivotX = target.width / 2f
-            target.pivotY = target.height / 2f
+            target.scaleX = 1f
+            target.scaleY = 1f
             target.animate()
                 .alpha(0f)
-                .scaleX(0.95f)
-                .scaleY(0.95f)
-                .setDuration(180L)
-                .setInterpolator(DecelerateInterpolator())
+                .setDuration(190L)
+                .setInterpolator(smoothEase)
                 .withEndAction {
                     if (activeOverlay === overlayRecord) {
                         target.visibility = View.INVISIBLE
@@ -1984,23 +2063,67 @@ internal class ControlCenterConnectivityWidgetHook(
                 .start()
         }
 
-        stack.scaleX = 0.88f
-        stack.scaleY = 0.88f
-        stack.translationX = initialDeltaX
-        stack.translationY = initialDeltaY
-        overlayRoot.animate()
-            .alpha(1f)
-            .setDuration(200L)
-            .setInterpolator(DecelerateInterpolator())
-            .start()
-        stack.animate()
-            .scaleX(1f)
-            .scaleY(1f)
-            .translationX(0f)
-            .translationY(0f)
-            .setDuration(240L)
-            .setInterpolator(DecelerateInterpolator())
-            .start()
+        val cardW = card.width.coerceAtLeast(1).toFloat()
+        val cardH = card.height.coerceAtLeast(1).toFloat()
+        val cardLeft = (cardLoc[0] - hostLoc[0]) + (cardW * card.scaleX - cardW) * 0.5f
+        val cardTop = (cardLoc[1] - hostLoc[1]) + (cardH * card.scaleY - cardH) * 0.5f
+        val srcRect = android.graphics.RectF(cardLeft, cardTop, cardLeft + cardW, cardTop + cardH)
+        val dstLeft = (host.width - totalWidth) * 0.5f
+        val dstTop = (actualTopMargin + stackPadY).toFloat()
+        val dstRect = android.graphics.RectF(dstLeft, dstTop, dstLeft + totalWidth, dstTop + measuredContentH)
+        // 读取 2x2 快捷中心源卡片真实圆角：液态玻璃开启时 1:1 对齐 ControlCenterLiquidGlass 的 shortSide * 0.232f
+        val shortSide = minOf(cardW, cardH)
+        val srcCardRadius = if (liquidGlassEnabled) {
+            minOf(shortSide * 0.232f, shortSide * 0.5f)
+        } else {
+            runCatching {
+                val o = Outline()
+                card.outlineProvider?.getOutline(card, o)
+                o.radius
+            }.getOrDefault(0f).takeIf { it > 0.5f } ?: (26f * d).coerceAtMost(shortSide * 0.5f)
+        }
+        val panelMotion = GlasmioLiquidMorphMotion().apply {
+            initialize(srcRect, dstRect, 30f * d, d, sourceRadius = srcCardRadius)
+        }
+        // 将弹性平移与缩放直接施加在全屏 overlayRoot 下的 scrollView 自身，且不对多卡片群强套单矩形 portalLens，
+        // 彻底消除 ScrollView 固定边界与离屏 RenderEffect 裁切动画边缘的问题
+        val panelFlex = GlasmioMenuPanelFlex(scrollView, d, pivotFractionY = 0f)
+        overlayRecord.panelFlex = panelFlex
+        overlayRecord.portalLens = null
+        val panelRunner = GlasmioMorphRunner(
+            motion = panelMotion,
+            onFrame = { f ->
+                sourceShell.updateFrame(f)
+                val svW = scrollView.width.takeIf { it > 0 }?.toFloat() ?: scrollMeasureW.toFloat()
+                val svH = scrollView.height.takeIf { it > 0 }?.toFloat() ?: measuredScrollH
+                scrollView.pivotX = svW * 0.5f
+                scrollView.pivotY = svH * 0.5f
+                scrollView.scaleX = (f.bounds.width() / dstRect.width().coerceAtLeast(1f)) * f.contentZoom
+                scrollView.scaleY = (f.bounds.height() / dstRect.height().coerceAtLeast(1f)) * f.contentZoom
+                scrollView.translationX = f.bounds.centerX() - dstRect.centerX()
+                scrollView.translationY = f.bounds.centerY() - dstRect.centerY()
+                scrollView.alpha = f.contentProgress
+            },
+            onSettled = { isExpanded ->
+                if (!isExpanded) {
+                    panelFlex.cancel()
+                    overlayRecord.restoreSourceCard()
+                    sourceShell.release()
+                    if (dismissingOverlay === overlayRecord) dismissingOverlay = null
+                    runCatching { host.removeView(overlayRoot) }
+                    if (activeOverlay == null && dismissingOverlay == null) overlayChanged(null)
+                } else {
+                    sourceShell.visibility = View.GONE
+                    scrollView.scaleX = 1f
+                    scrollView.scaleY = 1f
+                    scrollView.translationX = 0f
+                    scrollView.translationY = 0f
+                    scrollView.alpha = 1f
+                }
+            },
+        )
+        overlayRecord.morphRunner = panelRunner
+        panelRunner.animateTo(expand = true)
     }
 
     private fun addGroupOverlayRows(
@@ -2119,7 +2242,8 @@ internal class ControlCenterConnectivityWidgetHook(
             kind.showChevronInExpanded
         } else {
             cardState.boundGroup?.showStatus == true &&
-                effectiveKind in setOf(SlotKind.WIFI, SlotKind.CELL, SlotKind.BLUETOOTH, SlotKind.MISHARE)
+                (effectiveKind in setOf(SlotKind.WIFI, SlotKind.CELL, SlotKind.BLUETOOTH, SlotKind.MISHARE) ||
+                    isQuickShareSlot(cardState, kind))
         }
         val statusRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -2238,7 +2362,8 @@ internal class ControlCenterConnectivityWidgetHook(
             kind.showChevronInExpanded
         } else {
             cardState.boundGroup?.showStatus == true &&
-                effectiveKind in setOf(SlotKind.WIFI, SlotKind.CELL, SlotKind.BLUETOOTH, SlotKind.MISHARE)
+                (effectiveKind in setOf(SlotKind.WIFI, SlotKind.CELL, SlotKind.BLUETOOTH, SlotKind.MISHARE) ||
+                    isQuickShareSlot(cardState, kind))
         }
         val status = TextView(context).apply {
             setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f)
@@ -2304,14 +2429,7 @@ internal class ControlCenterConnectivityWidgetHook(
                     outline.setRoundRect(0, 0, view.width, view.height, cornerRadiusPx)
                 }
             }
-            setOnTouchListener { v, event ->
-                when (event.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> v.animate().scaleX(0.96f).scaleY(0.96f).setDuration(85L).start()
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
-                        v.animate().scaleX(1f).scaleY(1f).setDuration(125L).start()
-                }
-                false
-            }
+            attachGlasmioPressFeedback(this, cornerRadiusPx, pressScale = 1.035f)
             setOnClickListener {
                 it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 onClick()
@@ -2435,15 +2553,18 @@ internal class ControlCenterConnectivityWidgetHook(
         val overlay = activeOverlay ?: return
         if (detailPopup != null) return
         overlay.whenReady = null
-        val entry = state.bindings[kind] ?: return
+        val entry = state.bindings[kind]
         val effectiveKind = effectiveSlotKind(state, kind)
-        if (effectiveKind !in setOf(SlotKind.WIFI, SlotKind.CELL, SlotKind.BLUETOOTH, SlotKind.MISHARE)) return
-        if (effectiveKind != SlotKind.MISHARE && overlay.saved == null) {
+        val quickShare = isQuickShareSlot(state, kind)
+        if (!quickShare && entry == null) return
+        if (!quickShare && effectiveKind !in setOf(SlotKind.WIFI, SlotKind.CELL, SlotKind.BLUETOOTH, SlotKind.MISHARE)) return
+        if (!quickShare && effectiveKind != SlotKind.MISHARE && overlay.saved == null) {
             overlay.whenReady = { showDetailPopup(state, kind, anchor) }
             return
         }
         val context = anchor.context
-        val maxMenuWidth = overlay.stack.width.takeIf { it > 0 } ?: overlay.overlayRoot.width
+        val maxMenuWidth = (overlay.stack.width - overlay.stack.paddingLeft - overlay.stack.paddingRight)
+            .takeIf { it > 0 } ?: overlay.overlayRoot.width
         val width = minOf(overlay.overlayRoot.width, maxMenuWidth, (anchor.width * 1.61f).roundToInt())
         if (width <= 0) return
         val rowHeight = (width * .172f).roundToInt().coerceAtLeast(1)
@@ -2457,8 +2578,11 @@ internal class ControlCenterConnectivityWidgetHook(
             }
         }
         val rows = overlay.saved?.get(effectiveKind).orEmpty()
-        val rowCount = if (effectiveKind == SlotKind.MISHARE) {
-            addMiShareOptions(menu, entry) ?: return
+        val rowCount = if (quickShare) {
+            addQuickShareOptions(menu, overlay.cardRef.get(), state, kind)
+            3
+        } else if (effectiveKind == SlotKind.MISHARE) {
+            addMiShareOptions(menu, entry ?: return) ?: return
             3
         } else {
             val column = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -2489,10 +2613,73 @@ internal class ControlCenterConnectivityWidgetHook(
             menu.addView(ScrollView(context).apply { addView(column) }, FrameLayout.LayoutParams(-1, -1))
             (rows.size + 1).coerceAtMost(6)
         }
-        val morph = ConnectivityTileMorph(anchor, overlay.overlayRoot, menu, width, rowCount * rowHeight + pad * 2,
-            dismiss = { dismissDetailPopup() }, finished = { detailPopup = null })
+        val liquidGlassActive = glassPreferences?.let(::readControlCenterLiquidGlass) == true
+        val pluginLoader = overlay.cardRef.get()?.javaClass?.classLoader
+        val morph = ConnectivityTileMorph(
+            tile = anchor,
+            host = overlay.overlayRoot,
+            menu = menu,
+            menuWidth = width,
+            menuHeight = rowCount * rowHeight + pad * 2,
+            useLiquidGlass = liquidGlassActive,
+            applyNativeGlass = { view ->
+                isNativeTileMaterialEnabled(pluginLoader, context) && applyNativeTileMaterial(pluginLoader, view)
+            },
+            dismiss = { dismissDetailPopup() },
+            finished = { detailPopup = null },
+        )
         detailPopup = morph
         morph.open()
+    }
+
+    private fun launchQuickShareActivity(context: Context, action: String): Boolean {
+        val intent = android.content.Intent(action)
+            .setPackage("com.google.android.gms")
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        return runCatching {
+            openingSettings()
+            dismissExpandedOverlay(immediate = true)
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun addQuickShareOptions(panel: FrameLayout, card: ViewGroup?, state: ConnectivityCardState, kind: SlotKind) {
+        val context = panel.context
+        val density = context.resources.displayMetrics.density
+        val list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+        val options = listOf(
+            tr(context, "cc_quickshare_visibility", "切换可见范围") to {
+                dismissExpandedOverlay(immediate = true)
+                if (card != null) {
+                    invokeSlotClick(card, state, kind)
+                } else {
+                    launchQuickShareActivity(context, "com.google.android.gms.nearby.sharing.QUICK_SETTINGS")
+                }
+                Unit
+            },
+            tr(context, "cc_quickshare_send", "发送到附近的设备") to {
+                launchQuickShareActivity(context, "com.google.android.gms.nearby.sharing.UNIFIED")
+                Unit
+            },
+            tr(context, "cc_quickshare_settings", "快速分享设置…") to {
+                launchQuickShareActivity(context, "com.google.android.gms.nearby.sharing.QUICK_SETTINGS")
+                Unit
+            },
+        )
+        for ((label, action) in options) {
+            val option = TextView(context).apply {
+                text = label
+                gravity = Gravity.CENTER_VERTICAL
+                setTextColor(Color.WHITE)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                setPadding((18 * density).roundToInt(), 0, (14 * density).roundToInt(), 0)
+                isFocusable = true
+                setOnClickListener { action() }
+            }
+            list.addView(option, LinearLayout.LayoutParams(-1, 0, 1f))
+        }
+        panel.addView(list, FrameLayout.LayoutParams(-1, -1))
     }
 
     private fun addMiShareOptions(panel: FrameLayout, entry: BoundTileEntry): (() -> Unit)? {
@@ -2547,12 +2734,32 @@ internal class ControlCenterConnectivityWidgetHook(
     }
 
     private fun dismissExpandedOverlay(immediate: Boolean) {
+        if (immediate) {
+            dismissingOverlay?.let { prev ->
+                dismissingOverlay = null
+                prev.panelFlex?.cancel()
+                prev.morphRunner?.cancel()
+                prev.portalLens?.clear(prev.stack)
+                applyGlasmioBlurEffect(prev.stack, 0f)
+                prev.overlayRoot.animate().cancel()
+                prev.scrollView.animate().cancel()
+                prev.stack.animate().cancel()
+                prev.restoreSourceCard()
+                prev.sourceShell.release()
+                runCatching { prev.host.removeView(prev.overlayRoot) }
+            }
+        }
         val current = activeOverlay ?: return
+        current.panelFlex?.cancel()
         dismissDetailPopup(immediate = true)
         activeOverlay = null
         ControlCenterOverlayBackRouter.clearActiveOverlay(current)
         if (immediate) {
+            current.morphRunner?.cancel()
+            current.portalLens?.clear(current.stack)
+            applyGlasmioBlurEffect(current.stack, 0f)
             current.overlayRoot.animate().cancel()
+            current.scrollView.animate().cancel()
             current.stack.animate().cancel()
             current.hiddenPanelTarget?.let {
                 it.animate().cancel()
@@ -2561,16 +2768,45 @@ internal class ControlCenterConnectivityWidgetHook(
                 it.scaleX = 1f
                 it.scaleY = 1f
             }
+            current.restoreSourceCard()
+            current.sourceShell.release()
             runCatching { current.host.removeView(current.overlayRoot) }
             overlayChanged(null)
             return
         }
-        animateControlCenterOverlayReturn(
-            current.hiddenPanelTarget, current.overlayRoot, current.stack,
-            current.collapseDeltaX, current.collapseDeltaY,
-        ) {
-            runCatching { current.host.removeView(current.overlayRoot) }
-            if (activeOverlay == null) overlayChanged(null)
+        // 收回前刷新 2x2 快捷中心源前景（同步最新开关色/状态）
+        current.cardRef.get()?.let { card ->
+            current.sourceShell.setSourceForeground(
+                capturePureForegroundBitmap(current.cardState.widgetRoot, card.width, card.height),
+            )
+        }
+        val smoothEase = android.view.animation.PathInterpolator(0.22f, 1f, 0.36f, 1f)
+        current.hiddenPanelTarget?.let { target ->
+            target.animate().cancel()
+            target.visibility = View.VISIBLE
+            target.scaleX = 1f
+            target.scaleY = 1f
+            target.animate()
+                .alpha(1f)
+                .setDuration(210L)
+                .setInterpolator(smoothEase)
+                .start()
+        }
+        val runner = current.morphRunner
+        if (runner != null) {
+            dismissingOverlay = current
+            runner.animateTo(expand = false)
+        } else {
+            animateControlCenterOverlayReturn(
+                current.hiddenPanelTarget, current.overlayRoot, current.stack,
+                current.collapseDeltaX, current.collapseDeltaY,
+                scaleMainPanel = false,
+            ) {
+                current.restoreSourceCard()
+                current.sourceShell.release()
+                runCatching { current.host.removeView(current.overlayRoot) }
+                if (activeOverlay == null) overlayChanged(null)
+            }
         }
     }
 

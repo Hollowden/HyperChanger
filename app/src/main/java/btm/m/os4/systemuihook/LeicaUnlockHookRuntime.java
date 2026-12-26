@@ -164,6 +164,17 @@ public class LeicaUnlockHookRuntime extends XposedModule {
             return;
         }
         if (CameraModuleConfig.TARGET_PACKAGE.equals(param.getPackageName())) {
+            SharedPreferences p = preferences;
+            if (p == null) {
+                try {
+                    p = getRemotePreferences("settings");
+                    preferences = p;
+                } catch (Throwable ignored) {
+                }
+            }
+            if (p == null || p.getInt("camera_adapter_mode", 0) != 1) {
+                return;
+            }
             if (!CameraVersionCompatibility.isSupportedApk(param.getApplicationInfo())) {
                 disableCameraModule();
                 return;

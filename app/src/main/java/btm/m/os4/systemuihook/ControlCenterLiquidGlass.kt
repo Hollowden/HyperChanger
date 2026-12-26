@@ -46,10 +46,40 @@ import kotlin.math.roundToInt
 
 internal fun glassTrackRadius(width: Float, height: Float) = minOf(width, height).coerceAtLeast(0f) * .5f
 
+internal data class ControlCenterSharedBackdrop(
+    val bitmap: Bitmap,
+    val fillBitmap: Bitmap?,
+    val rawBitmap: Bitmap?,
+    val crop: Rect,
+    val scaleX: Float,
+    val scaleY: Float,
+    val style: FixedGlassStyle,
+    val sceneBrightness: Float,
+    val diffusion: Float,
+)
+
+internal fun currentControlCenterBackdrop(): ControlCenterSharedBackdrop? =
+    latestControlCenterLiquidGlass?.currentSharedBackdrop()
+
+internal fun setActiveControlCenterFolderOverlay(view: ViewGroup?) {
+    latestControlCenterLiquidGlass?.setFolderOverlay(view)
+}
+
+internal fun notifyControlCenterOverlayMutated() {
+    latestControlCenterLiquidGlass?.notifyOverlayMutated()
+}
+
+@Volatile
+private var latestControlCenterLiquidGlass: ControlCenterLiquidGlass? = null
+
 /** One cropped GPU frame for all visible surfaces in the main Control Center. */
 internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule) {
+    init {
+        latestControlCenterLiquidGlass = this
+    }
     private val neutralFrame by lazy {
-        Backdrop(Rect(0, 0, 1, 1), Bitmap.createBitmap(intArrayOf(0xff586071.toInt()), 1, 1, Bitmap.Config.ARGB_8888))
+        // 使用低透明度玻璃态占位底，避免首帧抓屏未就绪时露出不透明死灰背景，同时自然透出底层高斯模糊
+        Backdrop(Rect(0, 0, 1, 1), Bitmap.createBitmap(intArrayOf(0x26E8EEF6), 1, 1, Bitmap.Config.ARGB_8888))
     }
     private val handler = Handler(Looper.getMainLooper())
     private val backgrounds = ControlCenterGlassBackgrounds(module)
@@ -59,31 +89,72 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
     private var suspendCaptureUntil = 0L
 
     fun onOpeningSettings() {
-        suspendCaptureUntil = SystemClock.uptimeMillis() + 650L
+        suspendCaptureUntil = SystemClock.uptimeMillis() + 180L
     }
     private var session: PanelSession? = null
     private val notificationSessions = Collections.newSetFromMap(WeakHashMap<PanelSession, Boolean>())
     private val volumeSessions = Collections.newSetFromMap(WeakHashMap<PanelSession, Boolean>())
     private var notificationInstalled = false
+
+    private fun collectActiveBitmaps(): java.util.IdentityHashMap<Bitmap, Boolean> {
+        val active = java.util.IdentityHashMap<Bitmap, Boolean>()
+        fun record(bitmap: Bitmap?) {
+            if (bitmap != null) active[bitmap] = java.lang.Boolean.TRUE
+        }
+        record(neutralFrame.bitmap)
+        session?.collectActiveBitmaps(::record)
+        notificationSessions.forEach { it.collectActiveBitmaps(::record) }
+        volumeSessions.forEach { it.collectActiveBitmaps(::record) }
+        return active
+    }
+
+    private fun scheduleBitmapRecycle(candidates: List<Bitmap?>) {
+        val distinct = java.util.IdentityHashMap<Bitmap, Boolean>()
+        candidates.forEach { bmp ->
+            if (bmp != null && !bmp.isRecycled && bmp !== neutralFrame.bitmap) {
+                distinct[bmp] = java.lang.Boolean.TRUE
+            }
+        }
+        if (distinct.isEmpty()) return
+        val toCheck = distinct.keys.toList()
+        // 延迟 650ms 再回收：确保 HWUI RenderThread 渲染完旧帧，并避开淡出交接与二级弹层动画期
+        handler.postDelayed(object : Runnable {
+            override fun run() {
+                if (folderOverlay?.isShown == true) {
+                    handler.postDelayed(this, 650L)
+                    return
+                }
+                val active = collectActiveBitmaps()
+                toCheck.forEach { bmp ->
+                    if (!bmp.isRecycled && !active.containsKey(bmp)) {
+                        runCatching { bmp.recycle() }
+                    }
+                }
+            }
+        }, 650L)
+    }
     @Volatile private var lockscreenWallpaperDim = 0f
     private val lockscreenFaces = WeakHashMap<ImageView, SoftGlassSlot>()
 
     fun setLockscreenFace(view: ImageView, slot: SoftGlassSlot?): Boolean {
-        val liquidActive = preferences?.let(::isLiquidGlassEnabled) != false
+        val liquidActive = preferences?.let(::isLiquidGlassEnabled) == true
         val fixedSlot = slot?.takeIf { notificationInstalled && !rendererFailed && liquidActive }
         val previous = if (fixedSlot == null) lockscreenFaces.remove(view) else lockscreenFaces.put(view, fixedSlot)
         if (previous != fixedSlot) view.requestLayout()
         return fixedSlot != null
     }
     private var styles = SoftGlassSlot.entries.associateWith { it.default }
+    @Volatile private var meiloxDiffusion = DEFAULT_MEILOX_GLASS_DIFFUSION
     @Volatile private var controlRadiusSettings = ControlCenterRadiusSettings()
     private var rendererFailed = false
     private val preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == null || key.startsWith(FIXED_GLASS_PREFIX) ||
             key.startsWith("control_center_radius_") ||
+            key == KEY_MEILOX_GLASS_DIFFUSION ||
             key == KEY_LIQUID_GLASS_ENABLED || key == KEY_CLEAR_FROST_ENABLED) handler.post {
             preferences?.let { p ->
                 styles = SoftGlassSlot.entries.associateWith { it.read(p) }
+                meiloxDiffusion = readMeiloxGlassDiffusion(p)
                 controlRadiusSettings = ControlCenterRadiusPreferences.read(p)
             }
             updateSession()
@@ -95,6 +166,7 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
         preferences?.unregisterOnSharedPreferenceChangeListener(preferenceListener)
         preferences = prefs
         styles = SoftGlassSlot.entries.associateWith { it.read(prefs) }
+        meiloxDiffusion = readMeiloxGlassDiffusion(prefs)
         controlRadiusSettings = ControlCenterRadiusPreferences.read(prefs)
         prefs.registerOnSharedPreferenceChangeListener(preferenceListener)
     }
@@ -187,8 +259,15 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
 
     fun setFolderOverlay(view: ViewGroup?) {
         folderOverlay = view
-        session?.onGlobalLayout()
+        session?.forceReconcileNow()
     }
+
+    fun notifyOverlayMutated() {
+        session?.forceReconcileNow()
+    }
+
+    fun currentSharedBackdrop(): ControlCenterSharedBackdrop? =
+        session?.currentSharedBackdrop()
 
     fun onPanelVisibility(controller: Any?, prefs: SharedPreferences, visible: Boolean, animatingOut: Boolean) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
@@ -248,7 +327,7 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
     ) {
         NOTIFICATION(24f), NOTIFICATION_MEDIA(24f), SHADE_FACE(22f),
         LOCKSCREEN_FACE(Float.POSITIVE_INFINITY),
-        VOLUME_TRACK(24f), SECONDARY(26f), FOLDER(22f),
+        VOLUME_TRACK(24f), VOLUME_BUTTON(Float.POSITIVE_INFINITY), SECONDARY(26f), FOLDER(22f),
         CARD(26f, true),
         MEDIA(26f, true),
         SLIDER(24f),
@@ -289,6 +368,7 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
         private var artworkDrawable: Drawable? = null
         private var needsClear = false
         private var needsBlur = false
+        private var needsMeilox = false
         private var lastCapture = Long.MIN_VALUE
         private var panelBitmap: Bitmap? = null
         private var panelBitmapCrop: Rect? = null
@@ -299,13 +379,20 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
             panelBitmapCrop == viewport && panelBitmap != null &&
             (!needsBlur || backdrop?.crop?.contains(requestedCrop) == true) &&
             (!needsClear || sharpBackdrop?.crop?.contains(requestedCrop) == true) &&
+            (!needsMeilox || (meiloxMainBackdrop?.crop?.contains(requestedCrop) == true &&
+                meiloxFillBackdrop?.crop?.contains(requestedCrop) == true &&
+                meiloxRawBackdrop?.crop?.contains(requestedCrop) == true)) &&
             Xp.tryCallNoArgMethod(owner, "getAppearance") == true
         private var warmingFromNotifications = false
         private var preparedFromNotifications = false
         private var switchingShade = false
         private var sharpBackdrop: Backdrop? = null
         private var backdrop: Backdrop? = null
+        private var meiloxMainBackdrop: Backdrop? = null
+        private var meiloxFillBackdrop: Backdrop? = null
+        private var meiloxRawBackdrop: Backdrop? = null
         private var lastRotation = -1
+        private var lastReconcileAt = 0L
         private var pending = false
         private var generation = 0
         private var failures = 0
@@ -335,6 +422,8 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
                 handler.removeCallbacks(captureFrame)
             } else if (!expanded && secondaryHost?.isShown != true && folderOverlay?.isShown != true && !switchingShade && !warmingFromNotifications) {
                 clear()
+            } else if (expanded && !pending && !hasReusableFrame() && !handler.hasCallbacks(captureFrame) && canCapture()) {
+                handler.post(captureFrame)
             }
             invalidatePanel()
         }
@@ -360,6 +449,44 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
 
         override fun onViewDetachedFromWindow(view: View) {
             stop()
+        }
+
+        fun forceReconcileNow() {
+            dirty = true
+            lastReconcileAt = 0L
+            invalidatePanel()
+        }
+
+        fun currentSharedBackdrop(): ControlCenterSharedBackdrop? {
+            val style = styles[SoftGlassSlot.CONTROL_CENTER] ?: FixedGlassStyle.CONTROL
+            val frame = when (style) {
+                FixedGlassStyle.CLEAR -> sharpBackdrop ?: backdrop ?: meiloxMainBackdrop
+                FixedGlassStyle.MEILOX -> meiloxMainBackdrop ?: backdrop ?: sharpBackdrop
+                FixedGlassStyle.CONTROL -> backdrop ?: meiloxMainBackdrop ?: sharpBackdrop
+            }
+            if (frame == null || frame.bitmap.isRecycled || frame.crop.isEmpty) return null
+            val fillFrame = if (style == FixedGlassStyle.MEILOX) {
+                meiloxFillBackdrop?.takeIf { !it.bitmap.isRecycled && it.crop == frame.crop }
+            } else null
+            val rawFrame = if (style == FixedGlassStyle.MEILOX) {
+                meiloxRawBackdrop?.takeIf { !it.bitmap.isRecycled && it.crop == frame.crop }
+            } else null
+            val effectiveStyle = when {
+                style == FixedGlassStyle.CLEAR && frame === sharpBackdrop -> FixedGlassStyle.CLEAR
+                style == FixedGlassStyle.MEILOX && frame === meiloxMainBackdrop -> FixedGlassStyle.MEILOX
+                else -> FixedGlassStyle.CONTROL
+            }
+            return ControlCenterSharedBackdrop(
+                bitmap = frame.bitmap,
+                fillBitmap = fillFrame?.bitmap,
+                rawBitmap = rawFrame?.bitmap,
+                crop = Rect(frame.crop),
+                scaleX = frame.scaleX,
+                scaleY = frame.scaleY,
+                style = effectiveStyle,
+                sceneBrightness = 1f,
+                diffusion = meiloxDiffusion,
+            )
         }
 
         override fun onGlobalLayout() { dirty = true }
@@ -389,7 +516,7 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
                 // Other sources belong to a specific panel opening and are retired when hidden.
                 if (notifications && locked && onLockscreen && lastDisplay == display.displayId &&
                     lastRotation == display.rotation && lastWallpaperGeneration == wallpaperGeneration &&
-                    (sharpBackdrop != null || backdrop != null)) {
+                    (sharpBackdrop != null || backdrop != null || meiloxMainBackdrop != null)) {
                     handler.removeCallbacks(captureFrame)
                 } else if (hasSceneState()) clear()
                 return
@@ -404,7 +531,10 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
             }
             val folderVisible = controlPanel && folderOverlay?.let { it.rootView === windowRoot && it.isShown } == true
             val secondaryVisible = controlPanel && secondaryHost?.isShown == true
-            if (secondaryShowing != (folderVisible || secondaryVisible)) dirty = true
+            if (secondaryShowing != (folderVisible || secondaryVisible)) {
+                dirty = true
+                lastReconcileAt = 0L
+            }
             secondaryShowing = folderVisible || secondaryVisible
             if (display.displayId != lastDisplay || display.rotation != lastRotation ||
                 locked != onLockscreen || lastWallpaperGeneration != wallpaperGeneration) {
@@ -458,8 +588,14 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
                 if (artworkTransform != requestedTransform) sourceChanged = true
             }
             if (dirty) {
-                reconcileSurfaces()
-                dirty = false
+                val nowUptime = SystemClock.uptimeMillis()
+                // 控制中心下拉手势期间节流 300ms 避免每帧全树遍历；通知/锁屏展开节流 120ms 兼顾跟手与低开销
+                val reconcileThrottleMs = if (notifications) 120L else 300L
+                if (layers.isEmpty() || (nowUptime - lastReconcileAt) >= reconcileThrottleMs) {
+                    reconcileSurfaces()
+                    lastReconcileAt = nowUptime
+                    dirty = false
+                }
             }
             windowRoot.getLocationOnScreen(windowOrigin)
             viewportView.getLocationOnScreen(screen)
@@ -467,39 +603,22 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
             requestedCrop.setEmpty()
             needsClear = false
             needsBlur = false
+            needsMeilox = false
             needsPanel = false
-            val backgroundView = panelBackground?.takeIf { it.isShown }
-            val detailView = secondaryBackground?.takeIf { secondaryVisible && it.isShown }
-            if (backgroundView != null || detailView != null) {
-                requestedCrop.set(viewport)
-                needsPanel = true
-                val progress = when {
-                    // The ROM resets expandHeight before the actual compositor fade starts.
-                    closingPanel -> (Xp.tryCallNoArgMethod(owner, "getBlurRatio") as? Number)?.toFloat() ?: 0f
-                    folderVisible || secondaryVisible -> 1f
-                    else -> {
-                        val height = (Xp.tryCallNoArgMethod(owner, "getExpandHeight") as? Number)?.toFloat()
-                        val threshold = (Xp.tryCallNoArgMethod(owner, "getExpandThresh") as? Number)?.toFloat()
-                        if (height == null || threshold == null || threshold <= 0f) 1f else height / threshold
-                    }
-                }
-                try {
-                    val frame = panelBitmap?.takeIf { panelBitmapCrop == viewport }
-                    sceneBackground?.update(backgroundView, frame, progress, notificationCover)
-                    detailBackground?.update(detailView, frame, progress, notificationCover)
-                } catch (e: Exception) { onRendererFailure(e) }
-            } else {
-                sceneBackground?.update(null, null, 0f)
-                detailBackground?.update(null, null, 0f)
-            }
+            // 控制中心大背景交还系统原版 SurfaceFlinger 硬件模糊（视频播放时 60fps 丝滑跟随且更省电），
+            // 仅在磁贴、卡片与控件表面保留液态玻璃折射渲染。
+            sceneBackground?.update(null, null, 0f)
+            detailBackground?.update(null, null, 0f)
             // Warm the notification wallpaper while the adjacent page is showing. Geometry and
             // ownership stay registered across the swipe, even at a transient zero parent alpha.
             if (notifications && expanded && image != null) {
                 requestedCrop.set(viewport)
                 needsBlur = needsBlur || SHADE_SLOTS.any { styles[it] == FixedGlassStyle.CONTROL }
                 needsClear = needsClear || SHADE_SLOTS.any { styles[it] == FixedGlassStyle.CLEAR }
+                needsMeilox = needsMeilox || SHADE_SLOTS.any { styles[it] == FixedGlassStyle.MEILOX }
             }
             val clearBrightness = if (notifications && locked) 1f - lockscreenWallpaperDim else 1f
+            val currentDiffusion = meiloxDiffusion
             layers.forEach { (view, layer) ->
                 val shown = view.isShown && (!notifications || visibleThroughParents(view))
                 val morphCoordinates = shown && locked && layer.resolveMediaMorphBounds(visibleBounds)
@@ -510,41 +629,82 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
                     view.width > 0 && view.height > 0
                 if ((visible || groupBackground) && view.isAttachedToWindow && view.rootView === windowRoot) {
                     val style = styles.getValue(when {
-                        layer.surface == Surface.VOLUME_TRACK -> SoftGlassSlot.VOLUME_PANEL
+                        volumeDialog -> SoftGlassSlot.VOLUME_PANEL
                         view is FixedGlassFace -> view.slot
-                        layer.surface == Surface.LOCKSCREEN_FACE -> lockscreenFaces[view] ?: SoftGlassSlot.LOCKSCREEN_SHORTCUT
+                        layer.surface == Surface.LOCKSCREEN_FACE -> {
+                            val faceSlot = lockscreenFaces[view] ?: SoftGlassSlot.LOCKSCREEN_SHORTCUT
+                            if (faceSlot == SoftGlassSlot.LOCKSCREEN_SHORTCUT && !locked) {
+                                SoftGlassSlot.NOTIFICATION_SHORTCUT
+                            } else {
+                                faceSlot
+                            }
+                        }
                         notifications && locked -> SoftGlassSlot.LOCKSCREEN_ROWS
                         notifications && layer.isHeadsUp() -> SoftGlassSlot.HEADS_UP
                         notifications -> SoftGlassSlot.NOTIFICATION_CENTER
                         view.tag == PLUS_BACKGROUND_TAG || view.tag == POWER_BACKGROUND_TAG -> SoftGlassSlot.CONTROL_CENTER_TOP_BUTTONS
                         else -> SoftGlassSlot.CONTROL_CENTER
                     })
-                    layer.updateGeometry(style, morphCoordinates,
-                        if (style == FixedGlassStyle.CLEAR) clearBrightness else 1f)
+                    val surfaceDark = if (notifications && layer.surface == Surface.NOTIFICATION) {
+                        (view.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+                            android.content.res.Configuration.UI_MODE_NIGHT_YES
+                    } else true
+                    layer.updateGeometry(
+                        selected = style,
+                        morphCoordinates = morphCoordinates,
+                        brightness = if (style == FixedGlassStyle.CLEAR || style == FixedGlassStyle.MEILOX) clearBrightness else 1f,
+                        diffusionValue = currentDiffusion,
+                        darkSurface = surfaceDark,
+                    )
                     // Layout bounds are window-relative; the morph already supplies screen bounds.
                     if (visible && !morphCoordinates) visibleBounds.offset(windowOrigin[0], windowOrigin[1])
                     val inViewport = visible && visibleBounds.intersect(viewport)
                     if (groupBackground || inViewport) {
-                        val clear = style == FixedGlassStyle.CLEAR
                         if (layer.usesScene) {
                             if (inViewport) requestedCrop.union(visibleBounds)
                             if (groupBackground && requestedCrop.isEmpty) requestedCrop.set(viewport)
-                            if (clear) needsClear = true else needsBlur = true
+                            when (style) {
+                                FixedGlassStyle.CLEAR -> needsClear = true
+                                FixedGlassStyle.MEILOX -> needsMeilox = true
+                                FixedGlassStyle.CONTROL -> needsBlur = true
+                            }
                         }
-                        val frame = if (clear) sharpBackdrop else backdrop
-                        if (!ambient || frame != null) {
-                            layer.setBackdrop(if (layer.usesScene) frame ?: neutralFrame else neutralFrame)
+                        val frame = when (style) {
+                            FixedGlassStyle.CLEAR -> sharpBackdrop
+                            FixedGlassStyle.MEILOX -> meiloxMainBackdrop
+                            FixedGlassStyle.CONTROL -> backdrop
+                        }
+                        val fillFrame = if (style == FixedGlassStyle.MEILOX) meiloxFillBackdrop else null
+                        val rawFrame = if (style == FixedGlassStyle.MEILOX) meiloxRawBackdrop else null
+                        if (layer.usesScene) {
+                            // 首帧抓屏未就绪时（frame == null）不塞入 neutralFrame 灰底，
+                            // 保持系统原版硬件模糊直到真实截屏就绪再平滑切换，彻底消除灰底闪烁。
+                            if (frame != null && (style != FixedGlassStyle.MEILOX || (fillFrame != null && rawFrame != null))) {
+                                layer.setBackdrop(frame, fillFrame, rawFrame)
+                            }
+                        } else if (!ambient) {
+                            layer.setBackdrop(neutralFrame, null, null)
                         }
                     }
                 }
             }
 
+            if (folderVisible && viewport.width() > 0 && viewport.height() > 0) {
+                // 快捷中心/专注模式大面板动画会跨全屏位移，确保共享背景覆盖全视口不裁切
+                requestedCrop.set(viewport)
+                when (styles[SoftGlassSlot.CONTROL_CENTER] ?: FixedGlassStyle.CONTROL) {
+                    FixedGlassStyle.CLEAR -> needsClear = true
+                    FixedGlassStyle.MEILOX -> needsMeilox = true
+                    FixedGlassStyle.CONTROL -> needsBlur = true
+                }
+            }
             if (warmingFromNotifications && viewport.width() > 0 && viewport.height() > 0) {
                 // Prepare the incoming page from the live scene before its first visible pixel.
                 requestedCrop.set(viewport)
                 needsPanel = true
                 needsBlur = needsBlur || CONTROL_SLOTS.any { styles[it] == FixedGlassStyle.CONTROL }
                 needsClear = needsClear || CONTROL_SLOTS.any { styles[it] == FixedGlassStyle.CLEAR }
+                needsMeilox = needsMeilox || CONTROL_SLOTS.any { styles[it] == FixedGlassStyle.MEILOX }
             }
 
             if (!requestedCrop.isEmpty) {
@@ -557,7 +717,10 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
                 // No visible row or adjacent panel. Never carry an app frame to the next opening.
                 backdrop = null
                 sharpBackdrop = null
-                layers.values.forEach { it.setBackdrop(null) }
+                meiloxMainBackdrop = null
+                meiloxFillBackdrop = null
+                meiloxRawBackdrop = null
+                layers.values.forEach { it.setBackdrop(null, null, null) }
             }
         }
 
@@ -596,7 +759,12 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
                 } else if (!notifications && view.resourceNamed("volume_column_view") &&
                     view.javaClass.name == "com.android.systemui.miui.volume.RoundRectFrameLayout") {
                     Surface.VOLUME_TRACK
-                } else if (volumeDialog) null else if (notifications) {
+                } else if (volumeDialog) {
+                    if (view.resourceNamed("bg_blur") &&
+                        view.javaClass.name == "com.android.systemui.miui.volume.widget.VolumeBlurFrameLayout") {
+                        Surface.VOLUME_BUTTON
+                    } else null
+                } else if (notifications) {
                     when {
                         view is FixedGlassFace && view.fixedGlassEnabled -> Surface.SHADE_FACE
                         view.javaClass.name == NOTIFICATION_BACKGROUND -> Surface.NOTIFICATION
@@ -678,13 +846,27 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
             }
         }
 
+        fun collectActiveBitmaps(record: (Bitmap?) -> Unit) {
+            record(backdrop?.bitmap)
+            record(sharpBackdrop?.bitmap)
+            record(meiloxMainBackdrop?.bitmap)
+            record(meiloxFillBackdrop?.bitmap)
+            record(meiloxRawBackdrop?.bitmap)
+            record(panelBitmap)
+            layers.values.forEach { it.collectActiveBitmaps(record) }
+        }
+
         private fun hasSceneState() = layers.isNotEmpty() || pending || !requestedCrop.isEmpty ||
-            panelBitmap != null || sharpBackdrop != null || backdrop != null
+            panelBitmap != null || sharpBackdrop != null || backdrop != null ||
+            meiloxMainBackdrop != null || meiloxFillBackdrop != null || meiloxRawBackdrop != null
 
         private fun hasReusableFrame() =
-            (captureFrameBySource && !sourceChanged || warmingFromNotifications && preparedFromNotifications) &&
+            (controlPanel || (captureFrameBySource && !sourceChanged) || (warmingFromNotifications && preparedFromNotifications)) &&
             (!needsBlur || backdrop?.crop?.contains(requestedCrop) == true) &&
             (!needsClear || sharpBackdrop?.crop?.contains(requestedCrop) == true) &&
+            (!needsMeilox || (meiloxMainBackdrop?.crop?.contains(requestedCrop) == true &&
+                meiloxFillBackdrop?.crop?.contains(requestedCrop) == true &&
+                meiloxRawBackdrop?.crop?.contains(requestedCrop) == true)) &&
             (!needsPanel || panelBitmapCrop == requestedCrop)
 
         private fun canCapture() = active && !rendererFailed && !requestedCrop.isEmpty &&
@@ -696,7 +878,8 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
             val now = SystemClock.uptimeMillis()
             val interactive = controlPanel && !warmingFromNotifications && panelBitmap != null &&
                 Xp.tryCallNoArgMethod(owner, "getAppearance") == false
-            val interval = if (lastCapture == Long.MIN_VALUE) 0L else FRAME_INTERVAL_MS
+            val baseInterval = if (volumeDialog) VOLUME_FRAME_INTERVAL_MS else FRAME_INTERVAL_MS
+            val interval = if (lastCapture == Long.MIN_VALUE) 0L else baseInterval
             val notBefore = maxOf(suspendCaptureUntil,
                 if (interval == 0L) now else lastCapture + interval)
             if (now < notBefore || interactive) {
@@ -710,6 +893,7 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
             val crop = Rect(requestedCrop)
             val captureClear = needsClear
             val captureBlur = needsBlur
+            val captureMeilox = needsMeilox
             val capturePanel = needsPanel
             val wasLocked = locked
             val wallpaperGeneration = lastWallpaperGeneration
@@ -721,6 +905,9 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
                 requestedTransform.preConcat(image.imageMatrix)
             }
             var sharp: Bitmap? = null
+            var meiloxMain: Bitmap? = null
+            var meiloxFill: Bitmap? = null
+            var meiloxRaw: Bitmap? = null
             var preparedPanel: Bitmap? = null
             pending = true
             val complete: (Bitmap?) -> Unit = complete@{ bitmap ->
@@ -730,6 +917,9 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
                     (wasLocked && wallpaperGeneration != Main.wallpaperGeneration())) {
                     bitmap?.recycle()
                     if (sharp !== bitmap) sharp?.recycle()
+                    if (meiloxRaw !== bitmap && meiloxRaw !== sharp) meiloxRaw?.recycle()
+                    if (meiloxMain !== bitmap && meiloxMain !== sharp && meiloxMain !== meiloxRaw) meiloxMain?.recycle()
+                    if (meiloxFill !== bitmap && meiloxFill !== sharp && meiloxFill !== meiloxRaw && meiloxFill !== meiloxMain) meiloxFill?.recycle()
                     preparedPanel?.recycle()
                     if (requestGeneration == generation) pending = false
                     return@complete
@@ -738,17 +928,33 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
                 if (bitmap != null) {
                     failures = 0
                     sourceChanged = false
+                    // 记录替换前的旧抓屏位图，在确认无人引用后延迟主动回收 Native/HardwareBuffer 显存
+                    val previousBitmaps = listOf(
+                        backdrop?.bitmap,
+                        sharpBackdrop?.bitmap,
+                        meiloxMainBackdrop?.bitmap,
+                        meiloxFillBackdrop?.bitmap,
+                        meiloxRawBackdrop?.bitmap,
+                        panelBitmap,
+                    )
                     // A different set of surfaces can become visible on the same static image.
                     // Keep the already filtered variant when that image and its crop still match.
                     val blurred = if (captureBlur) Backdrop(crop, bitmap, requestGeneration) else null
                     val clear = sharp?.let { Backdrop(crop, it, requestGeneration) }
+                    val mMain = meiloxMain?.let { Backdrop(crop, it, requestGeneration) }
+                    val mFill = meiloxFill?.let { Backdrop(crop, it, requestGeneration) }
+                    val mRaw = meiloxRaw?.let { Backdrop(crop, it, requestGeneration) }
                     backdrop = blurred ?: backdrop?.takeIf { retainStaticVariants && it.crop == crop }
                     sharpBackdrop = clear ?: sharpBackdrop?.takeIf { retainStaticVariants && it.crop == crop }
+                    meiloxMainBackdrop = mMain ?: meiloxMainBackdrop?.takeIf { retainStaticVariants && it.crop == crop }
+                    meiloxFillBackdrop = mFill ?: meiloxFillBackdrop?.takeIf { retainStaticVariants && it.crop == crop }
+                    meiloxRawBackdrop = mRaw ?: meiloxRawBackdrop?.takeIf { retainStaticVariants && it.crop == crop }
                     if (preparedPanel != null) {
                         panelBitmap = preparedPanel
                         panelBitmapCrop = crop
                         preparedFromNotifications = warmingFromNotifications
                     }
+                    scheduleBitmapRecycle(previousBitmaps)
                     root.invalidate()
                 } else {
                     failures = (failures + 1).coerceAtMost(5)
@@ -757,16 +963,28 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
                 if (!canCapture() || hasReusableFrame()) return@complete
                 val interval = when {
                     failures != 0 -> 100L shl failures
-                    else -> FRAME_INTERVAL_MS
+                    else -> baseInterval
                 }
                 handler.postDelayed(captureFrame, (interval - (SystemClock.uptimeMillis() - requestedAt)).coerceAtLeast(1))
             }
-            val radius = 13f * root.resources.displayMetrics.density
+            val density = root.resources.displayMetrics.density
+            val radius = 13f * density
+            // 1:1 对齐 MeiloX/Glasmio RegularMedium（主折射 5dp + 8/5x 柔和弥散层 8dp + 原始 0.5x 清透层）
+            val meiloxMainRadius = 5f * density
+            val meiloxFillRadius = 8f * density
             val filter = UnaryOperator<Bitmap?> { bitmap ->
                 if (captureClear) sharp = bitmap
                 if (bitmap != null && capturePanel) preparedPanel = ControlCenterSceneBackground.prepare(bitmap, crop.width(), crop.height())
+                if (captureMeilox && bitmap != null) {
+                    meiloxRaw = bitmap
+                    val scaleRatio = bitmap.width.toFloat() / crop.width().coerceAtLeast(1)
+                    meiloxMain = ControlCenterBackdropFilter.blur(bitmap, meiloxMainRadius * scaleRatio)
+                    meiloxFill = ControlCenterBackdropFilter.blur(bitmap, meiloxFillRadius * scaleRatio)
+                }
                 if (captureBlur && bitmap != null) {
                     ControlCenterBackdropFilter.blur(bitmap, radius * bitmap.width / crop.width())
+                } else if (captureMeilox && !captureClear && meiloxMain != null) {
+                    meiloxMain
                 } else bitmap
             }
             when {
@@ -786,6 +1004,14 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
         }
 
         private fun clear() {
+            val previousBitmaps = listOf(
+                backdrop?.bitmap,
+                sharpBackdrop?.bitmap,
+                meiloxMainBackdrop?.bitmap,
+                meiloxFillBackdrop?.bitmap,
+                meiloxRawBackdrop?.bitmap,
+                panelBitmap,
+            )
             sceneBackground?.update(null, null, 0f)
             detailBackground?.update(null, null, 0f)
             artwork = null
@@ -804,10 +1030,15 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
             panelBitmapCrop = null
             backdrop = null
             sharpBackdrop = null
+            meiloxMainBackdrop = null
+            meiloxFillBackdrop = null
+            meiloxRawBackdrop = null
             requestedCrop.setEmpty()
-            layers.values.forEach { it.setBackdrop(null) }
+            layers.values.forEach { it.setBackdrop(null, null, null) }
             layers.clear()
+            lastReconcileAt = 0L
             dirty = true
+            scheduleBitmapRecycle(previousBitmaps)
         }
     }
 
@@ -841,6 +1072,33 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
             Surface.TILE -> view.parent as? View
             else -> null
         }
+        private var cachedStateField: java.lang.reflect.Field? = null
+        private var cachedStateFieldResolved = false
+        private var cachedStateCodeField: java.lang.reflect.Field? = null
+        private var cachedSpecField: java.lang.reflect.Field? = null
+        private var cachedStateClass: Class<*>? = null
+        private var cachedOutlineWidth = -1
+        private var cachedOutlineHeight = -1
+        private var cachedRounded = false
+        private var cachedOutlineRadius = 0f
+
+        private fun readTileState(): Pair<Int?, String?> {
+            val ownerObj = stateOwner ?: return null to null
+            if (!cachedStateFieldResolved) {
+                cachedStateField = findFieldCached(ownerObj.javaClass, "state")
+                cachedStateFieldResolved = true
+            }
+            val stateObj = runCatching { cachedStateField?.get(ownerObj) }.getOrNull() ?: return null to null
+            val cls = stateObj.javaClass
+            if (cachedStateClass !== cls) {
+                cachedStateClass = cls
+                cachedStateCodeField = findFieldCached(cls, "state")
+                cachedSpecField = findFieldCached(cls, "spec")
+            }
+            val code = runCatching { cachedStateCodeField?.get(stateObj) as? Int }.getOrNull()
+            val spec = runCatching { cachedSpecField?.get(stateObj) as? String }.getOrNull()
+            return code to spec
+        }
         private val labels = if (surface == Surface.CARD) runCatching {
             val binding = Xp.callMethod(view, "getBinding")
             listOf("title" to Color.WHITE, "status" to Color.rgb(224, 226, 234)).mapNotNull { (field, color) ->
@@ -872,6 +1130,13 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
                     it.resourceNamed("volume_column_slider_bg_glass") || it.resourceNamed("volume_column_slider_bg_blend")
                 } + column
             }.orEmpty()
+            Surface.VOLUME_BUTTON -> (view as? ViewGroup)?.let { button ->
+                // 压掉叠在 bg_blur 正上方的 mStandardView (id/miui_standard_btn) 原生磨砂/材质层，
+                // 让下层 bg_blur 绘制的液态玻璃圆底与上层 icon 完整透出。
+                (0 until button.childCount).map(button::getChildAt).filter {
+                    it.resourceNamed("miui_standard_btn")
+                }
+            }.orEmpty()
             else -> emptyList()
         }
         private val levelScreen = IntArray(2)
@@ -897,6 +1162,8 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
         private var density = 1f
         private val affine = FloatArray(6)
         private var texture: Backdrop? = null
+        private var fillTexture: Backdrop? = null
+        private var rawTexture: Backdrop? = null
         private var outgoing: Backdrop? = null
         private var handoffStart = 0L
         private var shader: RuntimeShader? = null
@@ -912,6 +1179,8 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
         fun isHeadsUp() = rowOwner != null && Xp.tryCallNoArgMethod(rowOwner, "isHeadsUpState") == true
         private var style = FixedGlassStyle.CONTROL
         private var sceneBrightness = 1f
+        private var diffusion = DEFAULT_MEILOX_GLASS_DIFFUSION
+        private var darkSurface = true
         private var continuous = surface.continuousCorner
         fun resolveMediaMorphBounds(bounds: Rect): Boolean {
             val header = mediaHeader ?: return false
@@ -922,10 +1191,20 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
             return true
         }
 
-        fun updateGeometry(selected: FixedGlassStyle, morphCoordinates: Boolean, brightness: Float) {
-            if (style != selected || sceneBrightness != brightness) {
+        fun updateGeometry(
+            selected: FixedGlassStyle,
+            morphCoordinates: Boolean,
+            brightness: Float,
+            diffusionValue: Float = DEFAULT_MEILOX_GLASS_DIFFUSION,
+            darkSurface: Boolean = true,
+        ) {
+            if (style != selected || sceneBrightness != brightness ||
+                diffusion != diffusionValue || this.darkSurface != darkSurface
+            ) {
                 style = selected
                 sceneBrightness = brightness
+                diffusion = diffusionValue
+                this.darkSurface = darkSurface
                 uniformsDirty = true
                 view.invalidate()
             }
@@ -952,17 +1231,32 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
                 if (texture != null) view.invalidate()
             }
             val density = view.resources.displayMetrics.density
-            outline.setEmpty()
-            runCatching { view.outlineProvider?.getOutline(view, outline) }
-            val rounded = surface != Surface.VOLUME_TRACK && outline.getRect(outlineRect) && !outlineRect.isEmpty && outline.radius > 0f
+            val rounded: Boolean
+            if (surface == Surface.NOTIFICATION) {
+                // NotificationBackgroundView 展开/折叠通过 mActualHeight 驱动而非 view.height，
+                // 且 MIUI outlineProvider.getOutline() 会修改 RenderNode.setPosition 并可能在折叠态返回极小高度将圆角截断成直角；
+                // 通知背景绘制边界由 drawNotification(bounds) 实时提供，此处跳过 outline 缓存直接读取通知圆角资源。
+                rounded = false
+            } else {
+                // Surface.FOLDER（快捷中心 / 专注模式 / 二级液态水滴弹层）会在固定宽高内每帧通过 Outline 动态形变，
+                // 必须逐帧读取实时 Outline 让液态玻璃与水滴轮廓丝滑贴合。
+                if (surface == Surface.FOLDER || width != cachedOutlineWidth || height != cachedOutlineHeight) {
+                    cachedOutlineWidth = width
+                    cachedOutlineHeight = height
+                    outline.setEmpty()
+                    runCatching { view.outlineProvider?.getOutline(view, outline) }
+                    cachedRounded = surface != Surface.VOLUME_TRACK && surface != Surface.VOLUME_BUTTON &&
+                        outline.getRect(outlineRect) && !outlineRect.isEmpty && outline.radius > 0f
+                    cachedOutlineRadius = outline.radius
+                }
+                rounded = cachedRounded
+            }
             var left = (if (rounded) outlineRect.left else 0).toFloat()
             var top = (if (rounded) outlineRect.top else 0).toFloat()
             var right = (if (rounded) outlineRect.right else width).toFloat()
             var bottom = (if (rounded) outlineRect.bottom else height).toFloat()
             val halfShortSide = glassTrackRadius(right - left, bottom - top)
-            val state = Xp.tryGetObjectField(stateOwner, "state")
-            val stateCode = Xp.tryGetObjectField(state, "state") as? Int
-            val spec = Xp.tryGetObjectField(state, "spec") as? String
+            val (stateCode, spec) = readTileState()
             val dnd = surface == Surface.CARD && view.width > view.height && spec in DND_SPECS
             val nextContinuous = surface.continuousCorner && !dnd
             if (continuous != nextContinuous) { continuous = nextContinuous; uniformsDirty = true; view.invalidate() }
@@ -974,8 +1268,11 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
                 top = cy - halfShortSide
                 bottom = cy + halfShortSide
                 halfShortSide
-            } else if (surface == Surface.SLIDER || surface == Surface.VOLUME_TRACK || dnd) {
+            } else if (surface == Surface.SLIDER || surface == Surface.VOLUME_TRACK || surface == Surface.VOLUME_BUTTON || dnd) {
                 halfShortSide
+            } else if (surface == Surface.NOTIFICATION) {
+                // 保留完整通知目标圆角（含用户自定义圆角偏移），在 drawShape 中按当帧真实 bounds 动态限幅
+                resolveNotificationRadiusPx(view, density)
             } else if (surface == Surface.CARD || surface == Surface.MEDIA) {
                 val shortSide = minOf(right - left, bottom - top)
                 // The 419 px reference card has a 97 px continuous corner. Scale from the
@@ -985,13 +1282,13 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
                     controlRadiusSettings.mediaCard
                 } else 0
                 if (surface == Surface.MEDIA && mediaOffsetDp != 0) {
-                    val nativeRadius = if (rounded) outline.radius else (view.background as? GradientDrawable)?.cornerRadius
+                    val nativeRadius = if (rounded) cachedOutlineRadius else (view.background as? GradientDrawable)?.cornerRadius
                     (nativeRadius?.takeIf { it >= 0f } ?: (defaultContinuous + mediaOffsetDp * density)).coerceIn(0f, halfShortSide)
                 } else {
                     defaultContinuous
                 }
             } else {
-                val nativeRadius = if (rounded) outline.radius else (view.background as? GradientDrawable)?.cornerRadius
+                val nativeRadius = if (rounded) cachedOutlineRadius else (view.background as? GradientDrawable)?.cornerRadius
                 (nativeRadius?.takeIf { it > 0f } ?: surface.defaultRadiusDp * density).coerceIn(0f, halfShortSide)
             }
 
@@ -1022,9 +1319,16 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
                 view.invalidate()
             }
             syncCardForeground(texture != null && !rendererFailed, solidSelection != 0f, tint)
+            val pointsChanged =
+                kotlin.math.abs(points[0] - affine[0]) > 0.5f ||
+                kotlin.math.abs(points[1] - affine[1]) > 0.5f ||
+                kotlin.math.abs(points[2] - affine[2]) > 0.002f ||
+                kotlin.math.abs(points[3] - affine[3]) > 0.002f ||
+                kotlin.math.abs(points[4] - affine[4]) > 0.002f ||
+                kotlin.math.abs(points[5] - affine[5]) > 0.002f
             val geometryChanged = left != shape.left || top != shape.top ||
                 right != shape.right || bottom != shape.bottom || radius != this.radius ||
-                density != this.density || solidSelection != this.solidSelection || !points.contentEquals(affine)
+                density != this.density || solidSelection != this.solidSelection || pointsChanged
             if (!geometryChanged) return
             points.copyInto(affine)
             shape.set(left, top, right, bottom)
@@ -1083,8 +1387,15 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
             }
         }
 
-        fun setBackdrop(value: Backdrop?) {
-            if (texture === value) return
+        fun collectActiveBitmaps(record: (Bitmap?) -> Unit) {
+            record(texture?.bitmap)
+            record(fillTexture?.bitmap)
+            record(rawTexture?.bitmap)
+            record(outgoing?.bitmap)
+        }
+
+        fun setBackdrop(value: Backdrop?, fill: Backdrop? = null, raw: Backdrop? = null) {
+            if (texture === value && fillTexture === fill && rawTexture === raw) return
             val previous = texture
             if (value == null) outgoing = null
             else if (previous != null && previous.generation != value.generation &&
@@ -1093,6 +1404,8 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
                 handoffStart = SystemClock.uptimeMillis()
             }
             texture = value
+            fillTexture = fill
+            rawTexture = raw
             uniformsDirty = true
             if (value == null) {
                 volumeClips.forEach { it.release() }
@@ -1158,7 +1471,11 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
                 }
                 if (uniformsDirty || surface == Surface.NOTIFICATION) {
                     val old = outgoing ?: backdrop
+                    val fill = fillTexture ?: backdrop
+                    val raw = rawTexture ?: backdrop
                     effect.setInputShader("scene", backdrop.shader)
+                    effect.setInputShader("fillScene", fill.shader)
+                    effect.setInputShader("rawScene", raw.shader)
                     effect.setInputShader("outgoing", old.shader)
                     if (outgoing == null) effect.setFloatUniform("sceneMix", 1f)
                     effect.setFloatUniform("oldOffset", (backdrop.crop.left - old.crop.left).toFloat(),
@@ -1169,7 +1486,16 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
                     effect.setFloatUniform("frameSize", backdrop.crop.width().toFloat(), backdrop.crop.height().toFloat())
                     effect.setFloatUniform("frameScale", backdrop.scaleX, backdrop.scaleY)
                     effect.setFloatUniform("shape", bounds.left, bounds.top, bounds.width(), bounds.height())
-                    effect.setFloatUniform("clearGlass", if (style == FixedGlassStyle.CLEAR) 1f else 0f)
+                    effect.setFloatUniform(
+                        "glassMode",
+                        when (style) {
+                            FixedGlassStyle.CONTROL -> 0f
+                            FixedGlassStyle.CLEAR -> 1f
+                            FixedGlassStyle.MEILOX -> 2f
+                        },
+                    )
+                    effect.setFloatUniform("meiloxDiffusion", diffusion)
+                    effect.setFloatUniform("meiloxIsDark", if (darkSurface) 1f else 0f)
                     effect.setFloatUniform("sceneBrightness", sceneBrightness)
                     effect.setFloatUniform("radius", minOf(radius, glassTrackRadius(bounds.width(), bounds.height())))
                     effect.setFloatUniform("density", density)
@@ -1190,8 +1516,51 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
         }
     }
 
-    private fun View.resourceNamed(name: String): Boolean =
-        id != View.NO_ID && id > 0 && runCatching { resources.getResourceEntryName(id) == name }.getOrDefault(false)
+    private var notificationBgRadiusResId: Int = -1
+
+    private fun resolveNotificationRadiusPx(view: View, density: Float): Float {
+        if (notificationBgRadiusResId == -1) {
+            notificationBgRadiusResId = runCatching {
+                view.resources.getIdentifier("notification_item_bg_radius", "dimen", "com.android.systemui")
+            }.getOrDefault(0)
+        }
+        if (notificationBgRadiusResId != 0) {
+            val dim = runCatching { view.resources.getDimension(notificationBgRadiusResId) }.getOrDefault(0f)
+            if (dim > 0f) return dim
+        }
+        return Surface.NOTIFICATION.defaultRadiusDp * density
+    }
+
+    private val fieldCache = java.util.concurrent.ConcurrentHashMap<String, java.lang.reflect.Field>()
+
+    private fun findFieldCached(clazz: Class<*>, name: String): java.lang.reflect.Field? {
+        val key = "${clazz.name}#$name"
+        fieldCache[key]?.let { return it }
+        var cur: Class<*>? = clazz
+        while (cur != null && cur != Any::class.java) {
+            val f = runCatching { cur.getDeclaredField(name) }.getOrNull()
+            if (f != null) {
+                f.isAccessible = true
+                fieldCache[key] = f
+                return f
+            }
+            cur = cur.superclass
+        }
+        return null
+    }
+
+    private val resourceEntryNameCache = android.util.SparseArray<String>()
+
+    private fun View.resourceNamed(name: String): Boolean {
+        val viewId = id
+        if (viewId == View.NO_ID || viewId <= 0) return false
+        var cached = resourceEntryNameCache.get(viewId)
+        if (cached == null) {
+            cached = runCatching { resources.getResourceEntryName(viewId) }.getOrDefault("")
+            resourceEntryNameCache.put(viewId, cached)
+        }
+        return cached == name
+    }
 
     private fun hasSliderParent(view: View): Boolean =
         generateSequence(view.parent as? View) { it.parent as? View }
@@ -1237,7 +1606,7 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
         }
         val SHADE_SURFACES = setOf(Surface.SHADE_FACE, Surface.NOTIFICATION, Surface.NOTIFICATION_MEDIA, Surface.LOCKSCREEN_FACE)
         private val CONTROL_SLOTS = arrayOf(SoftGlassSlot.CONTROL_CENTER, SoftGlassSlot.CONTROL_CENTER_TOP_BUTTONS)
-        val SHADE_SLOTS = arrayOf(SoftGlassSlot.NOTIFICATION_CENTER, SoftGlassSlot.CLEAR_BUTTON)
+        val SHADE_SLOTS = arrayOf(SoftGlassSlot.NOTIFICATION_CENTER, SoftGlassSlot.CLEAR_BUTTON, SoftGlassSlot.NOTIFICATION_SHORTCUT)
         val DND_SPECS = setOf("quietmode", "dnd", "zen")
         const val MEDIA_HEADER = "com.android.systemui.statusbar.notification.mediacontrol.MiuiMediaHeaderView"
         const val SHADE_BACKGROUND = "com.miui.systemui.shade.ShadeBackgroundView"
@@ -1255,5 +1624,6 @@ internal class ControlCenterLiquidGlass(private val module: HyperSystemUiModule)
         const val PLUS_BACKGROUND_TAG = "hyperchanger.control_center.plus.background"
         const val POWER_BACKGROUND_TAG = "hyperchanger.control_center.power.background"
         const val FRAME_INTERVAL_MS = 550L
+        const val VOLUME_FRAME_INTERVAL_MS = 1200L
     }
 }

@@ -1076,6 +1076,7 @@ class HyperSystemUiModule : XposedModule() {
             val batteryProcess = runCatching { android.app.Application.getProcessName() }.getOrNull()
             if (batteryProcess == "com.miui.securitycenter" || batteryProcess == "com.miui.securitycenter.remote") {
                 othersHooks.installPowerBatteryHooks(param, preferences, batteryProcess == "com.miui.securitycenter")
+                HomeFolderSmartExposeHook.install(this, param.defaultClassLoader, preferences)
             }
             if (batteryProcess == "com.miui.securitycenter") {
                 othersHooks.installPowerBatteryInfoHooks(param, preferences)
@@ -2750,7 +2751,14 @@ class HyperSystemUiModule : XposedModule() {
         }
         fun addButton(existing: View?, tag: String, path: String, gravity: Int) {
             if (existing != null) {
-                existing.bringToFront()
+                val parent = existing.parent as? ViewGroup
+                if (parent != null) {
+                    val idx = parent.indexOfChild(existing)
+                    // 仅当按钮不在顶层最后 2 个子 View 时才 bringToFront，避免每次下拉强制触发整棵 View 树重排
+                    if (idx in 0 until (parent.childCount - 2)) {
+                        existing.bringToFront()
+                    }
+                }
                 return
             }
             val button = createButton(tag, path)
@@ -2817,12 +2825,26 @@ class HyperSystemUiModule : XposedModule() {
         } else if (expandController != null) {
             updateControlCenterTopButtonsProgress(controlCenterExpansionProgress(expandController))
         }
-        synchronized(controlCenterButtonsLock) {
-            controlCenterTopButtonsPlacement.update(root, controlCenterEditController,
-                listOfNotNull(controlCenterPlusButton, controlCenterPowerButton),
-                readControlCenterTopButtonsPlacement(preferences),
-                preferences.getBoolean(KEY_HIDE_CONTROL_CENTER_EDIT_BUTTON, false),
-                readControlCenterTopButtonsGeometry(preferences).spacingDp)
+        val placementConfig = readControlCenterTopButtonsPlacement(preferences)
+        val hideEditButton = preferences.getBoolean(KEY_HIDE_CONTROL_CENTER_EDIT_BUTTON, false)
+        val spacingDp = readControlCenterTopButtonsGeometry(preferences).spacingDp
+        val placementKey = listOf(
+            System.identityHashCode(root),
+            System.identityHashCode(controlCenterEditController),
+            placementConfig,
+            hideEditButton,
+            spacingDp,
+            root.resources.configuration.orientation,
+        )
+        if (newlyAdded || placementKey != lastControlCenterTopButtonsPlacementKey) {
+            lastControlCenterTopButtonsPlacementKey = placementKey
+            synchronized(controlCenterButtonsLock) {
+                controlCenterTopButtonsPlacement.update(root, controlCenterEditController,
+                    listOfNotNull(controlCenterPlusButton, controlCenterPowerButton),
+                    placementConfig,
+                    hideEditButton,
+                    spacingDp)
+            }
         }
         if (newlyAdded) {
             btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.INFO, TAG, "Control-center top buttons injected into ${root.javaClass.name}")
@@ -2861,12 +2883,11 @@ class HyperSystemUiModule : XposedModule() {
         layoutParams.gravity = Gravity.CENTER
         button.layoutParams = layoutParams
         runCatching {
-            View::class.java.getMethod("setMiViewMaterialType", Int::class.javaPrimitiveType).invoke(button, 0)
-            View::class.java.getMethod("setMiBackgroundBlurMode", Int::class.javaPrimitiveType).invoke(button, 0)
-            View::class.java.getMethod("setMiViewBlurMode", Int::class.javaPrimitiveType).invoke(button, 0)
-            View::class.java.getMethod("clearMiBackgroundBlendColor").invoke(button)
-            View::class.java.getMethod("setPassWindowBlurEnabled", Boolean::class.javaPrimitiveType)
-                .invoke(button, false)
+            cachedSetMiViewMaterialType?.invoke(button, 0)
+            cachedSetMiBackgroundBlurMode?.invoke(button, 0)
+            cachedSetMiViewBlurMode?.invoke(button, 0)
+            cachedClearMiBackgroundBlendColor?.invoke(button)
+            cachedSetPassWindowBlurEnabled?.invoke(button, false)
         }
         val background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
@@ -2886,11 +2907,7 @@ class HyperSystemUiModule : XposedModule() {
         button.setImageDrawable(background)
         button.visibility = if (showBackground) View.VISIBLE else View.INVISIBLE
         button.clipToOutline = showBackground
-        button.outlineProvider = object : ViewOutlineProvider() {
-            override fun getOutline(view: View, outline: Outline) {
-                outline.setOval(0, 0, view.width, view.height)
-            }
-        }
+        button.outlineProvider = topButtonOvalOutlineProvider
         if (showBackground && !readControlCenterLiquidGlass(preferences)) applyControlCenterTopButtonMaterial(button, preferences, classLoader, mode)
         button.invalidateOutline()
         if (showBackground && !readControlCenterLiquidGlass(preferences) && mode == CONTROL_CENTER_TOP_BUTTONS_MODE_SOFT_GLASS) {
@@ -3183,21 +3200,9 @@ class HyperSystemUiModule : XposedModule() {
 
     private fun installSoftGlassThemeClassLoadGuard(preferences: SharedPreferences) {
         if (!ModuleSafetyRuntime.allows(SafetySection.GLASS)) return
-        runCatching {
-            hook(ClassLoader::class.java.getMethod("loadClass", String::class.java))
-                .setExceptionMode(ExceptionMode.PROTECTIVE)
-                .setId("soft-glass-theme:plugin-class-load")
-                .intercept { chain ->
-                    val result = chain.proceed()
-                    if (result is Class<*> && result.name == MIUI_THEME_UTILS_CLASS) {
-                        installSoftGlassThemePluginClass(result, preferences)
-                    }
-                    result
-                }
-            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.INFO, TAG, "Installed plugin ThemeUtils class-load guard")
-        }.onFailure { error ->
-            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.WARN, TAG, "Could not install plugin ThemeUtils class-load guard", error)
-        }
+        softGlassThemeClassLoadPrefs = preferences
+        ensureUnifiedClassDiscoveryHook()
+        btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.INFO, TAG, "Registered plugin ThemeUtils class-load guard in unified discovery")
     }
 
     private fun installSoftGlassThemePluginClass(
@@ -3926,10 +3931,136 @@ class HyperSystemUiModule : XposedModule() {
         }.getOrDefault(false)
     }
 
-    private fun installDynamicIslandClassDiscovery(
+    private fun isCandidateDiscoveryClassName(name: String?): Boolean {
+        if (name == null) return false
+        return name.startsWith("miui.") ||
+            name.startsWith("com.android.systemui.") ||
+            name.startsWith("com.android.keyguard.") ||
+            name.startsWith("com.miui.") ||
+            name.startsWith("com.xiaomi.")
+    }
+
+    private fun handleDynamicIslandDiscoveredClass(
+        loadedClass: Class<*>,
         preferences: SharedPreferences,
-        systemUiClassLoader: ClassLoader,
     ) {
+        if (controlCenterClassDiscoveryInProgress.get() == true) return
+        controlCenterClassDiscoveryInProgress.set(true)
+        try {
+            controlCenterHooks.onHeaderClassLoaded(loadedClass, preferences)
+            notificationHooks.onClassLoaded(loadedClass, preferences)
+            islandSmoothingHook.onClassLoaded(loadedClass, preferences)
+            lockscreenFaceUnlockHook.onClassLoaded(loadedClass)
+            if ((loadedClass.name == CONTROL_CENTER_EDIT_BUTTON_CONTROLLER_CLASS ||
+                loadedClass.name == CONTROL_CENTER_CONTENT_DISTRIBUTOR_CLASS ||
+                loadedClass.name == CONTROL_CENTER_MAIN_PANEL_CONTROLLER_CLASS ||
+                loadedClass.name == CONTROL_CENTER_EXPAND_CONTROLLER_CLASS ||
+                loadedClass.name == CONTROL_CENTER_HEADER_CONTROLLER_CLASS ||
+                loadedClass.name == CONTROL_CENTER_TOUCH_CONTROLLER_CLASS ||
+                loadedClass.name == CONTROL_CENTER_EVENT_HANDLER_CLASS) &&
+                (!controlCenterEditButtonHookInstalled || !controlCenterContentDistributorHookInstalled ||
+                    !controlCenterTopButtonsHookInstalled || !controlCenterExpandLifecycleHookInstalled ||
+                    !controlCenterHeaderLifecycleHookInstalled ||
+                    !controlCenterTouchHookInstalled)
+            ) {
+                loadedClass.classLoader?.let { pluginClassLoader ->
+                    if (loadedClass.name == CONTROL_CENTER_EDIT_BUTTON_CONTROLLER_CLASS ||
+                        loadedClass.name == CONTROL_CENTER_CONTENT_DISTRIBUTOR_CLASS
+                    ) {
+                        installControlCenterEditButtonHook(pluginClassLoader, preferences, loadedClass)
+                    }
+                    if (loadedClass.name == CONTROL_CENTER_MAIN_PANEL_CONTROLLER_CLASS) {
+                        installControlCenterMainPanelHook(pluginClassLoader, preferences, loadedClass)
+                    }
+                    if (loadedClass.name == CONTROL_CENTER_EXPAND_CONTROLLER_CLASS) {
+                        installControlCenterExpandLifecycleHook(pluginClassLoader, preferences, loadedClass)
+                    }
+                    if (loadedClass.name == CONTROL_CENTER_HEADER_CONTROLLER_CLASS) {
+                        installControlCenterHeaderLifecycleHook(pluginClassLoader, preferences, loadedClass)
+                    }
+                    if (loadedClass.name == CONTROL_CENTER_TOUCH_CONTROLLER_CLASS) {
+                        installControlCenterTouchHook(pluginClassLoader, loadedClass)
+                    }
+                    if (loadedClass.name == CONTROL_CENTER_EVENT_HANDLER_CLASS) {
+                        installControlCenterEventHandlerHook(pluginClassLoader)
+                    }
+                }
+            }
+            if (loadedClass.name in setOf(
+                    GLOBAL_ACTIONS_PLUGIN_CLASS,
+                    GLOBAL_ACTIONS_COMPONENT_CLASS,
+                    GLOBAL_ACTIONS_IMPL_CLASS,
+                    COMMAND_QUEUE_CLASS,
+                ) && !globalActionsHookedClasses.contains(loadedClass.name)
+            ) {
+                loadedClass.classLoader?.let { pluginClassLoader ->
+                    installGlobalActionsHook(pluginClassLoader, loadedClass)
+                }
+            }
+            if (loadedClass.name == DYNAMIC_ISLAND_BACKGROUND_CLASS && !dynamicIslandHooksInstalled) {
+                dynamicIslandHooksInstalled = true
+                loadedClass.classLoader?.let { pluginClassLoader ->
+                    runCatching {
+                        installDynamicIslandHooks(pluginClassLoader, preferences)
+                    }.onFailure { error ->
+                        dynamicIslandHooksInstalled = false
+                        btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not initialize dynamic-island hooks from plugin loader", error)
+                    }
+                }
+            }
+            if (loadedClass.name == "miui.systemui.dynamicisland.window.DynamicIslandWindowViewController") {
+                loadedClass.classLoader?.let { pluginClassLoader ->
+                    installControlCenterHideDynamicIslandHook(pluginClassLoader, preferences)
+                }
+            }
+            if (loadedClass.name == PLUGIN_NOTIFICATION_SETTINGS_MANAGER_CLASS &&
+                !focusIslandWhitelistPluginHooksInstalled &&
+                focusIslandWhitelistPluginInstalling.get() != true
+            ) {
+                loadedClass.classLoader?.let { pluginClassLoader ->
+                    focusIslandWhitelistPluginInstalling.set(true)
+                    try {
+                        focusIslandWhitelistPluginHooksInstalled =
+                            installFocusIslandWhitelistPluginHooks(pluginClassLoader, preferences)
+                    } finally {
+                        focusIslandWhitelistPluginInstalling.remove()
+                    }
+                }
+            }
+        } finally {
+            controlCenterClassDiscoveryInProgress.remove()
+        }
+    }
+
+    private fun dispatchUnifiedDiscoveredClass(loadedClass: Class<*>) {
+        val name = loadedClass.name
+        if (!isCandidateDiscoveryClassName(name)) return
+        // loadClass(String) 默认委派到 loadClass(String, boolean)，同一线程紧邻返回同一 Class 时直接去重
+        if (lastDispatchedDiscoveryClass.get() === loadedClass) return
+        lastDispatchedDiscoveryClass.set(loadedClass)
+        softGlassThemeClassLoadPrefs?.let { prefs ->
+            if (!dynamicPluginThemeHookInstalled && name == MIUI_THEME_UTILS_CLASS) {
+                installSoftGlassThemePluginClass(loadedClass, prefs)
+            }
+        }
+        cornerClassDiscoveryPrefs?.let { prefs ->
+            if (name in CORNER_RADIUS_TARGET_CLASSES) {
+                installLoadedCornerRadiusHook(loadedClass, prefs)
+            }
+            if (name in VOLUME_PANEL_TARGET_CLASSES) {
+                installLoadedVolumePanelHook(loadedClass, prefs)
+            }
+        }
+        dynamicIslandClassDiscoveryPrefs?.let { prefs ->
+            handleDynamicIslandDiscoveredClass(loadedClass, prefs)
+        }
+    }
+
+    private fun ensureUnifiedClassDiscoveryHook() {
+        synchronized(classDiscoveryHookLock) {
+            if (classDiscoveryHookInstalled) return
+            classDiscoveryHookInstalled = true
+        }
         runCatching {
             val loadClassMethod = ClassLoader::class.java.getMethod("loadClass", String::class.java)
             // ClassLoader.loadClass(String, boolean) is protected on Android.  Looking it up
@@ -3940,123 +4071,55 @@ class HyperSystemUiModule : XposedModule() {
                 String::class.java,
                 Boolean::class.javaPrimitiveType,
             ).apply { isAccessible = true }
-            fun handleLoadedClass(loadedClass: Class<*>) {
-                if (controlCenterClassDiscoveryInProgress.get() == true) return
-                controlCenterClassDiscoveryInProgress.set(true)
-                try {
-                controlCenterHooks.onHeaderClassLoaded(loadedClass, preferences)
-                notificationHooks.onClassLoaded(loadedClass, preferences)
-                islandSmoothingHook.onClassLoaded(loadedClass, preferences)
-                lockscreenFaceUnlockHook.onClassLoaded(loadedClass)
-                if ((loadedClass.name == CONTROL_CENTER_EDIT_BUTTON_CONTROLLER_CLASS ||
-                    loadedClass.name == CONTROL_CENTER_CONTENT_DISTRIBUTOR_CLASS ||
-                    loadedClass.name == CONTROL_CENTER_MAIN_PANEL_CONTROLLER_CLASS ||
-                    loadedClass.name == CONTROL_CENTER_EXPAND_CONTROLLER_CLASS ||
-                    loadedClass.name == CONTROL_CENTER_HEADER_CONTROLLER_CLASS ||
-                    loadedClass.name == CONTROL_CENTER_TOUCH_CONTROLLER_CLASS ||
-                    loadedClass.name == CONTROL_CENTER_EVENT_HANDLER_CLASS) &&
-                    (!controlCenterEditButtonHookInstalled || !controlCenterContentDistributorHookInstalled ||
-                        !controlCenterTopButtonsHookInstalled || !controlCenterExpandLifecycleHookInstalled ||
-                        !controlCenterHeaderLifecycleHookInstalled ||
-                        !controlCenterTouchHookInstalled)
-                ) {
-                    loadedClass.classLoader?.let { pluginClassLoader ->
-                        if (loadedClass.name == CONTROL_CENTER_EDIT_BUTTON_CONTROLLER_CLASS ||
-                            loadedClass.name == CONTROL_CENTER_CONTENT_DISTRIBUTOR_CLASS
-                        ) {
-                            installControlCenterEditButtonHook(pluginClassLoader, preferences, loadedClass)
-                        }
-                if (loadedClass.name == CONTROL_CENTER_MAIN_PANEL_CONTROLLER_CLASS) {
-                            installControlCenterMainPanelHook(pluginClassLoader, preferences, loadedClass)
-                        }
-                        if (loadedClass.name == CONTROL_CENTER_EXPAND_CONTROLLER_CLASS) {
-                            installControlCenterExpandLifecycleHook(pluginClassLoader, preferences, loadedClass)
-                        }
-                        if (loadedClass.name == CONTROL_CENTER_HEADER_CONTROLLER_CLASS) {
-                            installControlCenterHeaderLifecycleHook(pluginClassLoader, preferences, loadedClass)
-                        }
-                        if (loadedClass.name == CONTROL_CENTER_TOUCH_CONTROLLER_CLASS) {
-                            installControlCenterTouchHook(pluginClassLoader, loadedClass)
-                        }
-                        if (loadedClass.name == CONTROL_CENTER_EVENT_HANDLER_CLASS) {
-                            installControlCenterEventHandlerHook(pluginClassLoader)
-                        }
-                    }
-                }
-                if (loadedClass.name in setOf(
-                        GLOBAL_ACTIONS_PLUGIN_CLASS,
-                        GLOBAL_ACTIONS_COMPONENT_CLASS,
-                        GLOBAL_ACTIONS_IMPL_CLASS,
-                        COMMAND_QUEUE_CLASS,
-                    ) && !globalActionsHookedClasses.contains(loadedClass.name)
-                ) {
-                    loadedClass.classLoader?.let { pluginClassLoader ->
-                        installGlobalActionsHook(pluginClassLoader, loadedClass)
-                    }
-                }
-                if (loadedClass.name == DYNAMIC_ISLAND_BACKGROUND_CLASS && !dynamicIslandHooksInstalled) {
-                    dynamicIslandHooksInstalled = true
-                    loadedClass.classLoader?.let { pluginClassLoader ->
-                        runCatching {
-                            installDynamicIslandHooks(pluginClassLoader, preferences)
-                        }.onFailure { error ->
-                            dynamicIslandHooksInstalled = false
-                            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not initialize dynamic-island hooks from plugin loader", error)
-                        }
-                    }
-                }
-                if (loadedClass.name == "miui.systemui.dynamicisland.window.DynamicIslandWindowViewController") {
-                    loadedClass.classLoader?.let { pluginClassLoader ->
-                        installControlCenterHideDynamicIslandHook(pluginClassLoader, preferences)
-                    }
-                }
-                if (loadedClass.name == PLUGIN_NOTIFICATION_SETTINGS_MANAGER_CLASS &&
-                    !focusIslandWhitelistPluginHooksInstalled &&
-                    focusIslandWhitelistPluginInstalling.get() != true
-                ) {
-                    loadedClass.classLoader?.let { pluginClassLoader ->
-                        focusIslandWhitelistPluginInstalling.set(true)
-                        try {
-                            focusIslandWhitelistPluginHooksInstalled =
-                                installFocusIslandWhitelistPluginHooks(pluginClassLoader, preferences)
-                        } finally {
-                            focusIslandWhitelistPluginInstalling.remove()
-                        }
-                    }
-                }
-                } finally {
-                    controlCenterClassDiscoveryInProgress.remove()
-                }
-            }
             hook(loadClassMethod)
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
-                .setId("dynamic-island-class-discovery")
+                .setId("unified-class-discovery")
                 .intercept { chain ->
+                    val requestedName = chain.getArg(0) as? String
                     val loadedClass = chain.proceed() as? Class<*> ?: return@intercept null
-                    handleLoadedClass(loadedClass)
+                    if (isCandidateDiscoveryClassName(requestedName)) {
+                        dispatchUnifiedDiscoveredClass(loadedClass)
+                    }
                     loadedClass
                 }
             hook(loadClassWithResolveMethod)
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
-                .setId("dynamic-island-class-discovery-resolve")
+                .setId("unified-class-discovery-resolve")
                 .intercept { chain ->
+                    val requestedName = chain.getArg(0) as? String
                     val loadedClass = chain.proceed() as? Class<*> ?: return@intercept null
-                    handleLoadedClass(loadedClass)
+                    if (isCandidateDiscoveryClassName(requestedName)) {
+                        dispatchUnifiedDiscoveredClass(loadedClass)
+                    }
                     loadedClass
                 }
+            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.INFO, TAG, "Installed unified SystemUI class discovery hook")
+        }.onFailure { error ->
+            synchronized(classDiscoveryHookLock) { classDiscoveryHookInstalled = false }
+            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install unified SystemUI class discovery hook", error)
+        }
+    }
+
+    private fun installDynamicIslandClassDiscovery(
+        preferences: SharedPreferences,
+        systemUiClassLoader: ClassLoader,
+    ) {
+        dynamicIslandClassDiscoveryPrefs = preferences
+        ensureUnifiedClassDiscoveryHook()
+        runCatching {
             // The plugin may have loaded before SystemUI delivered its package callback.
             runCatching { systemUiClassLoader.loadClass(CONTROL_CENTER_EDIT_BUTTON_CONTROLLER_CLASS) }
                 .getOrNull()
-                ?.let(::handleLoadedClass)
+                ?.let { handleDynamicIslandDiscoveredClass(it, preferences) }
             runCatching { systemUiClassLoader.loadClass(CONTROL_CENTER_MAIN_PANEL_CONTROLLER_CLASS) }
                 .getOrNull()
-                ?.let(::handleLoadedClass)
+                ?.let { handleDynamicIslandDiscoveredClass(it, preferences) }
             runCatching { systemUiClassLoader.loadClass(CONTROL_CENTER_EXPAND_CONTROLLER_CLASS) }
                 .getOrNull()
-                ?.let(::handleLoadedClass)
-            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.INFO, TAG, "Installed dynamic-island plugin class discovery hook")
+                ?.let { handleDynamicIslandDiscoveredClass(it, preferences) }
+            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.INFO, TAG, "Registered dynamic-island plugin class discovery in unified hook")
         }.onFailure { error ->
-            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install dynamic-island plugin class discovery hook", error)
+            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not run initial dynamic-island plugin class discovery", error)
         }
     }
 
@@ -4271,13 +4334,22 @@ class HyperSystemUiModule : XposedModule() {
     private fun nativeGlassFor(view: View): SoftGlassSettings? {
         val runtime = softGlassRuntime ?: return null
         if (!runtime.settings.enabled) return runtime.settings
+        val cls = view.javaClass.name
         val slot = when {
-            view.javaClass.name.contains("Volume") -> SoftGlassSlot.VOLUME_PANEL
+            cls.contains("Volume") -> SoftGlassSlot.VOLUME_PANEL
             isControlCenterTopButtonBackground(view) -> SoftGlassSlot.CONTROL_CENTER_TOP_BUTTONS
-            view.javaClass.name.startsWith("miui.systemui.controlcenter.") -> SoftGlassSlot.CONTROL_CENTER
-            else -> return runtime.settings
+            cls.startsWith("miui.systemui.controlcenter.") -> SoftGlassSlot.CONTROL_CENTER
+            else -> {
+                // SystemUI 控制中心 / 通知中心 / 锁屏等区域在开启液态玻璃时，已由 AGSL 液态玻璃直接接管；
+                // 对于未被 AGSL 接管的原生界面（例如点击左上角「+」进入的控制中心编辑/添加界面、二级弹窗等），
+                // 若用户选用的是默认「控制中心玻璃 (CONTROL)」而非「全透玻璃 (CLEAR)」，返回 enabled=false 放行
+                // 手机原版默认柔光玻璃（同时绝不提前 return null 截断 ClearFrost 与 iOS 时钟分支）。
+                val fallback = runtime.settings
+                return if (fallback.fixedStyle != FixedGlassStyle.CLEAR) SoftGlassSettings() else fallback
+            }
         }
-        return runtime.slots[slot]
+        val resolved = runtime.slots[slot] ?: return SoftGlassSettings()
+        return if (resolved.fixedStyle != FixedGlassStyle.CLEAR) SoftGlassSettings() else resolved
     }
 
     private fun volumeGlobalGlassSelected(): Boolean = volumeGlassRuntime?.state?.globalSelected == true
@@ -4286,7 +4358,7 @@ class HyperSystemUiModule : XposedModule() {
         if (!btm.m.os4.systemuihook.newnotificationcenter.IosNotificationCenterPresentation.isHostedClockView(view)) return null
         val selected = iosNotificationClockGlassRuntime?.settings?.takeIf { it.enabled } ?: return null
         // The default clock shares the native keyguard recipe, including its font-specific fields.
-        if (selected.glass.fixedStyle == FixedGlassStyle.CONTROL) return null
+        if (selected.useLockscreenFlowGlass || selected.glass.fixedStyle != FixedGlassStyle.CLEAR) return null
         return if (selected.useGlobal) (softGlassRuntime?.settings ?: SoftGlassSettings(enabled = true)).copy(enabled = true)
         else selected.glass.copy(enabled = true)
     }
@@ -4355,6 +4427,24 @@ class HyperSystemUiModule : XposedModule() {
     private fun isControlCenterTopButtonBackground(view: View): Boolean =
         view.tag == "$CONTROL_CENTER_PLUS_TAG.background" || view.tag == "$CONTROL_CENTER_POWER_TAG.background"
 
+    private fun isDefinitelyNonShadeExternalRoot(view: View): Boolean {
+        if (!view.isAttachedToWindow) return false
+        val rootName = view.rootView?.javaClass?.name ?: return false
+        return rootName.contains("StatusBarWindowView") ||
+            rootName.contains("NavigationBarView") ||
+            rootName.contains("DynamicIsland")
+    }
+
+    private fun isNonVolumeWindowRoot(view: View): Boolean {
+        if (!view.isAttachedToWindow) return false
+        val rootName = view.rootView?.javaClass?.name ?: return false
+        return rootName.contains("NotificationShadeWindowView") ||
+            rootName.contains("StatusBarWindowView") ||
+            rootName.contains("NavigationBarView") ||
+            rootName.contains("ControlCenter") ||
+            rootName.contains("DynamicIsland")
+    }
+
     private fun isSoftGlassSurface(view: View): Boolean {
         if (isClassicCcManagedSurface(view)) return false
         if (view is FixedGlassFace || lockscreenBackdropContainers.contains(view)) return false
@@ -4364,11 +4454,12 @@ class HyperSystemUiModule : XposedModule() {
             volumePanelSurfaceRoots.add(view)
             return volumeGlobalGlassSelected()
         }
-        if (softGlassRefreshing.get() == true || isNotificationRowBackground(view) ||
-            isShadeBackgroundView(view) || isMediaNotificationView(view)
+        if (softGlassRefreshing.get() == true || softGlassSurfaceKnownTrue.contains(view) ||
+            isNotificationRowBackground(view) || isShadeBackgroundView(view) || isMediaNotificationView(view)
         ) {
             return true
         }
+        if (isDefinitelyNonShadeExternalRoot(view)) return false
         // Inspect the stack trace at most ONCE instead of up to 3 separate times.
         val stack = Thread.currentThread().stackTrace
         for (frame in stack) {
@@ -4382,6 +4473,7 @@ class HyperSystemUiModule : XposedModule() {
                 name.startsWith("com.android.systemui.shade.") ||
                 name.startsWith("com.miui.systemui.shade.")
             ) {
+                softGlassSurfaceKnownTrue.add(view)
                 return true
             }
         }
@@ -4394,16 +4486,29 @@ class HyperSystemUiModule : XposedModule() {
             isOwnedLockscreenMaterial(view)
         ) return false
         val volumeGlobal = volumeGlobalGlassSelected()
-        if ((volumeGlobal && isVolumePanelSurface(view)) || isShadeBackgroundView(view)) return true
+        if ((volumeGlobal && isVolumePanelSurface(view)) || isShadeBackgroundView(view) ||
+            softGlassPanelLayerKnownTrue.contains(view)
+        ) return true
+        if (isDefinitelyNonShadeExternalRoot(view)) return false
+        if (view.isAttachedToWindow && softGlassPanelLayerKnownFalse.contains(view)) return false
         // Inspect the stack trace at most ONCE instead of up to 4 separate times.
         val stack = Thread.currentThread().stackTrace
         for (frame in stack) {
             val name = frame.className
-            if (volumeGlobal && name.contains("com.android.systemui.miui.volume.", ignoreCase = true)) return true
+            if (volumeGlobal && name.contains("com.android.systemui.miui.volume.", ignoreCase = true)) {
+                volumePanelSurfaceRoots.add(view)
+                return true
+            }
             if (name.contains("ShadeBlendBlurController", ignoreCase = true) ||
                 name.contains("ShadeWindowBlurController", ignoreCase = true) ||
                 name.contains("ShadeSolidBackgroundController", ignoreCase = true)
-            ) return true
+            ) {
+                softGlassPanelLayerKnownTrue.add(view)
+                return true
+            }
+        }
+        if (view.isAttachedToWindow && !isVolumePanelSurface(view)) {
+            softGlassPanelLayerKnownFalse.add(view)
         }
         return false
     }
@@ -5823,16 +5928,19 @@ class HyperSystemUiModule : XposedModule() {
                             // Some keyguard transitions finish their effect transaction after
                             // apply() returns. Re-apply on the next frame so that the focus
                             // effect cannot leave its darker keyguard glass behind.
-                            row.post {
-                                if (preferences.getBoolean(KEY_UNIFY_NOTIFICATION_MATERIAL, false) &&
-                                    isFocusNotificationRow(row)
-                                ) {
-                                    applyNormalNotificationRowEffect(
-                                        row,
-                                        context,
-                                        classLoader,
-                                        "${effectClass.simpleName}-post",
-                                    )
+                            if (row.isAttachedToWindow) {
+                                row.post {
+                                    if (row.isAttachedToWindow &&
+                                        preferences.getBoolean(KEY_UNIFY_NOTIFICATION_MATERIAL, false) &&
+                                        isFocusNotificationRow(row)
+                                    ) {
+                                        applyNormalNotificationRowEffect(
+                                            row,
+                                            context,
+                                            classLoader,
+                                            "${effectClass.simpleName}-post",
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -5899,16 +6007,19 @@ class HyperSystemUiModule : XposedModule() {
                                     classLoader,
                                     effectClass.simpleName,
                                 )
-                                header.post {
-                                    if (preferences.getBoolean(KEY_UNIFY_NOTIFICATION_MATERIAL, false) &&
-                                        isMediaNotificationView(header)
-                                    ) {
-                                        applyNormalMediaNotificationEffect(
-                                            header,
-                                            context,
-                                            classLoader,
-                                            "${effectClass.simpleName}-post",
-                                        )
+                                if (header.isAttachedToWindow) {
+                                    header.post {
+                                        if (header.isAttachedToWindow &&
+                                            preferences.getBoolean(KEY_UNIFY_NOTIFICATION_MATERIAL, false) &&
+                                            isMediaNotificationView(header)
+                                        ) {
+                                            applyNormalMediaNotificationEffect(
+                                                header,
+                                                context,
+                                                classLoader,
+                                                "${effectClass.simpleName}-post",
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -7905,7 +8016,11 @@ class HyperSystemUiModule : XposedModule() {
 
     private fun applyWidgetGlass(view: View, loader: ClassLoader, style: FixedGlassStyle) {
         val glass = style.nativeSettings
-        val blur = if (style == FixedGlassStyle.CLEAR) 0 else (13f * view.resources.displayMetrics.density).roundToInt()
+        val blur = when (style) {
+            FixedGlassStyle.CLEAR -> 0
+            FixedGlassStyle.MEILOX -> (7.5f * view.resources.displayMetrics.density).roundToInt()
+            FixedGlassStyle.CONTROL -> (13f * view.resources.displayMetrics.density).roundToInt()
+        }
         applyLegacyBackdropMaterial(view, softGlassBlur(10, glass.backgroundOpacity), blur, Color.WHITE, false)
         applySystemGlassMaterial(view, loader, blur, DEFAULT_SOFT_GLASS_LUMINANCE, style.nativeToken(SHORTCUT_GLASS_PARAMETERS))
     }
@@ -11010,16 +11125,9 @@ class HyperSystemUiModule : XposedModule() {
     private fun installCornerRadiusHooks(preferences: SharedPreferences) {
         controlCenterRadiusRuntime = ControlCenterRadiusRuntimeSettings(preferences)
         // MIUI loads its Control Center implementation through a plugin class loader.
-        // Discover target classes at the point that loader resolves them.
-        hook(ClassLoader::class.java.getMethod("loadClass", String::class.java))
-            .setExceptionMode(ExceptionMode.PROTECTIVE)
-            .setId("control-center-class-discovery")
-            .intercept { chain ->
-                val loadedClass = chain.proceed() as? Class<*> ?: return@intercept null
-                installLoadedCornerRadiusHook(loadedClass, preferences)
-                installLoadedVolumePanelHook(loadedClass, preferences)
-                loadedClass
-            }
+        // Register target discovery in the single unified ClassLoader hook.
+        cornerClassDiscoveryPrefs = preferences
+        ensureUnifiedClassDiscoveryHook()
 
         if (ModuleSafetyRuntime.allows(SafetySection.CONTROL_CENTER)) hook(View::class.java.getMethod("setBackground", Drawable::class.java))
             .setExceptionMode(ExceptionMode.PROTECTIVE)
@@ -11600,7 +11708,7 @@ class HyperSystemUiModule : XposedModule() {
                 .intercept { chain ->
                     val view = chain.getArg(0) as? View
                     if (volumeGlobalGlassSelected()) return@intercept chain.proceed()
-                    val materialEnabled = preferences.getBoolean(KEY_VOLUME_PANEL_MATERIAL_ENABLED, true)
+                    val materialEnabled = preferences.getBoolean(KEY_VOLUME_PANEL_MATERIAL_ENABLED, false)
                     val volumeCall = view != null && (
                         isVolumePanelSurface(view) ||
                             stackContainsClass("com.android.systemui.miui.volume.VolumePanel")
@@ -11757,6 +11865,7 @@ class HyperSystemUiModule : XposedModule() {
     )
 
     private fun installLoadedVolumePanelHook(targetClass: Class<*>, preferences: SharedPreferences) {
+        if (targetClass.name !in VOLUME_PANEL_TARGET_CLASSES) return
         if (!volumePanelHookedClasses.add(targetClass)) return
         when (targetClass.name) {
             MI_BACKGROUND_STYLE_CLASS -> {
@@ -11777,7 +11886,7 @@ class HyperSystemUiModule : XposedModule() {
                             .setId("volume-panel-global-material:style:${method.parameterCount}").intercept { chain ->
                                 val view = chain.getArg(0) as? View
                                 val forceGlass = volumeGlobalGlassSelected() && softGlassRuntime?.settings?.enabled == true &&
-                                    view != null && (isVolumePanelSurface(view) || stackContainsClass("com.android.systemui.miui.volume."))
+                                    view != null && (isVolumePanelSurface(view) || (!isNonVolumeWindowRoot(view) && stackContainsClass("com.android.systemui.miui.volume.")))
                                 if (!forceGlass) return@intercept chain.proceed()
                                 volumePanelSurfaceRoots.add(view!!)
                                 val previous = volumeMaterialDispatching.get()
@@ -11838,7 +11947,9 @@ class HyperSystemUiModule : XposedModule() {
                                 val visibility = state.resolve(ringer.visibility, method.name != "onExpandStateUpdated", settings.hideRinger, expanded, controlCenter)
                                 if (ringer.visibility != visibility) ringer.visibility = visibility
                             }
-                            if (settings.hideExpand) (readField(chain.thisObject, "mExpandButton") as? View)?.visibility = View.GONE
+                            (readField(chain.thisObject, "mExpandButton") as? View)?.let { expandBtn ->
+                                if (settings.hideExpand) expandBtn.visibility = View.GONE
+                            }
                             result
                         }
                 }
@@ -12086,6 +12197,7 @@ class HyperSystemUiModule : XposedModule() {
         preferences: SharedPreferences,
     ) {
         if (!ModuleSafetyRuntime.allows(SafetySection.CONTROL_CENTER)) return
+        if (targetClass.name !in CORNER_RADIUS_TARGET_CLASSES) return
         if (!cornerTargetClasses.add(targetClass)) return
         when (targetClass.name) {
             TOP_BUTTONS_CLASS -> hookUnifiedRadiusSetter(targetClass, "setCornerRadius", 0, preferences)
@@ -12420,6 +12532,7 @@ class HyperSystemUiModule : XposedModule() {
 
     private fun isVolumePanelSurface(view: View): Boolean {
         if (volumePanelSurfaceRoots.contains(view)) return true
+        if (isNonVolumeWindowRoot(view)) return false
         var current: View? = view
         while (current != null) {
             if (volumePanelSurfaceRoots.contains(current)) {
@@ -13079,6 +13192,39 @@ class HyperSystemUiModule : XposedModule() {
         // ClassLoader discovery callbacks can arrive concurrently while SystemUI plugins are
         // being torn down. WeakHashMap-backed sets are not safe for that path and can corrupt
         // their table, leaving the main thread stuck in WeakHashMap.put during an ANR.
+        private val CORNER_RADIUS_TARGET_CLASSES = setOf(
+            TOP_BUTTONS_CLASS,
+            MEDIA_PANEL_CLASS,
+            DEVICE_CENTER_ENTRY,
+            SLIDER_VIEW_HOLDER_CLASS,
+            BRIGHTNESS_PANEL_SLIDER_DELEGATE_CLASS,
+            SECONDARY_VOLUME_PANEL_CLASS,
+            "miui.systemui.controlcenter.panel.main.media.MediaPlayerController\$MediaPlayerViewHolder",
+            SECONDARY_PANEL_CONTROLLER_BASE_CLASS,
+            MI_BACKGROUND_STYLE_CLASS,
+        )
+        private val VOLUME_PANEL_TARGET_CLASSES = setOf(
+            MI_BACKGROUND_STYLE_CLASS,
+            "com.android.systemui.miui.volume.Util",
+            VOLUME_PANEL_CONTROLLER_CLASS,
+            "com.android.systemui.miui.volume.MiuiVolumeDialogView",
+            "com.android.systemui.miui.volume.MiuiVolumeSeekBar",
+        )
+        private val classDiscoveryHookLock = Any()
+        @Volatile private var classDiscoveryHookInstalled = false
+        @Volatile private var softGlassThemeClassLoadPrefs: SharedPreferences? = null
+        @Volatile private var cornerClassDiscoveryPrefs: SharedPreferences? = null
+        @Volatile private var dynamicIslandClassDiscoveryPrefs: SharedPreferences? = null
+        private val lastDispatchedDiscoveryClass = ThreadLocal<Class<*>?>()
+        private val softGlassSurfaceKnownTrue = Collections.synchronizedSet(
+            Collections.newSetFromMap(WeakHashMap<View, Boolean>()),
+        )
+        private val softGlassPanelLayerKnownTrue = Collections.synchronizedSet(
+            Collections.newSetFromMap(WeakHashMap<View, Boolean>()),
+        )
+        private val softGlassPanelLayerKnownFalse = Collections.synchronizedSet(
+            Collections.newSetFromMap(WeakHashMap<View, Boolean>()),
+        )
         private val cornerTargetClasses = Collections.synchronizedSet(mutableSetOf<Class<*>>())
         private val volumePanelHookedClasses = Collections.synchronizedSet(mutableSetOf<Class<*>>())
         private val volumePanelNativeApiLogged = Collections.synchronizedSet(mutableSetOf<String>())
@@ -13110,6 +13256,27 @@ class HyperSystemUiModule : XposedModule() {
         private var commandQueue: Any? = null
         private val controlCenterButtonsLock = Any()
         private var lastControlCenterTopButtonsStyleKey: Any? = null
+        private var lastControlCenterTopButtonsPlacementKey: Any? = null
+        private val cachedSetMiViewMaterialType by lazy {
+            runCatching { View::class.java.getMethod("setMiViewMaterialType", Int::class.javaPrimitiveType) }.getOrNull()
+        }
+        private val cachedSetMiBackgroundBlurMode by lazy {
+            runCatching { View::class.java.getMethod("setMiBackgroundBlurMode", Int::class.javaPrimitiveType) }.getOrNull()
+        }
+        private val cachedSetMiViewBlurMode by lazy {
+            runCatching { View::class.java.getMethod("setMiViewBlurMode", Int::class.javaPrimitiveType) }.getOrNull()
+        }
+        private val cachedClearMiBackgroundBlendColor by lazy {
+            runCatching { View::class.java.getMethod("clearMiBackgroundBlendColor") }.getOrNull()
+        }
+        private val cachedSetPassWindowBlurEnabled by lazy {
+            runCatching { View::class.java.getMethod("setPassWindowBlurEnabled", Boolean::class.javaPrimitiveType) }.getOrNull()
+        }
+        private val topButtonOvalOutlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) {
+                outline.setOval(0, 0, view.width, view.height)
+            }
+        }
         private var controlCenterRoot: ViewGroup? = null
         private var controlCenterEditTarget: View? = null
         private var systemUiClassLoader: ClassLoader? = null

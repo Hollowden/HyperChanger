@@ -360,6 +360,7 @@ private enum class PageId {
     HOME_LAUNCH_ANIMATION_PRESETS,
     CLEAR_FROST_PARAMETERS,
     CLEAR_FROST_PRESETS,
+    CAMERA_CLASSIC_67,
     CAMERA_MAIN,
     CAMERA_GALLERY_EDITOR,
     CAMERA_WATERMARKS,
@@ -604,6 +605,7 @@ private fun categoryIconResource(page: PageId?): Int? = when (page) {
     PageId.SUPER_XIAOAI_ASSISTANT,
     PageId.SUPER_XIAOAI_IME -> R.drawable.hc_home_xiaoai
     PageId.CAMERA,
+    PageId.CAMERA_CLASSIC_67,
     PageId.CAMERA_MAIN,
     PageId.CAMERA_GALLERY_EDITOR,
     PageId.CAMERA_WATERMARKS,
@@ -1033,7 +1035,7 @@ private fun moduleSettingsSearchItems(): List<CategorySearchItem> {
 // Search-only synonyms are deliberately independent of the display language.
 private fun categorySearchKeywords(page: PageId?): String = when (page) {
     PageId.DESKTOP -> "桌面 启动器 文件夹 最近任务 Dock 动画 launcher home folder recents"
-    PageId.DESKTOP_FOLDER -> "桌面 文件夹 背景 视口 列数 行间距 launcher folder columns spacing"
+    PageId.DESKTOP_FOLDER -> "桌面 文件夹 背景 视口 列数 行间距 智能外显 预测 排序 置顶 launcher folder columns spacing smart expose predict"
     PageId.DESKTOP_DOCK -> "桌面 Dock 栏 图标 垂直偏移 背景材质 柔光玻璃 launcher dock bar glass"
     PageId.DESKTOP_ICONS_AND_MATERIAL -> "桌面 图标 材质 图标包 玻璃 模糊 launcher icons material pack"
     PageId.DESKTOP_LAUNCH_ANIMATION,
@@ -1661,6 +1663,7 @@ private fun Root(
                 musicStore.syncRemote(it)
                 HomeFolderBackgroundSettingsStore(context).syncRemote(it)
                 HomeFolderViewportSettingsStore(context).syncRemote(it)
+                HomeFolderSmartExposeSettingsStore(context).syncRemote(it)
                 HomeLaunchAnimationSettingsStore(context).syncRemote(it)
                 HomeGlassSettingsStore(context).syncRemote(it)
                 dockStore.syncRemote(it)
@@ -2382,8 +2385,7 @@ private fun Shell(
                     scaleX = baseScale
                     scaleY = baseScale
                 }
-                .then(if (baseCorner > 0.5.dp) Modifier.clip(RoundedCornerShape(baseCorner)) else Modifier)
-                .then(if (baseCoveredBlur > 0.05f) Modifier.blur(baseCoveredBlur.dp) else Modifier),
+                .then(if (baseCorner > 0.5.dp) Modifier.clip(RoundedCornerShape(baseCorner)) else Modifier),
         ) {
             // The backdrop must only record page content. Recording the navigation that consumes it
             // creates a RenderNode cycle and crashes HyperOS's RenderThread.
@@ -2495,13 +2497,7 @@ private fun Shell(
                 targetScale = .975f,
             ),
         ) {
-            val pageTransitionBlur by transition.animateFloat(
-                transitionSpec = { tween(252, easing = FastOutSlowInEasing) },
-                label = "detailRootTransitionBlur",
-            ) { state ->
-                if (lastRootWasSeamless || state == EnterExitState.Visible) 0f else 12f
-            }
-            Box(Modifier.fillMaxSize().then(if (pageTransitionBlur > 0.05f) Modifier.blur(pageTransitionBlur.dp) else Modifier)) {
+            Box(Modifier.fillMaxSize()) {
                 // Keep every page in the stack composed. The top page is an overlay,
                 // while the page below remains the exact instance revealed by the
                 // predictive-back gesture, preserving its scroll position.
@@ -2568,18 +2564,12 @@ private fun Shell(
                             } else ExitTransition.None,
                             modifier = Modifier.fillMaxSize(),
                         ) {
-                            val detailTransitionBlur by transition.animateFloat(
-                                transitionSpec = { tween(207, easing = FastOutSlowInEasing) },
-                                label = "detailTransitionBlur:$stackPage",
-                            ) { state ->
-                                if (stackEntry != null || state == EnterExitState.Visible) 0f else 12f
-                            }
                             CompositionLocalProvider(LocalSeamlessLevel provides (index + 1)) {
                                 if (stackEntry != null) {
                                     SeamlessPageFrame(
                                         entry = stackEntry,
                                         rootSize = rootSize,
-                                        coveredBlurDp = coveredBlur + detailTransitionBlur,
+                                        coveredBlurDp = 0f,
                                         coveredScale = coveredScale,
                                         coveredCornerDp = coveredCornerDp,
                                         coveredDimAlpha = coveredDimAlpha,
@@ -2593,7 +2583,6 @@ private fun Shell(
                                                 scaleY = coveredScale
                                             }
                                             .then(if (coveredCornerDp > 0.5f) Modifier.clip(RoundedCornerShape(coveredCornerDp.dp)) else Modifier)
-                                            .then(if (coveredBlur + detailTransitionBlur > 0.05f) Modifier.blur((coveredBlur + detailTransitionBlur).dp) else Modifier)
                                             .then(if (isTop && momentumBackOwner == (index to stackPage))
                                                 Modifier.momentumBackTransform(backState) else Modifier),
                                     ) {
@@ -5091,6 +5080,9 @@ private fun DesktopFolderPage(
                 }
             }
         }
+        item {
+            HomeFolderSmartExposePreferences()
+        }
     }
 }
 
@@ -7010,6 +7002,7 @@ private fun Detail(
         PageId.SUPER_XIAOAI_ASSISTANT,
         PageId.SUPER_XIAOAI_IME -> SuperXiaoAiSectionPage(page, settings, superXiaoAi, updateSuperXiaoAi, openPage, back)
         PageId.CAMERA -> Camera(openPage, back)
+        PageId.CAMERA_CLASSIC_67,
         PageId.CAMERA_MAIN,
         PageId.CAMERA_GALLERY_EDITOR -> CameraSectionPage(page, cameras, updateCamera, openPage, back)
         PageId.CAMERA_WATERMARKS -> CameraWatermarkPage(cameras.watermark, cameras.customWatermarkModel, { transform -> updateCamera { it.copy(watermark = transform(it.watermark)) } }, back)
@@ -8097,13 +8090,30 @@ private fun IosNotificationCenterPage(
 
 @Composable
 private fun IosNotificationClockGlassPage(back: () -> Unit) {
+    val context = LocalContext.current
+    val service by HookApplication.service.collectAsStateWithLifecycle()
+    val store = remember(context) { btm.m.os4.systemuihook.newnotificationcenter.IosNotificationLayoutSettingsStore(context) }
+    var useLockscreenFlowGlass by remember(store) { mutableStateOf(store.clock.useLockscreenFlowGlass) }
     AppPage(tr("iosNotificationClockGlass", "通知中心大时钟液态玻璃"), back,
         restartScopes = setOf(ScopeApplication.SYSTEM_UI, ScopeApplication.AOD, ScopeApplication.THEME_MANAGER)) { padding, scroll ->
         AppList(padding, scroll, 28) {
             item {
                 Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
-                    UnifiedSoftGlassLinkRow(SoftGlassSlot.IOS_NOTIFICATION_CLOCK)
-
+                    SwitchPreference(
+                        title = tr("使用锁屏同款流光玻璃（默认）", "使用锁屏同款流光玻璃（默认）"),
+                        summary = tr(
+                            "开启后通知中心与控制中心大时钟直接使用系统锁屏原版流光玻璃效果",
+                            "开启后通知中心与控制中心大时钟直接使用系统锁屏原版流光玻璃效果",
+                        ),
+                        checked = useLockscreenFlowGlass,
+                        onCheckedChange = { checked ->
+                            useLockscreenFlowGlass = checked
+                            store.updateClock(service) { it.copy(useLockscreenFlowGlass = checked) }
+                        },
+                    )
+                    AnimatedVisibility(visible = !useLockscreenFlowGlass) {
+                        UnifiedSoftGlassLinkRow(SoftGlassSlot.IOS_NOTIFICATION_CLOCK)
+                    }
                 }
             }
         }
@@ -8460,6 +8470,7 @@ private fun ShadeSectionPage(
                     exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = .96f),
                 ) {
                     Column {
+                        MeiloxGlassPreviewSection(onDiffusionChanged = glassChanged)
                         SharedViewArrowPreference(
                             title = tr("fixedGlassLocations", "各位置的液态玻璃样式"),
                             onClick = { openPage(PageId.SOFT_GLASS_PARAMETERS) },
@@ -14488,7 +14499,11 @@ private fun Camera(openPage: (PageId) -> Unit, back: () -> Unit) = AppPage(
         item {
             Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
                 SharedViewArrowPreference(
-                    title = tr("cameraSectionTitle", "相机"),
+                    title = tr("cameraClassic67SectionTitle", "相机适配（6.7 经典版）"),
+                    onClick = { openPage(PageId.CAMERA_CLASSIC_67) },
+                )
+                SharedViewArrowPreference(
+                    title = tr("camera68SectionTitle", "相机适配（6.8 / 18 系列新版）"),
                     onClick = { openPage(PageId.CAMERA_MAIN) },
                 )
                 SharedViewArrowPreference(
@@ -14502,7 +14517,11 @@ private fun Camera(openPage: (PageId) -> Unit, back: () -> Unit) = AppPage(
 
 @Composable
 private fun CameraSectionPage(section: PageId, c: CameraSettings, update: ((CameraSettings) -> CameraSettings) -> Unit, openPage: (PageId) -> Unit, back: () -> Unit) = AppPage(
-    if (section == PageId.CAMERA_MAIN) tr("cameraSectionTitle", "相机") else tr("cameraGalleryEditorSectionTitle", "相册编辑"),
+    when (section) {
+        PageId.CAMERA_CLASSIC_67 -> tr("cameraClassic67SectionTitle", "相机适配（6.7 经典版）")
+        PageId.CAMERA_MAIN -> tr("camera68SectionTitle", "相机适配（6.8 / 18 系列新版）")
+        else -> tr("cameraGalleryEditorSectionTitle", "相册编辑")
+    },
     back,
     restartScopes = setOf(ScopeApplication.CAMERA, ScopeApplication.GALLERY, ScopeApplication.MEDIA_EDITOR),
 ) { p, scroll ->
@@ -14510,21 +14529,53 @@ private fun CameraSectionPage(section: PageId, c: CameraSettings, update: ((Came
     var showCustomFocalLengthsDialog by remember { mutableStateOf(false) }
     var showWatermarkSuffixDialog by remember { mutableStateOf(false) }
     AppList(p, scroll, 28) {
+        if (section == PageId.CAMERA_CLASSIC_67) item { Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+            val classicEnabled = c.masterEnabled && c.adapterMode == 0
+            SwitchPreference(
+                title = tr("启用 6.7 经典版相机适配", "启用 6.7 经典版相机适配"),
+                summary = tr("适用 6.7 及以下版本小米相机，开启后自动关闭 6.8 新版适配", "适用 6.7 及以下版本小米相机，开启后自动关闭 6.8 新版适配"),
+                checked = classicEnabled,
+                onCheckedChange = { v -> update { if (v) it.copy(adapterMode = 0, masterEnabled = true) else it.copy(masterEnabled = false) } },
+            )
+            AnimatedVisibility(
+                visible = classicEnabled,
+                enter = expandVertically(tween(220)) + fadeIn(tween(180)),
+                exit = shrinkVertically(tween(180)) + fadeOut(tween(120)),
+            ) {
+                Column {
+                    SwitchPreference(title = tr("leica_lcc_ui", "Leica LCC UI"), checked = c.leicaUi, enabled = classicEnabled, onCheckedChange = { v -> update { it.copy(leicaUi = v) } })
+                    SwitchPreference(title = tr("\u4fdd\u7559\u539f\u751f\u7126\u6bb5", "\u4fdd\u7559\u539f\u751f\u7126\u6bb5"), checked = c.preserveNativeFocalLengths, enabled = classicEnabled, onCheckedChange = { v -> update { it.copy(preserveNativeFocalLengths = v) } })
+                    OverlayDropdownPreference(
+                        title = tr("\u4e00\u77ac\u529f\u80fd", "\u4e00\u77ac\u529f\u80fd"),
+                        items = listOf(tr("\u5f95\u5361\u4e00\u77ac", "\u5f95\u5361\u4e00\u77ac"), tr("\u4f20\u5947\u4e00\u77ac", "\u4f20\u5947\u4e00\u77ac")),
+                        selectedIndex = c.instantMode.coerceIn(0, 1),
+                        enabled = classicEnabled,
+                        onSelectedIndexChange = { i -> update { it.copy(instantMode = i.coerceIn(0, 1)) } },
+                    )
+                }
+            }
+        } }
         if (section == PageId.CAMERA_MAIN) item { Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
-        SwitchPreference(title = tr("\u542f\u7528\u76f8\u673a\u6a21\u5757", "\u542f\u7528\u76f8\u673a\u6a21\u5757"), checked = c.masterEnabled, onCheckedChange = { v -> update { it.copy(masterEnabled = v) } })
+        val modernEnabled = c.masterEnabled && c.adapterMode == 1
+        SwitchPreference(
+            title = tr("启用 6.8 新版相机适配", "启用 6.8 新版相机适配"),
+            summary = tr("适用 6.8 / Xiaomi 18 系列相机，开启后自动切换为新版引擎", "适用 6.8 / Xiaomi 18 系列相机，开启后自动切换为新版引擎"),
+            checked = modernEnabled,
+            onCheckedChange = { v -> update { if (v) it.copy(adapterMode = 1, masterEnabled = true) else it.copy(masterEnabled = false) } },
+        )
         AnimatedVisibility(
-            visible = c.masterEnabled,
+            visible = modernEnabled,
             enter = expandVertically(tween(220)) + fadeIn(tween(180)),
             exit = shrinkVertically(tween(180)) + fadeOut(tween(120)),
         ) {
         Column {
-        SwitchPreference(title = tr("leica_lcc_ui", "Leica LCC UI"), checked = c.leicaUi, enabled = c.masterEnabled, onCheckedChange = { v -> update { it.copy(leicaUi = v) } })
-        SwitchPreference(title = tr("\u4fdd\u7559\u539f\u751f\u7126\u6bb5", "\u4fdd\u7559\u539f\u751f\u7126\u6bb5"), checked = c.preserveNativeFocalLengths, enabled = c.masterEnabled, onCheckedChange = { v -> update { it.copy(preserveNativeFocalLengths = v) } })
-        SwitchPreference(title = tr("camera_remove_model_limitation", "去除机型限制"), checked = c.removeModelLimitation, enabled = c.masterEnabled, onCheckedChange = { v -> update { it.copy(removeModelLimitation = v) } })
+        SwitchPreference(title = tr("leica_lcc_ui", "Leica LCC UI"), checked = c.leicaUi, enabled = modernEnabled, onCheckedChange = { v -> update { it.copy(leicaUi = v) } })
+        SwitchPreference(title = tr("\u4fdd\u7559\u539f\u751f\u7126\u6bb5", "\u4fdd\u7559\u539f\u751f\u7126\u6bb5"), checked = c.preserveNativeFocalLengths, enabled = modernEnabled, onCheckedChange = { v -> update { it.copy(preserveNativeFocalLengths = v) } })
+        SwitchPreference(title = tr("camera_remove_model_limitation", "去除机型限制"), checked = c.removeModelLimitation, enabled = modernEnabled, onCheckedChange = { v -> update { it.copy(removeModelLimitation = v) } })
         SwitchPreference(
             title = tr("camera_all_xiaomi18_features", "解锁 Xiaomi 18 系列相机所有功能"),
             checked = c.allXiaomi18Features,
-            enabled = c.masterEnabled,
+            enabled = modernEnabled,
             onCheckedChange = { value -> update { it.copy(allXiaomi18Features = value) } },
         )
         SharedViewArrowPreference(

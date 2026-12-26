@@ -201,6 +201,21 @@ public final class ShadeLayer {
             IOS.move((Float) animation.getAnimatedValue());
             applyIosProgress();
         });
+        final float finalTarget = target;
+        settle.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(android.animation.Animator animation) {
+                if (sIosSettle == animation) {
+                    sIosSettle = null;
+                }
+                if (finalTarget <= 0.001f) {
+                    IOS.move(0f);
+                    hideIosLayer();
+                    IosNotificationCenterPresentation.finishPresentation();
+                    btm.m.os4.systemuihook.newnotificationcenter.IosNotificationCenterHooks.finishDeferredHide();
+                }
+            }
+        });
         settle.start();
     }
 

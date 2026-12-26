@@ -32,8 +32,11 @@ class HookApplication : Application(), XposedServiceHelper.OnServiceListener {
                 AppGlassMaterialSettings.sync(getSharedPreferences(REMOTE_PREFERENCE_GROUP, MODE_PRIVATE),
                     service.getRemotePreferences(REMOTE_PREFERENCE_GROUP))
             }.onFailure { ModuleLog.w("AppGlassMaterial", "Could not sync app glass material", it) }
-            runCatching { CameraVersionCompatibility.enforce(this, service) }
-                .onFailure { ModuleLog.w("CameraCompat", "Could not enforce camera compatibility", it) }
+            runCatching {
+                if (getSharedPreferences("settings", MODE_PRIVATE).getInt(CAMERA_ADAPTER_MODE, 0) == 1) {
+                    CameraVersionCompatibility.enforce(this, service)
+                }
+            }.onFailure { ModuleLog.w("CameraCompat", "Could not enforce camera compatibility", it) }
             runCatching { nativeBoseSupport.syncRemote(service) }
                 .onFailure { ModuleLog.w("NativeBose", "Could not sync native BOSE device list", it) }
             runCatching { PersonalAssistantSettingsStore(this).syncRemote(service) }

@@ -20,15 +20,17 @@ import java.util.concurrent.TimeoutException
 internal object ControlCenterBackdropFilter {
     private val colorSpace = ColorSpace.get(ColorSpace.Named.SRGB)
 
-    // Both callers already run on the serial backdrop worker.
-    private var blurRadius = Float.NaN
-    private var blurEffect: RenderEffect? = null
+    // Both callers already run on the serial backdrop worker; cache up to 6 radii
+    // so CONTROL (13dp) and MEILOX dual-level (4dp + 9dp) never thrash RenderEffect creation.
+    private val blurEffectCache = LinkedHashMap<Int, RenderEffect>(6)
 
     fun blur(source: Bitmap, radius: Float): Bitmap? {
-        val effect = blurEffect?.takeIf { blurRadius == radius }
-            ?: RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP).also {
-                blurEffect = it
-                blurRadius = radius
+        val safeRadius = radius.coerceAtLeast(0.5f)
+        val key = (safeRadius * 100f).toInt()
+        val effect = blurEffectCache[key]
+            ?: RenderEffect.createBlurEffect(safeRadius, safeRadius, Shader.TileMode.CLAMP).also {
+                if (blurEffectCache.size >= 6) blurEffectCache.remove(blurEffectCache.keys.first())
+                blurEffectCache[key] = it
             }
         return render(source, source.width, source.height, effect)
     }

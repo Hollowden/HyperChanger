@@ -12,17 +12,26 @@ private const val KEY_SOFT_GLASS_PRESETS = "soft_glass_custom_presets_v1"
 private const val KEY_SOFT_GLASS_APPLIED_PRESET = "soft_glass_applied_preset_v1"
 
 internal fun readSoftGlassSettings(p: SharedPreferences) =
-    if (ModuleSafetyRuntime.allows(SafetySection.GLASS)) SoftGlassSlot.NOTIFICATION_CENTER.read(p).nativeSettings
-    else SoftGlassSettings()
+    if (ModuleSafetyRuntime.allows(SafetySection.GLASS) && isLiquidGlassEnabled(p)) {
+        SoftGlassSlot.NOTIFICATION_CENTER.read(p).nativeSettings
+    } else SoftGlassSettings()
+
+private fun readSoftGlassSlots(p: SharedPreferences) =
+    if (ModuleSafetyRuntime.allows(SafetySection.GLASS) && isLiquidGlassEnabled(p)) {
+        SoftGlassSlot.entries.associateWith { it.read(p).nativeSettings }
+    } else SoftGlassSlot.entries.associateWith { SoftGlassSettings() }
 
 /** Keep View setter hooks free of preference deserialization on every animation frame. */
 internal class SoftGlassRuntimeSettings(private val preferences: SharedPreferences, onChanged: () -> Unit = {}) {
     @Volatile var settings = readSoftGlassSettings(preferences); private set
-    @Volatile var slots = SoftGlassSlot.entries.associateWith { it.read(preferences).nativeSettings }; private set
+    @Volatile var slots = readSoftGlassSlots(preferences); private set
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == null || key.startsWith(FIXED_GLASS_PREFIX) || key == KEY_VOLUME_PANEL_GLOBAL_GLASS || key == "volume_panel_material_enabled") {
+        if (key == null || key.startsWith(FIXED_GLASS_PREFIX) ||
+            key == KEY_LIQUID_GLASS_ENABLED || key == KEY_CLEAR_FROST_ENABLED ||
+            key == KEY_VOLUME_PANEL_GLOBAL_GLASS || key == "volume_panel_material_enabled"
+        ) {
             settings = readSoftGlassSettings(preferences)
-            slots = SoftGlassSlot.entries.associateWith { it.read(preferences).nativeSettings }
+            slots = readSoftGlassSlots(preferences)
             onChanged()
         }
     }

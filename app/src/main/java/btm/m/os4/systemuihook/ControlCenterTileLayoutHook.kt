@@ -254,6 +254,7 @@ internal class ControlCenterTileLayoutHook(
                     ArrayList((original.filterIsInstance<String>() + listOf(
                         "wifi", "cell", "airplane", "bt", "hotspot", "nfc", "misharetile", "mishare",
                         "custom(com.miui.mishare.connectivity/.tile.MiShareTileService)",
+                        "custom(com.google.android.gms/.nearby.sharing.SharingTileService)",
                         CC_CONNECTIVITY_TILE_SPEC, CC_TILE_GROUP_SPEC,
                     ) + customGroupSpecs).distinct())
                 } else original

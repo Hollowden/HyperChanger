@@ -421,11 +421,13 @@ object SettingsAppearanceApplier {
         if (old != null && old.matches(parent, name, storage, image.cacheKey())) {
             old.enforce()
             old.view.refreshBackground(background)
-            old.view.refresh(image.style2ImageScale)
+            old.view.refresh(image.style2ImageScale, image.deviceCardOpacity)
             return
         }
         old?.remove()
-        val row = HarmonyInfoCardsView(context, name, storage, image, background)
+        val row = HarmonyInfoCardsView(context, name, storage, image, background).apply {
+            refresh(image.style2ImageScale, image.deviceCardOpacity)
+        }
         val index = parent.indexOfChild(name).coerceAtLeast(0)
         parent.addView(row, index, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, tutorialDp(context, 182)))
         val session = HarmonyInfoCardsSession(parent, name, storage, row, image.cacheKey())

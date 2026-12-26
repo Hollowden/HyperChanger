@@ -62,6 +62,7 @@ internal class DeviceCardOpacitySession(val root: View) {
                 is DeviceInfoCardsView -> for (cardIndex in 0 until group.childCount) {
                     applyToCard(group.getChildAt(cardIndex))
                 }
+                is HarmonyInfoCardsView -> group.setCardOpacity(opacity)
             }
         }
     }

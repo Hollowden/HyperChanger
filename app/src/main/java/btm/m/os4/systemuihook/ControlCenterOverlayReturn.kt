@@ -2,7 +2,9 @@
 package btm.m.os4.systemuihook
 
 import android.view.View
-import android.view.animation.DecelerateInterpolator
+import android.view.animation.PathInterpolator
+
+private val overlayReturnInterpolator = PathInterpolator(0.22f, 1f, 0.36f, 1f)
 
 /** The shared exit animation for expanded Control Center content. */
 internal fun animateControlCenterOverlayReturn(
@@ -22,21 +24,22 @@ internal fun animateControlCenterOverlayReturn(
         val reveal = it.animate().alpha(1f)
         if (scaleMainPanel) reveal.scaleX(1f).scaleY(1f)
         reveal
-            .setDuration(180L)
-            .setInterpolator(DecelerateInterpolator())
+            .setDuration(200L)
+            .setInterpolator(overlayReturnInterpolator)
             .start()
     }
     content.animate()
-        .scaleX(.90f)
-        .scaleY(.90f)
+        .scaleX(.88f)
+        .scaleY(.88f)
         .translationX(deltaX)
         .translationY(deltaY)
-        .setDuration(150L)
-        .setInterpolator(DecelerateInterpolator())
+        .setDuration(200L)
+        .setInterpolator(overlayReturnInterpolator)
         .start()
     overlay.animate()
         .alpha(0f)
-        .setDuration(150L)
+        .setDuration(180L)
+        .setInterpolator(overlayReturnInterpolator)
         .withEndAction(finish)
         .start()
 }

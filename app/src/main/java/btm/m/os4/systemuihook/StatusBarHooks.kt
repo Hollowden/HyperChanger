@@ -1037,11 +1037,40 @@ internal class StatusBarHooks(
         return result
     }
 
+    private fun isStatusBarIconHistoryCandidate(view: ImageView, drawable: Drawable): Boolean {
+        // 严禁缓存媒体大封面、通知大图等大尺寸 Drawable，避免拖垮 SystemUI Java/Native 堆
+        if (drawable.intrinsicWidth > 192 || drawable.intrinsicHeight > 192) return false
+        if (drawable is android.graphics.drawable.BitmapDrawable) {
+            val bmp = drawable.bitmap
+            if (bmp != null && (bmp.width > 192 || bmp.height > 192)) return false
+        }
+        val id = view.id
+        if (id != View.NO_ID && id != 0) {
+            val entryName = runCatching { view.resources.getResourceEntryName(id) }.getOrNull()
+            if (entryName != null && STATUS_BAR_ICON_HISTORY_ID_TOKENS.any { entryName.contains(it, ignoreCase = true) }) {
+                return true
+            }
+        }
+        var current: View? = view
+        var depth = 0
+        while (current != null && depth < 5) {
+            val cls = current.javaClass.name
+            if (STATUS_BAR_ICON_HISTORY_CLASS_TOKENS.any { cls.contains(it, ignoreCase = true) }) {
+                return true
+            }
+            current = current.parent as? View
+            depth++
+        }
+        return false
+    }
+
     private fun restoreBatteryDrawables(snapshot: List<Pair<ImageView, Drawable>>) {
         snapshot.forEach { (view, drawable) ->
             runCatching {
                 val restored = drawable.constantState?.newDrawable(view.resources) ?: drawable
-                batteryDrawableHistory[view] = restored.constantState?.newDrawable(view.resources) ?: restored
+                restored.constantState?.newDrawable(view.resources)?.let { clone ->
+                    batteryDrawableHistory[view] = clone
+                }
                 restoringBatteryDrawable.set(true)
                 try {
                     view.setImageDrawable(restored)
@@ -1062,10 +1091,13 @@ internal class StatusBarHooks(
                     val view = chain.thisObject as? ImageView
                     val old = view?.drawable
                     val restoring = restoringBatteryDrawable.get() ?: false
-                    if (old != null && preferences.getBoolean(keepThemeKey, false) &&
-                        !restoring
+                    if (view != null && old != null && preferences.getBoolean(keepThemeKey, false) &&
+                        !restoring && isStatusBarIconHistoryCandidate(view, old)
                     ) {
-                        batteryDrawableHistory[view] = old.constantState?.newDrawable(view.resources) ?: old
+                        // 仅保存 constantState 克隆副本；禁止回退存入原 old（其 mCallback 强引用 view 会形成 WeakHashMap 泄漏死环）
+                        old.constantState?.newDrawable(view.resources)?.let { clone ->
+                            batteryDrawableHistory[view] = clone
+                        }
                     }
                     chain.proceed()
                 }
@@ -3804,6 +3836,12 @@ private const val KEY_MOBILE_NETWORK_TYPE_DISPLAY_LOGIC = "mobile_network_type_d
         private val statusBarDarkIconManagerFactories = Collections.synchronizedMap(WeakHashMap<Any, Any>())
         private var statusBarDarkIconManagerConstructor: java.lang.reflect.Constructor<*>? = null
         private var statusBarDarkIconManagerArgs: Array<Any?>? = null
+        private val STATUS_BAR_ICON_HISTORY_ID_TOKENS = arrayOf(
+            "battery", "wifi", "mobile", "signal", "inout", "status_icon", "volte", "vowifi", "roaming", "airplane", "hotspot",
+        )
+        private val STATUS_BAR_ICON_HISTORY_CLASS_TOKENS = arrayOf(
+            "Battery", "StatusBar", "Signal", "Wifi", "Mobile", "DarkIcon", "IconContainer",
+        )
         private val batteryDrawableHistory =
             Collections.synchronizedMap(WeakHashMap<ImageView, Drawable>())
         private val batteryResourceRefreshSeen =

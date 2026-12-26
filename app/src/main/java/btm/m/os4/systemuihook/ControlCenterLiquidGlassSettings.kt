@@ -12,7 +12,7 @@ internal const val KEY_LIQUID_GLASS_ENABLED = "liquid_glass_enabled"
 internal fun isLiquidGlassEnabled(preferences: SharedPreferences): Boolean {
     if (!ModuleSafetyRuntime.allows(SafetySection.GLASS)) return false
     if (preferences.getBoolean(KEY_CLEAR_FROST_ENABLED, false)) return false
-    return preferences.getBoolean(KEY_LIQUID_GLASS_ENABLED, true)
+    return preferences.getBoolean(KEY_LIQUID_GLASS_ENABLED, false)
 }
 
 internal fun readControlCenterLiquidGlass(preferences: SharedPreferences): Boolean =
@@ -34,9 +34,10 @@ internal fun syncFixedGlassStyles(context: Context, service: XposedService) {
     val prefs = context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE)
     val remote = service.getRemotePreferences(REMOTE_PREFERENCE_GROUP)
     val clearFrostEnabled = prefs.getBoolean(KEY_CLEAR_FROST_ENABLED, false)
-    val liquidGlassEnabled = !clearFrostEnabled && prefs.getBoolean(KEY_LIQUID_GLASS_ENABLED, true)
+    val liquidGlassEnabled = !clearFrostEnabled && prefs.getBoolean(KEY_LIQUID_GLASS_ENABLED, false)
     val edit = remote.edit()
     for (slot in SoftGlassSlot.entries) edit.putString(slot.key, slot.read(prefs).id)
+    edit.putFloat(KEY_MEILOX_GLASS_DIFFUSION, readMeiloxGlassDiffusion(prefs))
     edit.putBoolean(KEY_LIQUID_GLASS_ENABLED, liquidGlassEnabled)
     edit.putBoolean(KEY_CLEAR_FROST_ENABLED, clearFrostEnabled)
     edit.remove(KEY_CC_LIQUID_GLASS).apply()

@@ -2640,40 +2640,22 @@ internal class LockscreenWidgetController(
         // While the stack is spreading, the target is already the top card's drawn edge. A second
         // ease lags behind that edge and the widget overlaps the card on the way up.
         val trackingSpread = LockscreenSpreadGeometry.screenTop(host.rootView).isFinite()
-        if (trackingSpread) {
+        widget.translationX = targetX
+        widget.translationY = if (trackingSpread) {
             if (!appearanceAnimating) widget.animate().cancel()
-            widget.translationX = targetX
             widgetY = targetY
             widgetYNanos = 0L
-            widget.translationY = targetY
-        } else if (presentationPositionAnimating && !currentFollowClockBottom) {
-            val targetChanged = positionAnimationTargetX.isNaN() ||
-                kotlin.math.abs(positionAnimationTargetX - targetX) > 1f ||
-                kotlin.math.abs(positionAnimationTargetY - targetY) > 1f
-            if (targetChanged) {
-                positionAnimationTargetX = targetX
-                positionAnimationTargetY = targetY
-                widgetY = targetY
-                widgetYNanos = 0L
-                if (!appearanceAnimating) widget.animate().cancel()
-                widget.animate()
-                    .translationX(targetX)
-                    .translationY(targetY)
-                    .setDuration(WIDGET_PRESENTATION_POSITION_DURATION_MS)
-                    .setInterpolator(android.view.animation.DecelerateInterpolator(1.35f))
-                    .start()
-            }
+            targetY
         } else {
-            widget.translationX = targetX
-            widget.translationY = easedWidgetY(targetY)
+            easedWidgetY(targetY)
         }
-        if (!appearanceAnimating && !currentFollowClockBottom) syncShortcutAppearance(widget)
+        if (!appearanceAnimating) syncShortcutAppearance(widget)
     }
 
     /** Called from the spread after this frame's geometry is written, so the gap does not wait a frame. */
     internal fun followSpreadFrame() {
         if (targetVisible && view?.visibility == View.VISIBLE) {
-            position(fromPreDraw = true)
+            position()
             if (!followerPosted && host.isAttachedToWindow) {
                 followerIdleFrames = 0
                 followerPosted = true

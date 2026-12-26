@@ -10,7 +10,7 @@ internal fun ccTileAccent(spec: String?): Int = when (spec) {
     "batterysaver", "superpower" -> 0xFFFFCC00.toInt()
     "cell", "hotspot" -> 0xFF34C759.toInt()
     "quietmode" -> 0xFF6457F5.toInt()
-    "wifi", "misharetile", "bt", "milinkcast", "location", "gps", "flashlight" -> 0xFF1E91FE.toInt()
+    "wifi", "misharetile", "quickshare", "bt", "milinkcast", "location", "gps", "flashlight" -> 0xFF1E91FE.toInt()
     else -> Color.rgb(54, 56, 62)
 }
 
@@ -21,7 +21,7 @@ internal object CcConnectionAppearance {
     const val largeGlyph = 0.43f
     const val miniGlyph = 0.52f
 
-    private val filled = mapOf("WIFI" to "wifi", "MISHARE" to "misharetile",
+    private val filled = mapOf("WIFI" to "wifi", "MISHARE" to "misharetile", "QUICKSHARE" to "quickshare",
         "BLUETOOTH" to "bt", "CELL" to "cell", "HOTSPOT" to "hotspot", "AIRPLANE" to "airplane")
 
     fun face(slot: String, state: Int): Int = when (state) {
@@ -39,6 +39,7 @@ internal object CcConnectionAppearance {
     fun icon(slot: String, active: Boolean): Int? = when (slot) {
         "AIRPLANE" -> R.drawable.hc_cc_connect_airplane
         "MISHARE" -> R.drawable.hc_cc_connect_share
+        "QUICKSHARE" -> R.drawable.hc_cc_connect_quickshare
         "WIFI" -> R.drawable.hc_cc_connect_wifi
         "CELL" -> R.drawable.hc_cc_connect_cell
         "BLUETOOTH" -> R.drawable.hc_cc_connect_bt
