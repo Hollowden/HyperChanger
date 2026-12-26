@@ -3105,5 +3105,15 @@
   "gallery_watermark_real_model": "実際の機種名を使用",
   "appNavigationLayoutGrid": "グリッド",
   "appNavigationLayoutList": "リスト",
-  "appNavigationLayoutMode": "アプリ下部ナビゲーションの表示"
+  "appNavigationLayoutMode": "アプリ下部ナビゲーションの表示",
+  "Glasmio 液态玻璃": "Glasmio リキッドガラス",
+  "请查阅以下文档": "以下のドキュメントをご確認ください",
+  "oobe_agreements_immersive_hint": "HyperChanger の使用を開始する前に、以下の規約と安全上の注意事項を確認し、同意欄にチェックを入れてください。",
+  "oobe_agreement_summary": "利用条件と権利・義務について",
+  "oobe_disclaimer_summary": "対応システムとモジュールのリスクについて",
+  "oobe_privacy_summary": "ローカル設定とプライバシー保護について",
+  "os_warning_title": "現在のシステムは HyperOS 4 ではありません",
+  "os_warning_message": "現在のシステム：%s。このモジュールは HyperOS 4 向けに設計されています。対応外のシステムで使用すると、クラッシュやシステム不安定の原因となる場合があります。",
+  "os_warning_read_disclaimer": "免責事項を読む",
+  "os_warning_accept": "免責事項を読み、同意します。対応外のシステムで使用するリスクを理解した上で続行します。"
 }

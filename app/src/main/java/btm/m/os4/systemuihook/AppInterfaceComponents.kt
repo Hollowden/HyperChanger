@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 package btm.m.os4.systemuihook
 
+import android.content.Context
+import android.content.SharedPreferences
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -12,6 +14,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.semantics.Role
@@ -38,6 +41,10 @@ import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeController
+import btm.m.os4.systemuihook.glasmio.GlasmioAppThemeWrapper
+import btm.m.os4.systemuihook.glasmio.GlasmioArrowPreferenceRow
+import btm.m.os4.systemuihook.glasmio.GlasmioSliderPreferenceRow
+import btm.m.os4.systemuihook.glasmio.GlasmioSwitchPreferenceRow
 
 private class ColorDividerPosition { var coordinates: LayoutCoordinates? = null }
 
@@ -55,28 +62,62 @@ private fun ColorPreferenceDivider() {
         })
 }
 
-/** COUI owns Color controls; Miuix colors bridge the remaining custom app content. */
+@Composable
+private fun rememberGlasmioGlassDiffusion(): Float {
+    val context = LocalContext.current
+    val prefs = remember(context) {
+        context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE)
+    }
+    var diffusion by remember(prefs) { mutableFloatStateOf(readMeiloxGlassDiffusion(prefs)) }
+    DisposableEffect(prefs) {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == null || key == KEY_MEILOX_GLASS_DIFFUSION) {
+                diffusion = readMeiloxGlassDiffusion(prefs)
+            }
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        diffusion = readMeiloxGlassDiffusion(prefs)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    return diffusion
+}
+
+/** Glasmio / COUI / Miuix 多风格主题路由：使用 movableContentOf 保持页面栈与滚动状态在切换风格时不重置。 */
 @Composable
 internal fun AppInterfaceTheme(controller: ThemeController, monetEnabled: Boolean, content: @Composable () -> Unit) {
     val style = rememberAppInterfaceStyle()
     val glassMaterial = rememberAppGlassMaterial()
+    val glasmioDiffusion = rememberGlasmioGlassDiffusion()
+    val currentContent by rememberUpdatedState(content)
+    val movableContent = remember { movableContentOf { currentContent() } }
     CompositionLocalProvider(
         LocalAppInterfaceStyle provides style,
         LocalAppGlassMaterial provides glassMaterial,
     ) {
         MiuixTheme(controller = controller) {
-            if (style == AppInterfaceStyle.HYPER) content()
-            else {
-                val base = MiuixTheme.colorScheme
-                val dark = base.surface.luminance() < .5f
-                val native = if (dark) CouiPresets.Dark else CouiPresets.Light
-                // Map the complete Miuix palette into COUI.  Keeping the native surface
-                // roles here is important: Backdrop must sample the real page surface,
-                // otherwise Color mode turns sampled components grey.
-                val colors = if (monetEnabled) couiColorSchemeFromMiuix(base) else native
-                CouiTheme(darkTheme = dark, colorScheme = colors) {
-                    ProvideCouiMenuBackdrop { menuModifier ->
-                        Box(menuModifier.fillMaxSize()) { content() }
+            when (style) {
+                AppInterfaceStyle.GLASMIO -> {
+                    val base = MiuixTheme.colorScheme
+                    val dark = base.surface.luminance() < .5f
+                    GlasmioAppThemeWrapper(
+                        isDark = dark,
+                        accentColor = base.primary,
+                        diffusion = glasmioDiffusion,
+                    ) { movableContent() }
+                }
+                AppInterfaceStyle.HYPER -> movableContent()
+                AppInterfaceStyle.COLOR -> {
+                    val base = MiuixTheme.colorScheme
+                    val dark = base.surface.luminance() < .5f
+                    val native = if (dark) CouiPresets.Dark else CouiPresets.Light
+                    // Map the complete Miuix palette into COUI.  Keeping the native surface
+                    // roles here is important: Backdrop must sample the real page surface,
+                    // otherwise Color mode turns sampled components grey.
+                    val colors = if (monetEnabled) couiColorSchemeFromMiuix(base) else native
+                    CouiTheme(darkTheme = dark, colorScheme = colors) {
+                        ProvideCouiMenuBackdrop { menuModifier ->
+                            Box(menuModifier.fillMaxSize()) { movableContent() }
+                        }
                     }
                 }
             }
@@ -148,11 +189,16 @@ internal fun InterfaceSliderPreference(value: Float, onValueChange: (Float) -> U
     onClick: (() -> Unit)? = null, enabled: Boolean = true,
     valueRange: ClosedFloatingPointRange<Float> = 0f..1f, steps: Int = 0,
     onValueChangeFinished: (() -> Unit)? = null) {
-    if (LocalAppInterfaceStyle.current == AppInterfaceStyle.HYPER) {
-        top.yukonga.miuix.kmp.preference.SliderPreference(value, onValueChange, modifier = modifier,
+    when (LocalAppInterfaceStyle.current) {
+        AppInterfaceStyle.GLASMIO -> GlasmioSliderPreferenceRow(
+            value = value, onValueChange = onValueChange, modifier = modifier,
+            title = title, valueText = valueText, onClick = onClick, enabled = enabled,
+            valueRange = valueRange, steps = steps, onValueChangeFinished = onValueChangeFinished,
+        )
+        AppInterfaceStyle.HYPER -> top.yukonga.miuix.kmp.preference.SliderPreference(value, onValueChange, modifier = modifier,
             title = title, valueText = valueText, onClick = onClick, enabled = enabled,
             valueRange = valueRange, steps = steps, onValueChangeFinished = onValueChangeFinished)
-    } else Column(modifier.fillMaxWidth()) {
+        AppInterfaceStyle.COLOR -> Column(modifier.fillMaxWidth()) {
       Column(Modifier.fillMaxWidth()) {
         ColorPreferenceRow(title.orEmpty(), enabled = enabled, onClick = onClick, showDivider = false, increaseHeight = false,
             trailing = { valueText?.let { com.itos.coui.text.Text(text = it,
@@ -163,6 +209,7 @@ internal fun InterfaceSliderPreference(value: Float, onValueChange: (Float) -> U
             onValueChangeFinished = { onValueChangeFinished?.invoke() })
       }
         ColorPreferenceDivider()
+        }
     }
 }
 
@@ -222,20 +269,26 @@ internal fun InterfaceSwitchPreference(
     insideMargin: PaddingValues = BasicComponentDefaults.InsideMargin,
     holdDownState: Boolean = false, enabled: Boolean = true,
 ) {
-    if (LocalAppInterfaceStyle.current == AppInterfaceStyle.HYPER) {
-        top.yukonga.miuix.kmp.preference.SwitchPreference(checked, onCheckedChange, title, modifier, titleColor,
+    when (LocalAppInterfaceStyle.current) {
+        AppInterfaceStyle.GLASMIO -> GlasmioSwitchPreferenceRow(
+            checked = checked, onCheckedChange = onCheckedChange, title = title, modifier = modifier,
+            summary = summary, startAction = startAction, endActions = endActions,
+            bottomAction = bottomAction, enabled = enabled,
+        )
+        AppInterfaceStyle.HYPER -> top.yukonga.miuix.kmp.preference.SwitchPreference(checked, onCheckedChange, title, modifier, titleColor,
             summary, summaryColor, startAction, endActions, bottomAction, switchColors, insideMargin, holdDownState, enabled)
-    } else Column {
-        ColorPreferenceRow(title, summary, modifier, enabled, startAction = startAction,
-            toggleState = checked, onToggleChange = onCheckedChange,
-            showDivider = bottomAction == null,
-            trailing = {
-                Row { endActions() }
-                com.itos.coui.switch.Switch(checked = checked, onCheckedChange = null, enabled = enabled,
-                    onDragCheckedChange = onCheckedChange)
-            })
-        bottomAction?.invoke()
-        if (bottomAction != null) ColorPreferenceDivider()
+        AppInterfaceStyle.COLOR -> Column {
+            ColorPreferenceRow(title, summary, modifier, enabled, startAction = startAction,
+                toggleState = checked, onToggleChange = onCheckedChange,
+                showDivider = bottomAction == null,
+                trailing = {
+                    Row { endActions() }
+                    com.itos.coui.switch.Switch(checked = checked, onCheckedChange = null, enabled = enabled,
+                        onDragCheckedChange = onCheckedChange)
+                })
+            bottomAction?.invoke()
+            if (bottomAction != null) ColorPreferenceDivider()
+        }
     }
 }
 
@@ -251,17 +304,22 @@ internal fun InterfaceArrowPreference(
     insideMargin: PaddingValues = BasicComponentDefaults.InsideMargin,
     onClick: (() -> Unit)? = null, holdDownState: Boolean = false, enabled: Boolean = true,
 ) {
-    if (LocalAppInterfaceStyle.current == AppInterfaceStyle.HYPER) {
-        top.yukonga.miuix.kmp.preference.ArrowPreference(title, modifier, titleColor, summary, summaryColor,
+    when (LocalAppInterfaceStyle.current) {
+        AppInterfaceStyle.GLASMIO -> GlasmioArrowPreferenceRow(
+            title = title, modifier = modifier, summary = summary, startAction = startAction,
+            endActions = endActions, bottomAction = bottomAction, onClick = onClick, enabled = enabled,
+        )
+        AppInterfaceStyle.HYPER -> top.yukonga.miuix.kmp.preference.ArrowPreference(title, modifier, titleColor, summary, summaryColor,
             startAction, endActions, bottomAction, insideMargin, onClick, holdDownState, enabled)
-    } else Column {
-        ColorPreferenceRow(title, summary, modifier, enabled, onClick, startAction,
-            trailing = {
-            Row { endActions() }
-            Image(rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward), null, Modifier.padding(start = 8.dp).size(18.dp),
-                colorFilter = ColorFilter.tint(CouiTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else .38f)))
-            }, showDivider = bottomAction == null)
-        bottomAction?.invoke()
-        if (bottomAction != null) ColorPreferenceDivider()
+        AppInterfaceStyle.COLOR -> Column {
+            ColorPreferenceRow(title, summary, modifier, enabled, onClick, startAction,
+                trailing = {
+                Row { endActions() }
+                Image(rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward), null, Modifier.padding(start = 8.dp).size(18.dp),
+                    colorFilter = ColorFilter.tint(CouiTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else .38f)))
+                }, showDivider = bottomAction == null)
+            bottomAction?.invoke()
+            if (bottomAction != null) ColorPreferenceDivider()
+        }
     }
 }

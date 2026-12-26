@@ -3054,5 +3054,15 @@
   "gallery_watermark_real_model": "Use actual device model",
   "appNavigationLayoutGrid": "网格",
   "appNavigationLayoutList": "列表",
-  "appNavigationLayoutMode": "应用底部导航视图"
+  "appNavigationLayoutMode": "应用底部导航视图",
+  "Glasmio 液态玻璃": "Glasmio 液态玻璃",
+  "请查阅以下文档": "请查阅以下文档",
+  "oobe_agreements_immersive_hint": "在开始使用 HyperChanger 前，请先查阅以下协议与安全提示，勾选下方同意选项即可继续。",
+  "oobe_agreement_summary": "使用条款与权利义务说明",
+  "oobe_disclaimer_summary": "系统兼容性与模块使用风险提示",
+  "oobe_privacy_summary": "本地配置与隐私数据保护声明",
+  "os_warning_title": "当前系统不是 HyperOS 4",
+  "os_warning_message": "检测到当前系统为 %s。本模块专为 HyperOS 4 适配，在非对应系统上启用可能导致崩溃或系统异常。",
+  "os_warning_read_disclaimer": "查阅免责声明",
+  "os_warning_accept": "我已阅读并同意免责声明，了解在非 HyperOS 4 系统上使用可能带来的风险并继续使用。"
 }

@@ -3105,5 +3105,15 @@
   "gallery_watermark_real_model": "Use actual device model",
   "appNavigationLayoutGrid": "Grid",
   "appNavigationLayoutList": "List",
-  "appNavigationLayoutMode": "App bottom navigation layout"
+  "appNavigationLayoutMode": "App bottom navigation layout",
+  "Glasmio 液态玻璃": "Glasmio Liquid Glass",
+  "请查阅以下文档": "Please review the following documents",
+  "oobe_agreements_immersive_hint": "Before using HyperChanger, review the following agreements and safety notices, then select the checkbox to continue.",
+  "oobe_agreement_summary": "Terms of use, rights and obligations",
+  "oobe_disclaimer_summary": "System compatibility and module risks",
+  "oobe_privacy_summary": "Local settings and privacy protection",
+  "os_warning_title": "This system is not running HyperOS 4",
+  "os_warning_message": "Current system: %s. This module is designed for HyperOS 4. Using it on an unsupported OS may cause crashes or system instability.",
+  "os_warning_read_disclaimer": "Read the disclaimer",
+  "os_warning_accept": "I have read and accept the disclaimer. I understand the risks of using this module on an unsupported system and choose to continue."
 }

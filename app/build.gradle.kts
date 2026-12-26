@@ -90,7 +90,16 @@ tasks.matching { it.name.startsWith("check") && it.name.endsWith("AarMetadata") 
     enabled = false
 }
 
+val glasmioVersion = "0.1.7"
+
 dependencies {
+    // [GLASMIO-REFACTOR] NEORUAA Glasmio 0.1.7 液态玻璃组件套件（Maven Central）
+    implementation("io.github.neoruaa.glasmio:glasmio-core:$glasmioVersion")
+    implementation("io.github.neoruaa.glasmio:glasmio-glass:$glasmioVersion")
+    implementation("io.github.neoruaa.glasmio:glasmio-ui:$glasmioVersion")
+    implementation("io.github.neoruaa.glasmio:glasmio-preference:$glasmioVersion")
+    implementation("io.github.neoruaa.glasmio:glasmio-icons:$glasmioVersion")
+
     implementation("io.github.itoseo:coui:0.0.1-alpha8")
     implementation("top.yukonga.miuix.kmp:miuix-ui-android:0.9.5-rc03")
     implementation("top.yukonga.miuix.kmp:miuix-preference-android:0.9.5-rc03")
@@ -100,7 +109,7 @@ dependencies {
     implementation("top.yukonga.miuix.kmp:miuix-glass-android:0.9.5-rc03")
     implementation("io.github.kyant0:backdrop:2.0.0")
     implementation("androidx.recyclerview:recyclerview:1.3.2")
-    implementation("io.github.kyant0:shapes:1.2.0")
+    implementation("io.github.kyant0:shapes:1.2.1")
     implementation("org.jetbrains.compose.ui:ui:1.13.0-rc01")
     implementation("org.jetbrains.compose.foundation:foundation:1.13.0-rc01")
     implementation("org.jetbrains.compose.animation:animation:1.13.0-rc01")

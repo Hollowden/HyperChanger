@@ -6,6 +6,12 @@ import btm.m.os4.systemuihook.cloudcontrol.CloudControlPage
 import btm.m.os4.systemuihook.joyose.JoyoseSettings
 import btm.m.os4.systemuihook.joyose.JoyoseSettingsStore
 import btm.m.os4.systemuihook.privacy.PrivacyGuardPage
+import btm.m.os4.systemuihook.glasmio.GlasmioGroupCard
+import btm.m.os4.systemuihook.glasmio.GlasmioMainBottomBar
+import btm.m.os4.systemuihook.glasmio.GlasmioShellBackdropHost
+import btm.m.os4.systemuihook.glasmio.GlasmioTopBarBackButton
+import btm.m.os4.systemuihook.glasmio.GlasmioTopBarRefreshButton
+import io.github.neoruaa.glasmio.core.LocalGlassColors
 import btm.m.os4.systemuihook.newnotificationcenter.IosNotificationCenterSettingsStore
 import btm.m.os4.systemuihook.newnotificationcenter.IosNotificationExpansionSettingsStore
 import btm.m.os4.systemuihook.newnotificationcenter.IosNotificationRefractionSettingsStore
@@ -85,6 +91,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -2100,14 +2107,11 @@ private fun Shell(
     val homeIconStyle = rememberModuleHomeIconStyle()
     var tab by rememberSaveable { mutableStateOf(Tab.CATEGORY) }
     val osCode = remember { OsCompatibility.versionCode() }
-    var showOsWarning by remember { mutableStateOf(false) }
+    var acceptedOsVersion by rememberSaveable { mutableStateOf<String?>(null) }
     var showOsMissing by remember { mutableStateOf(false) }
-    var disclaimerRead by remember { mutableStateOf(false) }
     // Module self-update prompt. Seeded from the process-level result so a rebuilt composition does
     // not lose an already resolved update.
     var pendingUpdate by remember { mutableStateOf(startupUpdatePending) }
-    val captcha = remember { (100000..999999).random().toString() }
-    var captchaInput by remember { mutableStateOf("") }
     var exitSeconds by remember { mutableIntStateOf(10) }
     // Proactive check for the module's own release feed. The very first request after a cold start
     // can lose the race against DNS/TLS setup, which is why the update page worked while this did
@@ -2144,8 +2148,6 @@ private fun Shell(
                 exitSeconds--
             }
             (context as? Activity)?.finishAndRemoveTask()
-        } else if (osCode != "4") {
-            showOsWarning = true
         }
     }
     val pageStack = remember { mutableStateListOf<PageId>() }
@@ -2185,7 +2187,6 @@ private fun Shell(
                 pageStack.clear()
                 pageStack += target
             }
-            if (target == PageId.DISCLAIMER) disclaimerRead = true
         }
     }
     val openNestedPage: (PageId) -> Unit = { target ->
@@ -2208,7 +2209,6 @@ private fun Shell(
                 navigatingForward = true
                 pageStack += target
             }
-            if (target == PageId.DISCLAIMER) disclaimerRead = true
         }
     }
     LaunchedEffect(modulePresetImportPreview) {
@@ -2220,7 +2220,6 @@ private fun Shell(
         if (ordinaryClosingIndex == -1 && pageStack.isNotEmpty()) {
             val topIndex = pageStack.lastIndex
             val topPage = pageStack[topIndex]
-            val leavingDisclaimer = topPage == PageId.DISCLAIMER
             val entry = seamless.entries.remove(topIndex)
             if (entry != null) {
                 navigatingForward = false
@@ -2230,7 +2229,6 @@ private fun Shell(
                 val velocity = if (entry.gesturing) entry.releaseVelocity else 0f
                 entry.close(seamlessScope, initialVelocity = velocity) { finished ->
                     closingOverlays.removeAll { it.entry === finished }
-                    if (leavingDisclaimer && osCode.isNotBlank() && osCode != "4") showOsWarning = true
                 }
             } else {
                 // Keep the outgoing page composed until its fade/blur has finished.
@@ -2240,7 +2238,6 @@ private fun Shell(
                         delay(207)
                         navigatingForward = false
                         if (pageStack.isNotEmpty()) pageStack.removeAt(pageStack.lastIndex)
-                        if (leavingDisclaimer && osCode.isNotBlank() && osCode != "4") showOsWarning = true
                     } finally {
                         ordinaryClosingIndex = -1
                     }
@@ -2342,7 +2339,7 @@ private fun Shell(
                 modulePresetImportPreview = modulePresetImportPreview,
                 onConfirmModulePresetImport = { onConfirmModulePresetImport(); dismissPage() },
                 onCancelModulePresetImport = { onCancelModulePresetImport(); dismissPage() },
-                onEnterOobe = onEnterOobe, captcha = captcha,
+                onEnterOobe = onEnterOobe,
                 onPickRasterImages = onPickRasterImages, onApplyRasterWallpaper = onApplyRasterWallpaper,
                 onPickAppearanceHome = onPickAppearanceHome, onPickAppearanceDevice = onPickAppearanceDevice,
                 onClearAppearanceHome = onClearAppearanceHome, onClearAppearanceDevice = onClearAppearanceDevice,
@@ -2387,9 +2384,8 @@ private fun Shell(
                 }
                 .then(if (baseCorner > 0.5.dp) Modifier.clip(RoundedCornerShape(baseCorner)) else Modifier),
         ) {
-            // The backdrop must only record page content. Recording the navigation that consumes it
-            // creates a RenderNode cycle and crashes HyperOS's RenderThread.
-            Box(Modifier.fillMaxSize().layerBackdrop(backdrop).miuixLayerBackdrop(rootMiuixBackdrop)) {
+            val useGlasmioShell = LocalAppInterfaceStyle.current == AppInterfaceStyle.GLASMIO
+            val mainTabContent: @Composable () -> Unit = {
                 AnimatedContent(
                     targetState = tab,
                     transitionSpec = {
@@ -2402,7 +2398,9 @@ private fun Shell(
                         }
                     },
                     label = "mainTabNavigation",
-                    modifier = Modifier.fillMaxSize().background(MiuixTheme.colorScheme.surface),
+                    modifier = Modifier.fillMaxSize().background(
+                        if (useGlasmioShell) LocalGlassColors.current.groupedBackground else MiuixTheme.colorScheme.surface,
+                    ),
                 ) { currentTab ->
                 val tabBlurRadius by transition.animateFloat(
                     transitionSpec = { if (moduleSearchTabSwitch) snap() else tween(280, easing = FastOutSlowInEasing) },
@@ -2459,23 +2457,71 @@ private fun Shell(
                 }
             }
             }
-            BottomBar(
-                tab,
-                { tab = it },
-                settings,
-                navigationSettings,
-                backdrop,
-                Modifier.align(Alignment.BottomCenter),
-                onSearch = {
-                    if (homeSearchAnchor.width > 0f) {
-                        homeSearchActive = true
-                        homeSearchExpanded = true
-                    }
-                },
-                onSearchPositioned = { if (!homeSearchActive) homeSearchAnchor = it },
-                searchMounted = homeSearchActive,
-                searchProgress = homeSearchProgress,
-            )
+            LaunchedEffect(tab) {
+                if (tab != Tab.CATEGORY) {
+                    homeSearchActive = false
+                    homeSearchExpanded = false
+                    homeSearchProgress = 0f
+                }
+            }
+            val currentMainTabContent by rememberUpdatedState(mainTabContent)
+            val movableMainTabContent = remember { movableContentOf { currentMainTabContent() } }
+            val triggerHomeSearch = {
+                if (
+                    tab == Tab.CATEGORY &&
+                    !homeSearchActive &&
+                    homeSearchAnchor.width > 0f &&
+                    homeSearchAnchor.height > 0f
+                ) {
+                    homeSearchActive = true
+                    homeSearchExpanded = true
+                }
+            }
+            if (useGlasmioShell) {
+                GlasmioShellBackdropHost(
+                    modifier = Modifier.fillMaxSize(),
+                    sampledContent = {
+                        Box(Modifier.fillMaxSize().layerBackdrop(backdrop).miuixLayerBackdrop(rootMiuixBackdrop)) {
+                            movableMainTabContent()
+                        }
+                    },
+                    overlayContent = { glasmioBackdrop ->
+                        GlasmioMainBottomBar(
+                            selectedTabOrdinal = tab.ordinal,
+                            homeLabel = tr("tab_home", tr("首页", "首页")),
+                            settingsLabel = tr("tab_settings", tr("设置", "设置")),
+                            searchLabel = tr("搜索", "搜索"),
+                            showSearchButton = tab == Tab.CATEGORY,
+                            onSelectTabOrdinal = { ordinal ->
+                                if (!homeSearchActive) tab = Tab.entries[ordinal.coerceIn(0, Tab.entries.lastIndex)]
+                            },
+                            onSearch = triggerHomeSearch,
+                            onSearchPositioned = { if (!homeSearchActive) homeSearchAnchor = it },
+                            searchProgress = homeSearchProgress,
+                            backdrop = glasmioBackdrop,
+                            modifier = Modifier.align(Alignment.BottomCenter),
+                        )
+                    },
+                )
+            } else {
+                // The backdrop must only record page content. Recording the navigation that consumes it
+                // creates a RenderNode cycle and crashes HyperOS's RenderThread.
+                Box(Modifier.fillMaxSize().layerBackdrop(backdrop).miuixLayerBackdrop(rootMiuixBackdrop)) {
+                    movableMainTabContent()
+                }
+                BottomBar(
+                    tab,
+                    { tab = it },
+                    settings,
+                    navigationSettings,
+                    backdrop,
+                    Modifier.align(Alignment.BottomCenter),
+                    onSearch = triggerHomeSearch,
+                    onSearchPositioned = { if (!homeSearchActive) homeSearchAnchor = it },
+                    searchMounted = homeSearchActive,
+                    searchProgress = homeSearchProgress,
+                )
+            }
             if (baseDimAlpha > 0.002f) {
                 Box(Modifier.fillMaxSize().background(ComposeColor.Black.copy(alpha = baseDimAlpha)))
             }
@@ -2632,16 +2678,13 @@ private fun Shell(
                 }
             }
         }
+        val requiresOsWarning = osCode.isNotBlank() && osCode != "4" && acceptedOsVersion != osCode
+        val showOsWarning = requiresOsWarning && page != PageId.DISCLAIMER
         OsWarningDialog(
-            show = page != PageId.DISCLAIMER && showOsWarning,
+            show = showOsWarning,
             version = osCode,
-            captcha = captcha,
-            captchaInput = captchaInput,
-            disclaimerRead = disclaimerRead,
-            preview = false,
-            onCaptchaInput = { captchaInput = it.filter(Char::isDigit).take(6) },
-            onDisclaimer = { showOsWarning = false; openNestedPage(PageId.DISCLAIMER) },
-            onConfirm = { if (disclaimerRead && captchaInput == captcha) showOsWarning = false },
+            onDisclaimer = { openNestedPage(PageId.DISCLAIMER) },
+            onConfirm = { acceptedOsVersion = osCode },
             onExit = { (context as? Activity)?.finishAndRemoveTask() },
         )
         OsMissingDialog(
@@ -2947,11 +2990,7 @@ private fun CategoryGroup(
     enabled: Boolean,
     open: (PageId) -> Unit,
 ) {
-    SmallTitle(
-        title,
-        insideMargin = PaddingValues(start = 12.dp, top = 4.dp, end = 12.dp, bottom = 4.dp),
-    )
-    Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
+    val renderEntries: @Composable ColumnScope.() -> Unit = {
         entries.forEach { entry ->
             SharedViewArrowPreference(
                 title = entry.title,
@@ -2978,6 +3017,15 @@ private fun CategoryGroup(
             )
         }
     }
+    if (LocalAppInterfaceStyle.current == AppInterfaceStyle.GLASMIO) {
+        GlasmioGroupCard(title = title, content = renderEntries)
+        return
+    }
+    SmallTitle(
+        title,
+        insideMargin = PaddingValues(start = 12.dp, top = 4.dp, end = 12.dp, bottom = 4.dp),
+    )
+    Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, content = renderEntries)
 }
 
 @Composable
@@ -4295,6 +4343,7 @@ private fun SettingsHome(
         }
         item {
             Group(tr("外观", "外观")) {
+                AppInterfaceStylePreference(service)
                 SharedViewArrowPreference(
                     title = tr("主题与颜色", "主题与颜色"),
                     summary = if (appThemeStore.settings.monetEnabled) tr("Monet 取色", "Monet 取色") else tr("theme_mode", "主题模式"),
@@ -6837,6 +6886,10 @@ internal fun Group(
     insideMargin: PaddingValues = PaddingValues(0.dp),
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    if (LocalAppInterfaceStyle.current == AppInterfaceStyle.GLASMIO) {
+        GlasmioGroupCard(title = title, insideMargin = insideMargin, content = content)
+        return
+    }
     Column(Modifier.fillMaxWidth()) {
         SmallTitle(title, insideMargin = PaddingValues(start = 12.dp, top = 4.dp, end = 12.dp, bottom = 4.dp))
         Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp, insideMargin = insideMargin) { content() }
@@ -6883,7 +6936,6 @@ private fun Detail(
     updateSuperXiaoAi: ((SuperXiaoAiPreferences) -> SuperXiaoAiPreferences) -> Unit,
     updateSystemUpdate: ((SystemUpdatePreferences) -> SystemUpdatePreferences) -> Unit,
     onEnterOobe: () -> Unit,
-    captcha: String,
     onPickRasterImages: () -> Unit,
     onApplyRasterWallpaper: () -> Unit,
     onPickAppearanceHome: () -> Unit,
@@ -7041,7 +7093,7 @@ private fun Detail(
         PageId.LEGAL_USER_AGREEMENT -> LegalDocument(PageId.LEGAL_USER_AGREEMENT, back)
         PageId.SOFTWARE_UPDATE -> SoftwareUpdate(openPage, back)
         PageId.UPDATE_LOG -> UpdateLog(back)
-        PageId.DISCLAIMER -> Disclaimer(back, captcha)
+        PageId.DISCLAIMER -> Disclaimer(back)
         PageId.LICENSE -> License(back)
         PageId.LANGUAGE -> LanguagePage(back)
         PageId.DONATE -> Donate(back)
@@ -15728,7 +15780,7 @@ private fun LegalDocument(page: PageId, back: () -> Unit) {
         PageId.LEGAL_USER_AGREEMENT -> LegalPage.AGREEMENT
         else -> LegalPage.DISCLAIMER
     }
-    LegalDocumentPage(legalPage, captcha = "", showVerificationCode = false, back = back)
+    LegalDocumentPage(legalPage, back = back)
 }
 
 @Composable
@@ -15828,16 +15880,71 @@ private fun About(back: () -> Unit, openPage: (PageId) -> Unit, monetEnabled: Bo
 }
 
 @Composable
-private fun OsWarningDialog(show: Boolean, version: String, captcha: String, captchaInput: String, disclaimerRead: Boolean, preview: Boolean, onCaptchaInput: (String) -> Unit, onDisclaimer: () -> Unit, onConfirm: () -> Unit, onExit: () -> Unit) {
-    WindowDialog(show = show, onDismissRequest = {}) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("检测到当前系统版本为非 HyperOS 4", style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
-            Text("当前版本：${version.ifBlank { "未知" }}。本模块专为 HyperOS 4 设计，在其它系统版本上可能出现兼容性问题。请先阅读免责声明并确认理解后继续使用。", style = MiuixTheme.textStyles.body1)
-            Text("免责声明（点击阅读）", color = ComposeColor(0xFF1976D2), modifier = Modifier.clickable(onClick = onDisclaimer), style = MiuixTheme.textStyles.body1)
-            TextField(value = captchaInput, onValueChange = onCaptchaInput, label = "动态验证码", useLabelAsPlaceholder = true, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done), cornerRadius = 999.dp, modifier = Modifier.fillMaxWidth())
+private fun OsWarningDialog(
+    show: Boolean,
+    version: String,
+    onDisclaimer: () -> Unit,
+    onConfirm: () -> Unit,
+    onExit: () -> Unit,
+) {
+    var accepted by remember(show, version) { mutableStateOf(false) }
+    WindowDialog(show = show, onDismissRequest = null) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                tr("os_warning_title", "检测到当前系统版本为非 HyperOS 4"),
+                style = MiuixTheme.textStyles.title3,
+                fontWeight = FontWeight.Bold,
+            )
+            val versionText = version.ifBlank { tr("unknown", "未知") }
+            Text(
+                tr(
+                    "os_warning_message",
+                    "当前版本：%1\$s。本模块专为 HyperOS 4 设计，在其它系统版本上可能出现兼容性问题。请查阅免责声明并勾选下方确认项后继续使用。",
+                ).replace("%1\$s", versionText).replace("%s", versionText),
+                style = MiuixTheme.textStyles.body1,
+            )
+            Text(
+                tr("os_warning_read_disclaimer", "免责声明（点击阅读）"),
+                color = MiuixTheme.colorScheme.primary,
+                modifier = Modifier.clickable(onClick = onDisclaimer),
+                style = MiuixTheme.textStyles.body1,
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .toggleable(
+                        value = accepted,
+                        role = Role.Checkbox,
+                        onValueChange = { accepted = it },
+                    )
+                    .padding(vertical = 8.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Checkbox(
+                    state = if (accepted) ToggleableState.On else ToggleableState.Off,
+                    onClick = null,
+                    enabled = true,
+                )
+                Text(
+                    tr("os_warning_accept", "我已阅读并同意《免责声明》，知晓在非目标系统版本运行的风险，自愿继续使用。"),
+                    style = MiuixTheme.textStyles.body2,
+                    modifier = Modifier.weight(1f).padding(start = 10.dp),
+                )
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GlassDialogButton(onClick = onConfirm, modifier = Modifier.weight(1f), enabled = disclaimerRead && captchaInput == captcha, colors = ButtonDefaults.buttonColorsPrimary()) { Text("确认") }
-                GlassDialogButton(onClick = onExit, modifier = Modifier.weight(1f)) { Text("退出") }
+                GlassDialogButton(
+                    onClick = { if (accepted) onConfirm() },
+                    modifier = Modifier.weight(1f),
+                    enabled = accepted,
+                    colors = ButtonDefaults.buttonColorsPrimary(),
+                ) { Text(tr("确认", "确认")) }
+                GlassDialogButton(onClick = onExit, modifier = Modifier.weight(1f)) { Text(tr("退出", "退出")) }
             }
         }
     }
@@ -15855,8 +15962,8 @@ private fun OsMissingDialog(show: Boolean, seconds: Int, preview: Boolean, onExi
 }
 
 @Composable
-private fun Disclaimer(back: () -> Unit, captcha: String) {
-    LegalDocumentPage(LegalPage.DISCLAIMER, captcha = captcha, showVerificationCode = true, back = back)
+private fun Disclaimer(back: () -> Unit) {
+    LegalDocumentPage(LegalPage.DISCLAIMER, back = back)
 }
 
 @Composable
@@ -16932,6 +17039,10 @@ internal fun toolbarGlassHighlight(progress: Float = 0f): Highlight {
 
 @Composable
 private fun GlassBackButton(backdrop: LayerBackdrop, collapsedFraction: Float, onClick: () -> Unit) {
+    if (LocalAppInterfaceStyle.current == AppInterfaceStyle.GLASMIO) {
+        GlasmioTopBarBackButton(contentDescription = tr("\u8fd4\u56de", "\u8fd4\u56de"), onClick = onClick)
+        return
+    }
     GlassToolbarIconButton(
         icon = MiuixIcons.Symbol.ChevronBackward,
         description = tr("\u8fd4\u56de", "\u8fd4\u56de"),
@@ -16950,6 +17061,14 @@ private fun GlassRefreshButton(
     enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
+    if (LocalAppInterfaceStyle.current == AppInterfaceStyle.GLASMIO) {
+        GlasmioTopBarRefreshButton(
+            contentDescription = tr("重启作用域应用", "重启作用域应用"),
+            enabled = enabled,
+            onClick = onClick,
+        )
+        return
+    }
     val animationScope = rememberCoroutineScope()
     val drag = remember(animationScope) {
         DampedDragAnimation(

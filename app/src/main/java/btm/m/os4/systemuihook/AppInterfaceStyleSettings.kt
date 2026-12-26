@@ -9,17 +9,21 @@ import io.github.libxposed.service.XposedService
 import org.json.JSONObject
 
 internal enum class AppInterfaceStyle(val id: String, val label: String) {
-    HYPER("hyper", "Hyper"), COLOR("color", "Color");
+    HYPER("hyper", "Hyper"), COLOR("color", "Color"), GLASMIO("glasmio", "Glasmio 液态玻璃");
 
     companion object {
-        fun fromPreference(value: String?) = entries.firstOrNull { it.id == value } ?: HYPER
+        // 新装/未设置过风格时默认启用 Glasmio 液态玻璃，同时在设置中保留随时一键切回 Hyper / Color 的入口
+        fun fromPreference(value: String?) = entries.firstOrNull { it.id == value } ?: GLASMIO
     }
 }
 
 /** App-only style state never enters HookSettings or its serialization. */
 internal object AppInterfaceStyleSettings {
     const val KEY = "app_interface_style"
-    fun load(p: SharedPreferences) = AppInterfaceStyle.fromPreference(p.getString(KEY, null))
+    fun load(p: SharedPreferences): AppInterfaceStyle {
+        val raw = runCatching { p.getString(KEY, null) }.getOrNull()
+        return AppInterfaceStyle.fromPreference(raw)
+    }
     fun save(p: SharedPreferences, service: XposedService?, style: AppInterfaceStyle) {
         write(p, style)
         service?.getRemotePreferences(REMOTE_PREFERENCE_GROUP)?.let { write(it, style) }
@@ -34,6 +38,7 @@ internal object AppInterfaceStyleSettings {
     }
 }
 
+// CompositionLocal 默认保持 HYPER，防止未经过 AppInterfaceTheme 包裹的孤立视图/预览误触发 LocalGlassBackdrop 异常
 internal val LocalAppInterfaceStyle = staticCompositionLocalOf { AppInterfaceStyle.HYPER }
 
 @Composable
@@ -55,19 +60,27 @@ internal fun rememberAppInterfaceStyle(): AppInterfaceStyle {
 @Composable
 internal fun AppInterfaceStylePreference(service: XposedService?) {
     val context = LocalContext.current
+    val displayOrder = remember {
+        listOf(AppInterfaceStyle.GLASMIO, AppInterfaceStyle.HYPER, AppInterfaceStyle.COLOR)
+    }
     OverlayDropdownPreference(
         title = tr("appInterfaceStyle", "界面风格"),
-        items = AppInterfaceStyle.entries.map { tr(it.label, it.label) },
-        selectedIndex = LocalAppInterfaceStyle.current.ordinal,
+        items = displayOrder.map { tr(it.label, it.label) },
+        selectedIndex = displayOrder.indexOf(LocalAppInterfaceStyle.current).coerceAtLeast(0),
         onSelectedIndexChange = { index ->
-            AppInterfaceStyleSettings.save(context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE),
-                service, AppInterfaceStyle.entries[index])
+            val chosen = displayOrder.getOrElse(index) { AppInterfaceStyle.GLASMIO }
+            AppInterfaceStyleSettings.save(
+                context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE),
+                service,
+                chosen,
+            )
         },
     )
 }
 
 internal fun completeAppInterfaceStylePreset(values: JSONObject) {
     val key = AppInterfaceStyleSettings.KEY
+    // 导入缺少风格字段的历史旧预设时保留历史默认 Hyper；包含显式 "glasmio" 的预设正常恢复 Glasmio
     if (!values.has(key)) values.put(key, JSONObject().put("type", "string").put("value", AppInterfaceStyle.HYPER.id))
     else {
         val encoded = values.getJSONObject(key)

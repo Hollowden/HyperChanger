@@ -73,6 +73,7 @@ import top.yukonga.miuix.kmp.glass.glassPanel
 import top.yukonga.miuix.kmp.material.GlassShape
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.MiuixPopupUtils
+import btm.m.os4.systemuihook.glasmio.GlasmioDropdownPreferenceRow
 import kotlin.math.roundToInt
 import androidx.compose.runtime.rememberCoroutineScope
 
@@ -92,6 +93,19 @@ fun GlassDropdownPreference(
     disabledIndices: Set<Int> = emptySet(),
     onSelectedIndexChange: (Int) -> Unit,
 ) {
+    if (LocalAppInterfaceStyle.current == AppInterfaceStyle.GLASMIO) {
+        GlasmioDropdownPreferenceRow(
+            title = title,
+            items = items,
+            selectedIndex = selectedIndex,
+            modifier = modifier,
+            enabled = enabled && items.isNotEmpty(),
+            showValueOnEnd = showValueOnEnd,
+            disabledIndices = disabledIndices,
+            onSelectedIndexChange = onSelectedIndexChange,
+        )
+        return
+    }
     if (LocalAppInterfaceStyle.current == AppInterfaceStyle.COLOR) {
         ColorDropdownPreference(title, items, selectedIndex, modifier, enabled && items.isNotEmpty(),
             showValueOnEnd, disabledIndices, onSelectedIndexChange)

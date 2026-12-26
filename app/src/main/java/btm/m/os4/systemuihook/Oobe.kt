@@ -26,6 +26,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -44,9 +45,8 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -64,6 +64,7 @@ import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 import top.yukonga.miuix.kmp.icon.symbol.Close1
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import btm.m.os4.systemuihook.InterfaceArrowPreference as ArrowPreference
+import btm.m.os4.systemuihook.glasmio.GlasmioOobeAgreementsPage
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -93,18 +94,22 @@ internal fun OobeFlow(
     var page by rememberSaveable { mutableStateOf(OobePage.WELCOME) }
     var completionVisit by remember { mutableIntStateOf(0) }
     var legalPage by remember { mutableStateOf<LegalPage?>(null) }
-    var agreementsAccepted by remember { mutableStateOf(false) }
-    var captchaVerified by remember { mutableStateOf(false) }
-    var showCaptcha by remember { mutableStateOf(false) }
+    var agreementsAccepted by rememberSaveable { mutableStateOf(false) }
     var navigatingForward by remember { mutableStateOf(true) }
     var predictiveHandoffDestination by remember { mutableStateOf<OobeDestination?>(null) }
-    val captcha = remember { (100000..999999).random().toString() }
     val background = if (MiuixTheme.colorScheme.background.luminance() < .5f) Color.Black else MiuixTheme.colorScheme.surface
-    val go: (OobePage) -> Unit = { next ->
+    val go: (OobePage) -> Unit = navigate@{ next ->
+        if (next == OobePage.COMPLETE && !agreementsAccepted) return@navigate
         if (next == OobePage.COMPLETE && page != OobePage.COMPLETE) completionVisit++
         navigatingForward = next.ordinal >= page.ordinal
         predictiveHandoffDestination = null
         page = next
+    }
+    LaunchedEffect(page, agreementsAccepted) {
+        if (page == OobePage.COMPLETE && !agreementsAccepted) {
+            navigatingForward = false
+            page = OobePage.AGREEMENTS
+        }
     }
     val canNavigateBack = page != OobePage.WELCOME || legalPage != null
     val navigateBack: () -> Unit = {
@@ -113,7 +118,7 @@ internal fun OobeFlow(
     }
     val renderDestination: @Composable (OobeDestination) -> Unit = { destination ->
         destination.legalPage?.let { legal ->
-            LegalDocumentPage(legal, captcha) {
+            LegalDocumentPage(legal) {
                 navigatingForward = false
                 predictiveHandoffDestination = null
                 legalPage = null
@@ -123,22 +128,20 @@ internal fun OobeFlow(
             OobePage.PREPARATION -> PreparationPage(serviceConnected, { go(OobePage.WELCOME) }, onLanguageChanged) { go(OobePage.AGREEMENTS) }
             OobePage.AGREEMENTS -> AgreementsPage(
                 accepted = agreementsAccepted,
-                captchaVerified = captchaVerified,
-                captcha = captcha,
-                showCaptcha = showCaptcha,
                 back = { go(OobePage.PREPARATION) },
                 open = {
                     navigatingForward = true
                     predictiveHandoffDestination = null
                     legalPage = it
                 },
-                requestVerification = { showCaptcha = true },
-                dismissVerification = { showCaptcha = false },
-                verificationConfirmed = { captchaVerified = true; showCaptcha = false },
                 toggleAcceptance = { agreementsAccepted = !agreementsAccepted },
-                next = { go(OobePage.COMPLETE) },
+                next = { if (agreementsAccepted) go(OobePage.COMPLETE) },
             )
-            OobePage.COMPLETE -> CompletePage(completionVisit, { go(OobePage.AGREEMENTS) }, onFinished)
+            OobePage.COMPLETE -> CompletePage(
+                completionVisit,
+                { go(OobePage.AGREEMENTS) },
+                { if (agreementsAccepted) onFinished() else go(OobePage.AGREEMENTS) },
+            )
         }
     }
     val currentDestination = OobeDestination(page, legalPage)
@@ -451,17 +454,22 @@ private fun LanguageCard(context: Context, changed: () -> Unit) {
 @Composable
 private fun AgreementsPage(
     accepted: Boolean,
-    captchaVerified: Boolean,
-    captcha: String,
-    showCaptcha: Boolean,
     back: () -> Unit,
     open: (LegalPage) -> Unit,
-    requestVerification: () -> Unit,
-    dismissVerification: () -> Unit,
-    verificationConfirmed: () -> Unit,
     toggleAcceptance: () -> Unit,
     next: () -> Unit,
 ) {
+    // Glasmio 风格使用全新沉浸式液态玻璃协议确认页；其它风格亦已移除动态验证码门槛，勾选即可继续
+    if (LocalAppInterfaceStyle.current == AppInterfaceStyle.GLASMIO) {
+        GlasmioOobeAgreementsPage(
+            accepted = accepted,
+            back = back,
+            open = open,
+            toggleAcceptance = toggleAcceptance,
+            next = next,
+        )
+        return
+    }
     AppPage(
         title = "",
         onBack = back,
@@ -479,30 +487,35 @@ private fun AgreementsPage(
                 }
             }
             item {
-                Card(Modifier.fillMaxWidth(), cornerRadius = 22.5.dp) {
-                    ArrowPreference(
-                        title = tr("输入动态验证码", "输入动态验证码"),
-                        summary = if (captchaVerified) tr("验证完成", "验证完成") else tr("验证后即可勾选协议", "验证后即可勾选协议"),
-                        onClick = requestVerification,
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .toggleable(
+                            value = accepted,
+                            role = Role.Checkbox,
+                            onValueChange = { toggleAcceptance() },
+                        )
+                        .padding(horizontal = 8.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Checkbox(
+                        state = if (accepted) ToggleableState.On else ToggleableState.Off,
+                        onClick = null,
+                        enabled = true,
                     )
-                }
-            }
-            item {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 10.dp), verticalAlignment = Alignment.Top) {
-                    Checkbox(state = if (accepted) ToggleableState.On else ToggleableState.Off, onClick = if (captchaVerified) toggleAcceptance else null, enabled = captchaVerified)
                     Text(
                         tr("我已阅读并同意《用户协议》《免责声明》及《隐私政策》，知晓本模块仅适用于 HyperOS 4，了解在非目标系统运行引发的崩溃与无法开机等风险，自愿承担相应责任。", "我已阅读并同意《用户协议》《免责声明》及《隐私政策》，知晓本模块仅适用于 HyperOS 4，了解在非目标系统运行引发的崩溃与无法开机等风险，自愿承担相应责任。"),
-                        Modifier.padding(start = 12.dp),
+                        Modifier.weight(1f).padding(start = 12.dp),
                         style = MiuixTheme.textStyles.body2,
                         fontSize = 14.7.sp,
                         lineHeight = 21.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = MiuixTheme.colorScheme.onSurface.copy(alpha = if (captchaVerified) 1f else .45f),
+                        color = MiuixTheme.colorScheme.onSurface,
                     )
                 }
             }
         }
-        CaptchaDialog(showCaptcha, captcha, dismissVerification, verificationConfirmed)
     }
 }
 
@@ -512,47 +525,8 @@ private fun OobeSectionTitle(title: String) {
 }
 
 @Composable
-private fun CaptchaDialog(show: Boolean, captcha: String, dismiss: () -> Unit, confirmed: () -> Unit) {
-    var input by remember { mutableStateOf(TextFieldValue("")) }
-    LaunchedEffect(show) { if (show) input = TextFieldValue("") }
-    WindowDialog(
-        show = show,
-        onDismissRequest = dismiss,
-        imeBottomSafetyFraction = .175f,
-    ) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Text(tr("动态验证码", "动态验证码"), style = MiuixTheme.textStyles.title3, fontWeight = FontWeight.Bold)
-            Text(tr("请输入动态验证码以确认你已阅读、理解并同意协议与声明。", "请输入动态验证码以确认你已阅读、理解并同意协议与声明。"), style = MiuixTheme.textStyles.body1)
-            Text(tr("动态验证码可以在协议页获取", "动态验证码可以在协议页获取"), style = MiuixTheme.textStyles.body1)
-            TextField(
-                value = input,
-                onValueChange = { value ->
-                    val digits = value.text.filter(Char::isDigit).take(6)
-                    input = TextFieldValue(digits, TextRange(digits.length))
-                },
-                label = tr("动态验证码", "动态验证码"),
-                useLabelAsPlaceholder = true,
-                singleLine = true,
-                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
-                    imeAction = androidx.compose.ui.text.input.ImeAction.Done,
-                ),
-                cornerRadius = 999.dp,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GlassDialogButton(onClick = confirmed, modifier = Modifier.weight(1f), enabled = input.text == captcha, colors = ButtonDefaults.buttonColorsPrimary()) { Text(tr("确认", "确认")) }
-                GlassDialogButton(onClick = dismiss, modifier = Modifier.weight(1f)) { Text(tr("取消", "取消")) }
-            }
-        }
-    }
-}
-
-@Composable
 internal fun LegalDocumentPage(
     page: LegalPage,
-    captcha: String,
-    showVerificationCode: Boolean = true,
     back: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -563,14 +537,6 @@ internal fun LegalDocumentPage(
     AppPage(title, back) { padding, scroll ->
         AppList(padding, scroll, 28) {
             legalDocumentItems(content)
-            if (showVerificationCode) {
-                item {
-                    LegalReadingCard {
-                        Text(tr("本次验证码：", "本次验证码：") + captcha, color = Color(BRAND_BLUE), style = MiuixTheme.textStyles.title4, fontWeight = FontWeight.Bold)
-                        Text(tr("阅读完成后返回上一页输入此验证码。", "阅读完成后返回上一页输入此验证码。"), color = MiuixTheme.colorScheme.onSurfaceVariantSummary, style = MiuixTheme.textStyles.body2)
-                    }
-                }
-            }
         }
     }
 }
