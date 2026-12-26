@@ -8,10 +8,17 @@ import btm.m.os4.systemuihook.joyose.JoyoseSettingsStore
 import btm.m.os4.systemuihook.privacy.PrivacyGuardPage
 import btm.m.os4.systemuihook.glasmio.GlasmioGroupCard
 import btm.m.os4.systemuihook.glasmio.GlasmioMainBottomBar
+import btm.m.os4.systemuihook.glasmio.GlasmioPageRecordedContent
+import btm.m.os4.systemuihook.glasmio.GlasmioServiceStatusCard
 import btm.m.os4.systemuihook.glasmio.GlasmioShellBackdropHost
 import btm.m.os4.systemuihook.glasmio.GlasmioTopBarBackButton
+import btm.m.os4.systemuihook.glasmio.GlasmioTopBarBackground
+import btm.m.os4.systemuihook.glasmio.GlasmioTopBarIconActionButton
 import btm.m.os4.systemuihook.glasmio.GlasmioTopBarRefreshButton
+import btm.m.os4.systemuihook.glasmio.LocalGlasmioPageBackdrop
+import btm.m.os4.systemuihook.glasmio.rememberGlasmioPageBackdrop
 import io.github.neoruaa.glasmio.core.LocalGlassColors
+import io.github.neoruaa.glasmio.glass.LocalBlurBackdrop
 import btm.m.os4.systemuihook.newnotificationcenter.IosNotificationCenterSettingsStore
 import btm.m.os4.systemuihook.newnotificationcenter.IosNotificationExpansionSettingsStore
 import btm.m.os4.systemuihook.newnotificationcenter.IosNotificationRefractionSettingsStore
@@ -6821,6 +6828,27 @@ private fun ServiceCard(service: XposedService?, monetEnabled: Boolean) {
     }
     val runtimeInfo by produceState<HookFrameworkInfo?>(initialValue = null, service) {
         value = withContext(Dispatchers.IO) { readHookFrameworkInfo(service) }
+    }
+    if (LocalAppInterfaceStyle.current == AppInterfaceStyle.GLASMIO) {
+        val statusTitle = tr(
+            if (online) "framework_connected_title" else "framework_disconnected_title",
+            if (online) "已连接" else "未连接",
+        )
+        val statusSubtitle = if (online) {
+            if (runtimeInfo == null) tr("加载中......", "加载中......") else hookFrameworkSummary(runtimeInfo)
+        } else {
+            "${tr("HyperChanger", "HyperChanger")} $moduleVersion"
+        }
+        val statusVersion = if (online) "${tr("HyperChanger", "HyperChanger")} $moduleVersion" else ""
+        GlasmioServiceStatusCard(
+            online = online,
+            monetEnabled = monetEnabled,
+            title = statusTitle,
+            subtitle = statusSubtitle,
+            versionLine = statusVersion,
+            onClick = { scope.launch { openHookFrameworkManager(context) } },
+        )
+        return
     }
     Card(
         Modifier.fillMaxWidth().aspectRatio(cardRatio),
@@ -16223,7 +16251,9 @@ internal fun AppPage(
     var showRestartScopeDialog by remember { mutableStateOf(false) }
     val scroll = MiuixScrollBehavior()
     val backdrop = rememberLayerBackdrop()
-    val surface = MiuixTheme.colorScheme.surface
+    val isGlasmio = LocalAppInterfaceStyle.current == AppInterfaceStyle.GLASMIO
+    val glasmioPageBackdrop = if (isGlasmio) rememberGlasmioPageBackdrop() else null
+    val surface = if (isGlasmio) LocalGlassColors.current.groupedBackground else MiuixTheme.colorScheme.surface
     val progressiveBackdrop = rememberMiuixLayerBackdrop {
         drawRect(surface)
         drawContent()
@@ -16234,15 +16264,27 @@ internal fun AppPage(
         animationSpec = tween(280, easing = FastOutSlowInEasing),
         label = "topBarMaterialProgress",
     )
-    CompositionLocalProvider(
-        LocalToolbarBackdrop provides backdrop,
-        LocalToolbarCollapsed provides collapsedFraction,
-        LocalDialogBackdrop provides backdrop,
-        LocalMiuixBackdrop provides progressiveBackdrop,
-    ) {
+    val pageProviders = buildList<ProvidedValue<*>> {
+        add(LocalToolbarBackdrop provides backdrop)
+        add(LocalToolbarCollapsed provides collapsedFraction)
+        add(LocalDialogBackdrop provides backdrop)
+        add(LocalMiuixBackdrop provides progressiveBackdrop)
+        if (glasmioPageBackdrop != null) {
+            add(LocalGlasmioPageBackdrop provides glasmioPageBackdrop)
+            add(LocalBlurBackdrop provides glasmioPageBackdrop)
+        }
+    }
+    CompositionLocalProvider(*pageProviders.toTypedArray()) {
     Box(Modifier.fillMaxSize().background(surface)) {
     pageBackground?.let {
-        Box(Modifier.fillMaxSize().layerBackdrop(backdrop).miuixLayerBackdrop(progressiveBackdrop)) { it() }
+        if (glasmioPageBackdrop != null) {
+            GlasmioPageRecordedContent(
+                pageBackdrop = glasmioPageBackdrop,
+                modifier = Modifier.fillMaxSize().layerBackdrop(backdrop).miuixLayerBackdrop(progressiveBackdrop),
+            ) { it() }
+        } else {
+            Box(Modifier.fillMaxSize().layerBackdrop(backdrop).miuixLayerBackdrop(progressiveBackdrop)) { it() }
+        }
     }
     Scaffold(
         modifier = Modifier.blur(coveredBlur),
@@ -16329,10 +16371,19 @@ internal fun AppPage(
         }
     ) { padding ->
         val contentModifier = Modifier.fillMaxSize().layerBackdrop(backdrop)
-        Box(
-            if (pageBackground == null) contentModifier.miuixLayerBackdrop(progressiveBackdrop) else contentModifier
-        ) {
-            content(padding, scroll)
+        if (glasmioPageBackdrop != null && pageBackground == null) {
+            GlasmioPageRecordedContent(
+                pageBackdrop = glasmioPageBackdrop,
+                modifier = contentModifier,
+            ) {
+                content(padding, scroll)
+            }
+        } else {
+            Box(
+                if (pageBackground == null) contentModifier.miuixLayerBackdrop(progressiveBackdrop) else contentModifier
+            ) {
+                content(padding, scroll)
+            }
         }
         RestartScopeDialog(
             show = showRestartScopeDialog,
@@ -16763,6 +16814,15 @@ private fun GlassToolbarIconButton(
     iconTranslationX: Dp = 0.dp,
     onClick: () -> Unit,
 ) {
+    if (LocalAppInterfaceStyle.current == AppInterfaceStyle.GLASMIO) {
+        GlasmioTopBarIconActionButton(
+            painter = painter,
+            contentDescription = description,
+            onClick = onClick,
+            modifier = Modifier.padding(containerPadding),
+        )
+        return
+    }
     val animationScope = rememberCoroutineScope()
     val drag = remember(animationScope) {
         DampedDragAnimation(
@@ -16914,7 +16974,18 @@ private fun ProgressiveTopBarMaterial(
             baseMaterialHeight
         }
         val background = subcompose("progressive-top-bar-background") {
-            if (legacyBackdrop != null) {
+            val glasmioBackdrop = if (LocalAppInterfaceStyle.current == AppInterfaceStyle.GLASMIO) {
+                LocalGlasmioPageBackdrop.current
+            } else {
+                null
+            }
+            if (glasmioBackdrop != null) {
+                GlasmioTopBarBackground(
+                    backdrop = glasmioBackdrop,
+                    progress = collapsedFraction,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else if (legacyBackdrop != null) {
                 LegacyProgressiveTopBarBackground(
                     backdrop = legacyBackdrop,
                     progress = collapsedFraction,

@@ -79,6 +79,9 @@ import top.yukonga.miuix.kmp.material.GlassShape
 import top.yukonga.miuix.kmp.theme.LocalDismissState
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.MiuixPopupUtils.Companion.DialogLayout
+import btm.m.os4.systemuihook.glasmio.glasmioDialogSurface
+import btm.m.os4.systemuihook.glasmio.rememberGlasmioDialogShape
+import io.github.neoruaa.glasmio.core.LocalGlassColors
 
 /**
  * MIUIX dialog rendered in the current Compose tree.
@@ -210,7 +213,8 @@ fun WindowDialog(
             WindowInsets.captionBar.asPaddingValues().calculateTopPadding(),
             WindowInsets.displayCutout.asPaddingValues().calculateTopPadding(),
         )
-        val dialogShape = RoundedCornerShape(40.dp)
+        val isGlasmioStyle = LocalAppInterfaceStyle.current == AppInterfaceStyle.GLASMIO
+        val dialogShape = if (isGlasmioStyle) rememberGlasmioDialogShape(34.dp) else RoundedCornerShape(40.dp)
         val contentAlignment = if (isLargeScreen) Alignment.Center else Alignment.BottomCenter
         val imeBottomSafetyOffsetPx = if (imeInsets.getBottom(density) > 0) {
             with(density) {
@@ -221,7 +225,9 @@ fun WindowDialog(
         }
         val hyperOsGlass = isHyperOsGlassEnabled()
         val miuixBackdrop = LocalMiuixBackdrop.current
-        val dialogSurfaceModifier = if (hyperOsGlass) {
+        val dialogSurfaceModifier = if (isGlasmioStyle) {
+            Modifier.glasmioDialogSurface(shape = dialogShape)
+        } else if (hyperOsGlass) {
             val glassShape = remember { GlassShape(40.dp) }
             val fallbackColor = GlassDialogDefaults.containerColor()
             Modifier.glassPanel(
@@ -313,6 +319,12 @@ fun WindowDialog(
                 .padding(top = topInset, bottom = outsideMargin.height),
         ) {
             Column(modifier = contentModifier.align(contentAlignment)) {
+                val resolvedTitleColor = if (isGlasmioStyle && titleColor == DialogDefaults.titleColor()) {
+                    LocalGlassColors.current.content
+                } else titleColor
+                val resolvedSummaryColor = if (isGlasmioStyle && summaryColor == DialogDefaults.summaryColor()) {
+                    LocalGlassColors.current.secondaryContent
+                } else summaryColor
                 title?.let {
                     Text(
                         modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
@@ -320,7 +332,7 @@ fun WindowDialog(
                         fontSize = MiuixTheme.textStyles.title4.fontSize,
                         fontWeight = FontWeight.Medium,
                         textAlign = titleTextAlign,
-                        color = titleColor,
+                        color = resolvedTitleColor,
                     )
                 }
                 summary?.let {
@@ -329,7 +341,7 @@ fun WindowDialog(
                         text = it,
                         fontSize = MiuixTheme.textStyles.body1.fontSize,
                         textAlign = summaryTextAlign,
-                        color = summaryColor,
+                        color = resolvedSummaryColor,
                     )
                 }
                 CompositionLocalProvider(LocalDismissState provides requestDismiss) { content() }

@@ -71,6 +71,10 @@ import top.yukonga.miuix.kmp.material.GlassShape
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import btm.m.os4.systemuihook.glasmio.GlasmioSearchCloseCircleButton
+import btm.m.os4.systemuihook.glasmio.glasmioSearchGlassSurface
+import com.kyant.capsule.ContinuousRoundedRectangle
+import io.github.neoruaa.glasmio.core.LocalGlassColors
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -234,7 +238,10 @@ internal fun HomeSearchOverlay(
         Text(searchTitle,
             modifier = Modifier.offset(y = topInset + 12.dp).fillMaxWidth().height(40.dp)
                 .searchContentMotion(contentAlpha).wrapContentSize(Alignment.Center),
-            style = MiuixTheme.textStyles.title3, color = MiuixTheme.colorScheme.onSurface,
+            style = MiuixTheme.textStyles.title3,
+            color = if (LocalAppInterfaceStyle.current == AppInterfaceStyle.GLASMIO) {
+                LocalGlassColors.current.content
+            } else MiuixTheme.colorScheme.onSurface,
         )
         NavigationAppSearchField(
             query = query, onQueryChange = onQueryChange,
@@ -250,17 +257,30 @@ internal fun HomeSearchOverlay(
         // Render it last so both its background and icon stay above every card.
         val buttonMotion = searchPhase(progress, 0f, 1f)
         val transitionBlur = sin(PI.toFloat() * progress).coerceAtLeast(0f)
-        SearchRoundButton(
-            backdrop = foregroundBackdrop, size = buttonSize, primary = primaryButton, navigationStyle = navigationStyle,
-            closeProgress = searchPhase(progress, .15f, .85f),
-            motionAlpha = 1f - .25f * transitionBlur,
-            motionBlur = (transitionBlur * 4f).dp,
-            modifier = Modifier.offset(
-                sourceLeft + (targetLeft - sourceLeft) * buttonMotion,
-                sourceTop + (targetTop - sourceTop) * buttonMotion,
-            ),
-            enabled = interactionEnabled && expanded, onClick = onDismiss,
+        val circleModifier = Modifier.offset(
+            sourceLeft + (targetLeft - sourceLeft) * buttonMotion,
+            sourceTop + (targetTop - sourceTop) * buttonMotion,
         )
+        if (LocalAppInterfaceStyle.current == AppInterfaceStyle.GLASMIO) {
+            GlasmioSearchCloseCircleButton(
+                size = buttonSize,
+                closeProgress = searchPhase(progress, .15f, .85f),
+                enabled = interactionEnabled && expanded,
+                openDescription = tr("category_search_open", "搜索设置"),
+                closeDescription = tr("category_search_close", "关闭搜索"),
+                onClick = onDismiss,
+                modifier = circleModifier.graphicsLayer { alpha = 1f - .25f * transitionBlur },
+            )
+        } else {
+            SearchRoundButton(
+                backdrop = foregroundBackdrop, size = buttonSize, primary = primaryButton, navigationStyle = navigationStyle,
+                closeProgress = searchPhase(progress, .15f, .85f),
+                motionAlpha = 1f - .25f * transitionBlur,
+                motionBlur = (transitionBlur * 4f).dp,
+                modifier = circleModifier,
+                enabled = interactionEnabled && expanded, onClick = onDismiss,
+            )
+        }
     }
 }
 
@@ -430,6 +450,9 @@ internal fun SearchRoundButton(
 
 @Composable
 private fun Modifier.searchGlass(backdrop: Backdrop, shape: Shape, tint: Color, colorStyle: Boolean, highlightAlpha: Float = if (colorStyle) .78f else .25f): Modifier {
+    if (LocalAppInterfaceStyle.current == AppInterfaceStyle.GLASMIO) {
+        return glasmioSearchGlassSurface(shape = shape)
+    }
     if (isHyperOsGlassEnabled()) {
         val miuixBackdrop = LocalMiuixBackdrop.current
         val glassShape = remember(shape) {
@@ -461,7 +484,18 @@ private fun Modifier.searchGlass(backdrop: Backdrop, shape: Shape, tint: Color, 
 
 @Composable
 private fun SearchGlassCard(backdrop: Backdrop, colorStyle: Boolean, content: @Composable ColumnScope.() -> Unit) {
-    val shape = RoundedCornerShape(22.5.dp)
+    val isGlasmio = LocalAppInterfaceStyle.current == AppInterfaceStyle.GLASMIO
+    val shape = if (isGlasmio) remember { ContinuousRoundedRectangle(26.dp) } else RoundedCornerShape(22.5.dp)
+    if (isGlasmio) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .glasmioSearchGlassSurface(shape = shape)
+                .clip(shape),
+            content = content,
+        )
+        return
+    }
     val scope = rememberCoroutineScope()
     val highlight = remember(scope) { InteractiveHighlight(scope) { size, offset ->
         Offset(offset.x.coerceIn(0f, size.width), offset.y.coerceIn(0f, size.height))

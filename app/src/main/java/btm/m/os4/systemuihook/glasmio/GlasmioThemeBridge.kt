@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import io.github.neoruaa.glasmio.core.DefaultGlassDiffusion
@@ -19,7 +20,14 @@ import io.github.neoruaa.glasmio.glass.GlasmioBackdropHost
 import io.github.neoruaa.glasmio.glass.GlasmioBackdropProvider
 import io.github.neoruaa.glasmio.glass.LocalBlurBackdrop
 import io.github.neoruaa.glasmio.glass.LocalGlassBackdrop
+import io.github.neoruaa.glasmio.glass.render.Backdrop
 import io.github.neoruaa.glasmio.glass.render.backdrops.LayerBackdrop
+
+/**
+ * 当前 AppPage 专属的真实页面内容 Backdrop（由 AppPage 的滚动内容层录制），
+ * 仅限同页面浮层（顶部渐进模糊栏、顶栏返回/刷新/动作圆钮）安全消费，绝不可传回被采样内容层内部。
+ */
+internal val LocalGlasmioPageBackdrop = staticCompositionLocalOf<Backdrop?> { null }
 
 /**
  * 将宿主深浅色、强调色与弥散度无损桥接到 GlasmioTheme，
@@ -73,7 +81,7 @@ internal fun GlasmioAppThemeWrapper(
  * 隔离主页面内容层（sampledContent）与悬浮液态玻璃覆盖层（overlayContent，如底部导航栏）：
  * - 在 sampledContent 内部通过公开 API GlasmioBackdropProvider 恢复外层安全纯色 Backdrop，
  *   彻底避免使用 @RestrictTo 内部 API，并从签名层面阻断将 shellBackdrop 传回被采样控件；
- * - 单独保留 LocalBlurBackdrop = shellBackdrop 供独立 Popup 窗口中的级联菜单跨窗采样真实页面内容。
+ * - 单独保留 LocalBlurBackdrop = shellBackdrop 供独立 Popup 窗口中的级联菜单与浮层弹窗跨窗采样真实页面内容。
  */
 @Composable
 internal fun GlasmioShellBackdropHost(

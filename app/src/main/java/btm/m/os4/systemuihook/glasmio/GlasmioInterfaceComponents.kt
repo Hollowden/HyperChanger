@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -27,8 +28,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -36,6 +41,7 @@ import io.github.neoruaa.glasmio.core.IosTypography
 import io.github.neoruaa.glasmio.core.LocalGlassColors
 import io.github.neoruaa.glasmio.glass.GlassEmphasis
 import io.github.neoruaa.glasmio.glass.LocalBlurBackdrop
+import io.github.neoruaa.glasmio.glass.LocalGlassBackdrop
 import io.github.neoruaa.glasmio.icons.SfIcon
 import io.github.neoruaa.glasmio.icons.SfSymbol
 import io.github.neoruaa.glasmio.preference.GlasmioPreferenceEntry
@@ -72,7 +78,11 @@ internal fun GlasmioGroupCard(
     }
 }
 
-/** Glasmio 开关偏好项：使用原生 63×28dp 弹性液态透镜 GlasmioSwitch，完整保留 endActions 与整行点击切换。 */
+/**
+ * Glasmio 开关偏好项：
+ * - 使用原生 63×28dp 弹性液态透镜 GlasmioSwitch，完整保留 endActions 与整行点击切换；
+ * - 对整行补充 ToggleableState/Role.Switch 语义，并对内部 GlasmioSwitch 隐藏重复无障碍节点，消除 TalkBack 双焦点（O7）。
+ */
 @Composable
 internal fun GlasmioSwitchPreferenceRow(
     checked: Boolean,
@@ -106,12 +116,16 @@ internal fun GlasmioSwitchPreferenceRow(
                         checked = checked,
                         onCheckedChange = onCheckedChange,
                         enabled = enabled,
-                        modifier = Modifier.semantics { contentDescription = title },
+                        modifier = Modifier.clearAndSetSemantics {},
                     )
                 }
             },
             onClick = { onCheckedChange(!checked) },
             isEnabled = enabled,
+            modifier = Modifier.semantics {
+                role = Role.Switch
+                toggleableState = ToggleableState(checked)
+            },
         )
         if (bottomAction != null) {
             Box(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 12.dp)) {
@@ -346,28 +360,36 @@ internal fun GlasmioDropdownPreferenceRow(
     }
 }
 
-/** 顶部液态玻璃圆形返回按钮（GlasmioIconButton）。 */
+/** 顶部液态玻璃圆形返回按钮（42.dp 视觉 + 48.dp 最小无障碍触控热区，优先采样页面真实 Backdrop）。 */
 @Composable
 internal fun GlasmioTopBarBackButton(
     contentDescription: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    GlasmioIconButton(
-        onClick = onClick,
-        modifier = modifier.padding(start = 10.dp),
-        size = 42.dp,
+    val pageBackdrop = LocalGlasmioPageBackdrop.current ?: LocalGlassBackdrop.current
+    Box(
+        modifier = modifier
+            .padding(start = 6.dp)
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        SfIcon(
-            symbol = SfSymbol.ChevronBack,
-            contentDescription = contentDescription,
-            size = 19.dp,
-            tint = LocalGlassColors.current.content,
-        )
+        GlasmioIconButton(
+            onClick = onClick,
+            backdrop = pageBackdrop,
+            size = 42.dp,
+        ) {
+            SfIcon(
+                symbol = SfSymbol.ChevronBack,
+                contentDescription = contentDescription,
+                size = 19.dp,
+                tint = LocalGlassColors.current.content,
+            )
+        }
     }
 }
 
-/** 顶部液态玻璃圆形重启/刷新按钮（GlasmioIconButton）。 */
+/** 顶部液态玻璃圆形重启/刷新按钮（42.dp 视觉 + 48.dp 最小无障碍触控热区，优先采样页面真实 Backdrop）。 */
 @Composable
 internal fun GlasmioTopBarRefreshButton(
     contentDescription: String,
@@ -375,18 +397,26 @@ internal fun GlasmioTopBarRefreshButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    GlasmioIconButton(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = modifier.padding(end = 10.dp),
-        size = 42.dp,
+    val pageBackdrop = LocalGlasmioPageBackdrop.current ?: LocalGlassBackdrop.current
+    Box(
+        modifier = modifier
+            .padding(end = 6.dp)
+            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        SfIcon(
-            symbol = SfSymbol.ArrowClockwise,
-            contentDescription = contentDescription,
-            size = 19.dp,
-            tint = LocalGlassColors.current.content,
-        )
+        GlasmioIconButton(
+            onClick = onClick,
+            enabled = enabled,
+            backdrop = pageBackdrop,
+            size = 42.dp,
+        ) {
+            SfIcon(
+                symbol = SfSymbol.ArrowClockwise,
+                contentDescription = contentDescription,
+                size = 19.dp,
+                tint = LocalGlassColors.current.content,
+            )
+        }
     }
 }
 

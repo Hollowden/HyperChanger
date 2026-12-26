@@ -18,6 +18,8 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
+import com.kyant.capsule.ContinuousRoundedRectangle
+import io.github.neoruaa.glasmio.core.LocalGlassColors
 import top.yukonga.miuix.kmp.basic.Card as MiuixCard
 import top.yukonga.miuix.kmp.basic.CardColors
 import top.yukonga.miuix.kmp.basic.CardDefaults
@@ -36,6 +38,7 @@ internal class SeamlessCardGeometry {
 internal val LocalSeamlessCard = staticCompositionLocalOf<SeamlessCardGeometry?> { null }
 
 private val ColorCardCornerRadius = 22.5.dp
+private val GlasmioCardCornerRadius = 26.dp
 
 /** Forward the original card behavior while making its actual clip available to row snapshots. */
 @Composable
@@ -52,16 +55,45 @@ internal fun SeamlessCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val geometry = remember { SeamlessCardGeometry() }
-    val effectiveCornerRadius = if (LocalAppInterfaceStyle.current == AppInterfaceStyle.COLOR) {
-        ColorCardCornerRadius
-    } else cornerRadius
+    val interfaceStyle = LocalAppInterfaceStyle.current
+    val effectiveCornerRadius = when (interfaceStyle) {
+        AppInterfaceStyle.COLOR -> ColorCardCornerRadius
+        AppInterfaceStyle.GLASMIO -> if (cornerRadius == CardDefaults.CornerRadius || cornerRadius == ColorCardCornerRadius) {
+            GlasmioCardCornerRadius
+        } else cornerRadius
+        else -> cornerRadius
+    }
+    val defaultCardBg = CardDefaults.defaultColors().color
+    val effectiveBgColor = if (interfaceStyle == AppInterfaceStyle.GLASMIO && colors.color == defaultCardBg) {
+        LocalGlassColors.current.elevatedBackground
+    } else colors.color
     geometry.radius = with(LocalDensity.current) { effectiveCornerRadius.toPx() }
     geometry.bottomPaddingPx = with(LocalDensity.current) { insideMargin.calculateBottomPadding().toPx() }
-    geometry.color = colors.color
+    geometry.color = effectiveBgColor
     geometry.squircle = isSquircleEnabled()
     CompositionLocalProvider(LocalSeamlessCard provides geometry) {
         val tracked = modifier.onGloballyPositioned { geometry.coordinates = it }
-        if (LocalAppInterfaceStyle.current == AppInterfaceStyle.COLOR) {
+        if (interfaceStyle == AppInterfaceStyle.GLASMIO) {
+            val shape = remember(effectiveCornerRadius) { ContinuousRoundedRectangle(effectiveCornerRadius) }
+            Column(
+                tracked
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .background(effectiveBgColor)
+                    .then(
+                        if (onClick != null || onLongPress != null) {
+                            Modifier.combinedClickable(
+                                onClick = { onClick?.invoke() },
+                                onLongClick = onLongPress,
+                            )
+                        } else Modifier,
+                    )
+                    .padding(insideMargin),
+                content = content,
+            )
+            return@CompositionLocalProvider
+        }
+        if (interfaceStyle == AppInterfaceStyle.COLOR) {
             val shape = com.itos.coui.shape.CouiShape(ColorCardCornerRadius, 3f)
             Column(tracked.fillMaxWidth().clip(shape).background(colors.color)
                 .then(if (onClick != null || onLongPress != null) Modifier.combinedClickable(
