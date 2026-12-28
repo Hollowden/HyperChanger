@@ -321,8 +321,12 @@ internal class GlasmioLiquidMorphMotion {
             width.target(destination.width(), EjectSpring)
             height.target(destination.height(), EjectSpring)
             incomingScale.target(1f, EjectSpring)
-            radiusX.target(destination.width(), EjectSpring)
-            radiusY.target(destination.width(), EjectSpring)
+            // Drive the corner radius toward the real destination radius from the first frame.
+            // Targeting the full width here made the card become a pill or circle before its
+            // bounds had expanded, then CorrectionDelay retargeted it 70 ms later and caused
+            // the visible radius flash reported during detail-panel transitions.
+            radiusX.target(destinationRadius, EjectSpring)
+            radiusY.target(destinationRadius, EjectSpring)
             kick.target(kickAmount(-80f), KickSpring)
             sourceKick.target(0f, KickSpring)
             sourceContent.target(0f, EjectSpring)
@@ -422,8 +426,6 @@ internal class GlasmioLiquidMorphMotion {
         }
         if (!correctionApplied && elapsed + 1e-6f >= CorrectionDelay) {
             correctionApplied = true
-            radiusX.target(destinationRadius, CorrectionSpring)
-            radiusY.target(destinationRadius, CorrectionSpring)
             kick.target(0f, KickSpring)
         }
     }
@@ -523,7 +525,6 @@ internal class GlasmioLiquidMorphMotion {
         const val AbsorbSmoothingReleaseDelay = 0.1f * GeometrySpeed
         val CollapseSpring = GlasmioLiquidSpringSpec(1f, 0.3f * GeometrySpeed)
         val EjectSpring = GlasmioLiquidSpringSpec(0.75f, 0.5f * GeometrySpeed)
-        val CorrectionSpring = EjectSpring
         val KickSpring = GlasmioLiquidSpringSpec(1f, 0.2f * GeometrySpeed)
         val BlurInSpring = GlasmioLiquidSpringSpec(1f, 0.3f * GeometrySpeed)
         val BlurOutSpring = GlasmioLiquidSpringSpec(0.8f, 0.45f * GeometrySpeed)

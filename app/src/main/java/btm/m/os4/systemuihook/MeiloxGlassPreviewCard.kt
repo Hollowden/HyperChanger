@@ -64,12 +64,17 @@ internal fun MeiloxGlassPreviewSection(
     val service by HookApplication.service.collectAsStateWithLifecycle()
     val prefs = remember(context) { context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE) }
     var diffusion by remember(prefs) { mutableFloatStateOf(readMeiloxGlassDiffusion(prefs)) }
+    var tuning by remember(prefs) { mutableStateOf(readMeiloxGlassTuning(prefs)) }
     var darkPreview by rememberSaveable { mutableStateOf(true) }
 
     DisposableEffect(prefs) {
         val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
             if (key == null || key == KEY_MEILOX_GLASS_DIFFUSION) {
                 diffusion = readMeiloxGlassDiffusion(prefs)
+            }
+            if (key == null || key == KEY_MEILOX_REFRACTION_SCALE || key == KEY_MEILOX_BORDER_OPACITY ||
+                key == KEY_MEILOX_BOTTOM_SHADE) {
+                tuning = readMeiloxGlassTuning(prefs)
             }
         }
         prefs.registerOnSharedPreferenceChangeListener(listener)
@@ -83,6 +88,12 @@ internal fun MeiloxGlassPreviewSection(
         } else clamped
         diffusion = finalVal
         writeMeiloxGlassDiffusion(context, service, finalVal)
+        onDiffusionChanged()
+    }
+
+    fun applyTuning(next: MeiloxGlassTuning) {
+        tuning = next.normalized()
+        writeMeiloxGlassTuning(context, service, tuning)
         onDiffusionChanged()
     }
 
@@ -128,11 +139,11 @@ internal fun MeiloxGlassPreviewSection(
         AndroidView(
             factory = { ctx ->
                 MeiloxLivePreviewView(ctx).apply {
-                    updateParams(diffusion, darkPreview)
+                    updateParams(diffusion, darkPreview, tuning)
                 }
             },
             update = { view ->
-                view.updateParams(diffusion, darkPreview)
+                view.updateParams(diffusion, darkPreview, tuning)
             },
             modifier = Modifier
                 .fillMaxWidth()
@@ -189,6 +200,43 @@ internal fun MeiloxGlassPreviewSection(
         )
 
         Text(
+            text = "折射强度 ${(tuning.refractionScale * 100f).roundToInt()}%",
+            style = MiuixTheme.textStyles.footnote1,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+        )
+        Slider(
+            value = tuning.refractionScale,
+            onValueChange = { applyTuning(tuning.copy(refractionScale = it)) },
+            valueRange = 0.5f..1.2f,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+        )
+        Text(
+            text = "边框高光 ${(tuning.borderOpacity * 100f).roundToInt()}%",
+            style = MiuixTheme.textStyles.footnote1,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+        )
+        Slider(
+            value = tuning.borderOpacity,
+            onValueChange = { applyTuning(tuning.copy(borderOpacity = it)) },
+            valueRange = 0f..1.5f,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+        )
+        Text(
+            text = "底部压暗 ${(tuning.bottomShade * 100f).roundToInt()}%",
+            style = MiuixTheme.textStyles.footnote1,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+        )
+        Slider(
+            value = tuning.bottomShade,
+            onValueChange = { applyTuning(tuning.copy(bottomShade = it)) },
+            valueRange = 0f..1.5f,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+        )
+
+        Text(
             text = "可上下滑动预览卡观察边缘双射线折射与弥散变化；在下方「各位置的液态玻璃样式」中选择「MeiloX 液态玻璃」即可实时应用，与原版控制中心玻璃完全共存。",
             style = MiuixTheme.textStyles.footnote2,
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
@@ -207,6 +255,9 @@ uniform float radius;
 uniform float density;
 uniform float isDark;
 uniform float diffusion;
+uniform float refractionScale;
+uniform float borderOpacity;
+uniform float bottomShade;
 $MEILOX_AIR_OPTICS_FUNCTIONS_AGSL
 
 half4 sampleMain(float2 pt) {
@@ -246,7 +297,7 @@ half4 main(float2 coord) {
 
     float3 original = float3(sampleRaw(coord).rgb);
 
-    float innerDisp = meiloxDisplacement(sd, 1.0 / max(innerH, 0.001), innerAmt);
+    float innerDisp = meiloxDisplacement(sd, 1.0 / max(innerH, 0.001), innerAmt * refractionScale);
     float2 innerPt = coord + normal * innerDisp;
     float innerMainWeight = meiloxMainBlurMix(sd + innerDisp, minExtentDp, safeDensity);
     float3 innerColor = mix(float3(sampleRaw(innerPt).rgb), float3(sampleMain(innerPt).rgb), innerMainWeight);
@@ -258,7 +309,7 @@ half4 main(float2 coord) {
     float outerWeight = meiloxRefractionWeight(sd, -safeDensity, 0.0, 0.6);
     float3 outerColor = innerColor;
     if (outerWeight > 0.001) {
-        float outerDisp = meiloxDisplacement(sd, 1.0 / max(outerH, 0.001), outerAmt);
+        float outerDisp = meiloxDisplacement(sd, 1.0 / max(outerH, 0.001), outerAmt * refractionScale);
         outerColor = float3(sampleMain(coord + normal * outerDisp).rgb);
     }
 
@@ -267,10 +318,10 @@ half4 main(float2 coord) {
         shiftedSd = meiloxBoundaryField(center - float2(0.0, 8.0 * safeDensity), halfSize, radius).z;
     }
 
-    float4 glassRgba = meiloxEvaluateAirGlass(
+    float4 glassRgba = meiloxEvaluateAirGlassTuned(
         innerColor, fillColor, outerColor, original, shadowResult, outerWeight,
         sd, shiftedSd, normal, minExtentDp, safeDensity,
-        isDark, diffusion, 1.0, 0.0
+        isDark, diffusion, 1.0, 0.0, borderOpacity, bottomShade
     );
     return half4(glassRgba);
 }
@@ -315,12 +366,13 @@ private class MeiloxLivePreviewView(context: Context) : View(context) {
     private var builtDark = true
 
     private var diffusion = DEFAULT_MEILOX_GLASS_DIFFUSION
+    private var tuning = MeiloxGlassTuning()
     private var isDark = true
     private var scrollOffsetPx = 0f
     private var maxScrollPx = 0f
     private var lastTouchY = 0f
 
-    fun updateParams(nextDiffusion: Float, nextDark: Boolean) {
+    fun updateParams(nextDiffusion: Float, nextDark: Boolean, nextTuning: MeiloxGlassTuning = MeiloxGlassTuning()) {
         var changed = false
         if (diffusion != nextDiffusion) {
             diffusion = nextDiffusion
@@ -328,6 +380,11 @@ private class MeiloxLivePreviewView(context: Context) : View(context) {
         }
         if (isDark != nextDark) {
             isDark = nextDark
+            changed = true
+        }
+        val normalizedTuning = nextTuning.normalized()
+        if (tuning != normalizedTuning) {
+            tuning = normalizedTuning
             changed = true
         }
         if (changed) invalidate()
@@ -599,6 +656,9 @@ private class MeiloxLivePreviewView(context: Context) : View(context) {
             s.setFloatUniform("density", density)
             s.setFloatUniform("isDark", if (isDark) 1f else 0f)
             s.setFloatUniform("diffusion", diffusion)
+            s.setFloatUniform("refractionScale", tuning.refractionScale)
+            s.setFloatUniform("borderOpacity", tuning.borderOpacity)
+            s.setFloatUniform("bottomShade", tuning.bottomShade)
 
             glassPaint.shader = s
             val pad = 40f * density

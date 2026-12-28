@@ -870,7 +870,11 @@ internal class ControlCenterFocusModeHook(private val module: XposedModule) {
                     outline.setRoundRect(0, 0, view.width, view.height, cornerRadiusPx)
                 }
             }
-            attachGlasmioPressFeedback(this, cornerRadiusPx, pressScale = 1.035f)
+            attachGlasmioPressFeedback(
+                this,
+                cornerRadiusPx,
+                pressScale = GlasmioNativeMaterialProfile.PRESS_SCALE,
+            )
             setOnClickListener { onClick() }
         }
 

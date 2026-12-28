@@ -57,6 +57,8 @@ internal class ControlCenterTileLayoutHook(
     private val mediaLayoutSizes = WeakHashMap<View, Pair<Int, Int>>()
     private val mediaInstalled = Collections.newSetFromMap(WeakHashMap<Class<*>, Boolean>())
     private val distributorInstalled = Collections.newSetFromMap(WeakHashMap<Class<*>, Boolean>())
+    private val recyclerDiscoveryInstalled = Collections.newSetFromMap(WeakHashMap<Class<*>, Boolean>())
+    private val mainPanelRecyclerLifecycleInstalled = Collections.newSetFromMap(WeakHashMap<Class<*>, Boolean>())
     private val childLayouts = mutableSetOf<Method>()
     private val handler by lazy { Handler(Looper.getMainLooper()) }
     private var preferenceListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
@@ -68,8 +70,36 @@ internal class ControlCenterTileLayoutHook(
     private var styleControllerRef: WeakReference<Any>? = null
     private var qsControllerRef: WeakReference<Any>? = null
     private val cardSelections = WeakHashMap<Any, List<String>>()
+    private var blockDiagnosticLogged = false
+    private var blockMappingDiagnosticLogged = false
 
     private fun isSupportedStyle(style: String?): Boolean = style == "VERTICAL" || style == "HORIZONTAL"
+
+    /** HyperOS 4.0.4 may shrink MainPanelAdapter to miui.systemui.controlcenter.panel.main.f. */
+    private fun isAdapterClass(clazz: Class<*>): Boolean {
+        if (clazz.name == ADAPTER) return true
+        // Some SystemUI/plugin classes expose methods whose signatures reference
+        // optional QS plugin types. ART resolves those signatures while
+        // getDeclaredMethods() runs and can throw NoClassDefFoundError when the
+        // optional type is absent. Class discovery must treat that class as an
+        // unsupported candidate instead of letting the error escape into
+        // SystemUI's main thread.
+        val methods = generateSequence(clazz as Class<*>?) { it.superclass }
+            .flatMap { type ->
+                runCatching { type.declaredMethods.asSequence() }
+                    .getOrElse { emptySequence() }
+            }
+        val fields = generateSequence(clazz as Class<*>?) { it.superclass }
+            .flatMap { type ->
+                runCatching { type.declaredFields.asSequence() }
+                    .getOrElse { emptySequence() }
+            }
+        return methods.any { it.name == "onFrameCallback" && it.parameterCount == 0 } &&
+            methods.any { it.name == "onAttachedToRecyclerView" && it.parameterCount == 1 } &&
+            methods.any { it.name == "getItemViewType" && it.parameterCount == 1 } &&
+            fields.any { it.name == "contentMap" } &&
+            fields.any { it.name == "layoutManager" }
+    }
 
     private fun isRightPanel(adapter: Any?): Boolean = (field(adapter, "isRightPanel") as? Boolean) != false
 
@@ -101,13 +131,34 @@ internal class ControlCenterTileLayoutHook(
         )
 
     fun install(loader: ClassLoader, p: SharedPreferences) {
-        if (!p.getBoolean(KEY_CC_TILE_LAYOUT_ENABLED, false)) return
-        runCatching { loader.loadClass(ADAPTER) }.getOrNull()?.let { onClassLoaded(it, p) }
+        val enabled = p.getBoolean(KEY_CC_TILE_LAYOUT_ENABLED, false)
+        HookModuleLogger.log(module, ModuleLog.INFO, "HyperChanger",
+            "cc layout install enabled=$enabled prefKeys=${p.all.keys.filter { it.contains("control_center_tile") }.sorted()}")
+        if (!enabled) return
+        installRecyclerViewDiscovery(loader, p)
+        runCatching { loader.loadClass(ADAPTER) }.onFailure {
+            HookModuleLogger.log(module, ModuleLog.WARN, "HyperChanger", "cc layout adapter unavailable: $ADAPTER", it)
+        }.getOrNull()?.let { onClassLoaded(it, p) }
     }
 
     @Synchronized
     fun onClassLoaded(clazz: Class<*>, p: SharedPreferences) {
-        if (clazz.name != ADAPTER || !p.getBoolean(KEY_CC_TILE_LAYOUT_ENABLED, false) || !scheduled.add(clazz)) return
+        val enabled = p.getBoolean(KEY_CC_TILE_LAYOUT_ENABLED, false)
+        if (clazz.name == "androidx.recyclerview.widget.RecyclerView") {
+            installRecyclerViewDiscovery(clazz.classLoader ?: return, p, clazz)
+        }
+        if (clazz.name == "miui.systemui.controlcenter.widget.MainPanelRecyclerView") {
+            // MainPanelAdapter is often defined before unified ClassLoader discovery is installed.
+            // MainPanelRecyclerView is loaded from the same plugin loader and is a reliable anchor
+            // for recovering that already-defined outer class.
+            installMainPanelRecyclerLifecycle(clazz, p)
+            runCatching { clazz.classLoader?.loadClass(ADAPTER) }.getOrNull()?.let { adapterClass ->
+                HookModuleLogger.log(module, ModuleLog.INFO, "HyperChanger",
+                    "cc layout recovered adapter from MainPanelRecyclerView loader=${adapterClass.name}")
+                onClassLoaded(adapterClass, p)
+            }
+        }
+        if (!isAdapterClass(clazz) || !enabled || !scheduled.add(clazz)) return
         // Do not enumerate target methods from a ClassLoader.loadClass callback (ART crash audit).
         handler.post {
             runCatching { installAdapter(clazz, p) }.onFailure {
@@ -116,8 +167,107 @@ internal class ControlCenterTileLayoutHook(
         }
     }
 
+    /** Recover an adapter that was attached before the adapter hook was installed. */
+    private fun installMainPanelRecyclerLifecycle(clazz: Class<*>, p: SharedPreferences) {
+        if (!mainPanelRecyclerLifecycleInstalled.add(clazz)) return
+        clazz.declaredConstructors.forEach { constructor ->
+            module.hook(constructor).setExceptionMode(ExceptionMode.PROTECTIVE)
+                .setId("cc-tiles:main-panel-recycler-constructor").intercept { chain ->
+                    val result = chain.proceed()
+                    val recycler = chain.thisObject
+                    listOf(64L, 256L, 800L, 1600L).forEach { delay ->
+                        handler.postDelayed({ probeMainPanelRecycler(recycler, p) }, delay)
+                    }
+                    result
+                }
+        }
+        clazz.declaredMethods.filter {
+            it.name == "onScrollStateChanged" || it.name == "setOnScrollListener" ||
+                it.name == "scrollToPosition" || it.name == "smoothScrollToPosition" ||
+                it.name == "onInterceptTouchEvent"
+        }.forEach { method ->
+            module.hook(method).setExceptionMode(ExceptionMode.PROTECTIVE)
+                .setId("cc-tiles:main-panel-recycler-${method.name}").intercept { chain ->
+                    val result = chain.proceed()
+                    probeMainPanelRecycler(chain.thisObject, p)
+                    result
+                }
+        }
+    }
+
+    private fun probeMainPanelRecycler(recycler: Any?, p: SharedPreferences) {
+        val rv = recycler as? ViewGroup ?: return
+        val adapter = runCatching { call(recycler, "getAdapter") ?: field(recycler, "mAdapter") }.getOrNull() ?: return
+        if (!isLikelyMainPanelAdapter(adapter.javaClass)) return
+        onClassLoaded(adapter.javaClass, p)
+        handler.post {
+            runCatching {
+                registerPanel(adapter, rv)
+                refreshTileSelection(adapter)
+                rv.requestLayout()
+            }.onFailure {
+                HookModuleLogger.log(module, ModuleLog.WARN, "HyperChanger",
+                    "cc layout recovered recycler registration failed", it)
+            }
+        }
+    }
+
+    /**
+     * HyperOS can load the control-center plugin through a private class loader and can rename
+     * MainPanelAdapter.  The RecyclerView instance is the stable boundary in both cases.  Capture
+     * its adapter after the original setAdapter call, then install the normal native hooks on the
+     * actual class and register the already-created panel.
+     */
+    private fun installRecyclerViewDiscovery(
+        loader: ClassLoader,
+        p: SharedPreferences,
+        recyclerViewClass: Class<*>? = null,
+    ) {
+        val rvClass = recyclerViewClass ?: runCatching {
+            loader.loadClass("androidx.recyclerview.widget.RecyclerView")
+        }.getOrNull() ?: return
+        if (!recyclerDiscoveryInstalled.add(rvClass)) return
+        rvClass.declaredMethods.filter { it.name == "setAdapter" && it.parameterCount == 1 }.forEach { method ->
+            module.hook(method).setExceptionMode(ExceptionMode.PROTECTIVE).setId("cc-tiles:discover-adapter").intercept { chain ->
+                val result = chain.proceed()
+                val adapter = chain.getArg(0) ?: return@intercept result
+                val adapterClass = adapter.javaClass
+                val recyclerName = chain.thisObject?.javaClass?.name.orEmpty()
+                val isMainPanelRecycler = recyclerName.contains("MainPanelRecyclerView")
+                if (isMainPanelRecycler || isLikelyMainPanelAdapter(adapterClass)) {
+                    HookModuleLogger.log(module, ModuleLog.INFO, "HyperChanger",
+                        "cc layout recycler adapter=${adapterClass.name} rv=$recyclerName")
+                    onClassLoaded(adapterClass, p)
+                    val rv = chain.thisObject as? ViewGroup
+                    if (rv != null) {
+                        handler.post {
+                            runCatching { registerPanel(adapter, rv) }.onFailure {
+                                HookModuleLogger.log(module, ModuleLog.WARN, "HyperChanger",
+                                    "cc layout recycler panel registration failed", it)
+                            }
+                        }
+                    }
+                }
+                result
+            }
+        }
+    }
+
+    private fun isLikelyMainPanelAdapter(clazz: Class<*>): Boolean {
+        if (isAdapterClass(clazz)) return true
+        val hierarchy = generateSequence(clazz as Class<*>?) { it.superclass }.toList()
+        val isRecyclerAdapter = hierarchy.any {
+            it.name == "androidx.recyclerview.widget.RecyclerView\$Adapter"
+        }
+        if (!isRecyclerAdapter) return false
+        return clazz.name.contains("MainPanel", ignoreCase = true) ||
+            clazz.name.startsWith("miui.systemui.controlcenter.panel.main") ||
+            hierarchy.any { it.name.contains("MainPanel", ignoreCase = true) }
+    }
+
     private fun installAdapter(clazz: Class<*>, p: SharedPreferences) {
         if (!installed.add(clazz)) return
+        HookModuleLogger.log(module, ModuleLog.INFO, "HyperChanger", "cc layout installing adapter=${clazz.name}")
         activeInstance = this
         settings = readCcTileLayoutSettings(p)
         landscapeSettings = readCcTileLayoutLandscapeSettings(p)
@@ -181,7 +331,7 @@ internal class ControlCenterTileLayoutHook(
         }
         // Deferred class-load installation may run after the first attachment. Recover that
         // existing instance at its ordinary frame callback, without replacing frame behavior.
-        clazz.getDeclaredMethod("onFrameCallback").let { m ->
+        runCatching { clazz.getDeclaredMethod("onFrameCallback") }.onSuccess { m ->
             module.hook(m).setExceptionMode(ExceptionMode.PROTECTIVE).setId("cc-tiles:existing-panel").intercept { chain ->
                 val result = chain.proceed()
                 val adapter = chain.thisObject
@@ -193,7 +343,10 @@ internal class ControlCenterTileLayoutHook(
                 }
                 result
             }
+        }.onFailure {
+            HookModuleLogger.log(module, ModuleLog.WARN, "HyperChanger", "cc layout optional onFrameCallback unavailable", it)
         }
+        HookModuleLogger.log(module, ModuleLog.INFO, "HyperChanger", "cc layout adapter installed=${clazz.name}")
     }
 
     private fun installDistributor(loader: ClassLoader) {
@@ -684,6 +837,12 @@ internal class ControlCenterTileLayoutHook(
         if (!isSupportedStyle(style)) return null
         if ((call(manager, "getSpanCount") as? Int) != 4 || (call(manager, "getOrientation") as? Int) != 1) return null
         val content = field(adapter, "contentMap") as? Map<*, *> ?: return null
+        if (!blockDiagnosticLogged) {
+            val owners = content.keys.joinToString { it?.javaClass?.name ?: "null" }
+            HookModuleLogger.log(module, ModuleLog.WARN, "HyperChanger",
+                "cc layout block probe owners=$owners entries=${content.size} style=$style")
+            blockDiagnosticLogged = true
+        }
         val activeLayout = activeTiles(style)
         val specs = run {
             val expectedIds = activeLayout.mapNotNull { if (it.slider || it.id == "media") null else it.id }
@@ -698,15 +857,31 @@ internal class ControlCenterTileLayoutHook(
         val all = mutableListOf<Triple<Int, String?, Any?>>()
         content.forEach { (owner, raw) ->
             (raw as? List<*>)?.forEach { item ->
-                val id = when (owner?.javaClass?.simpleName) {
-                    "QSCardsController" -> specs.entries.firstOrNull { it.value == call(item, "getSpec") }?.key
-                    "MediaPlayerController" -> "media"
-                    "BrightnessSliderController" -> "brightness"
-                    "VolumeSliderController" -> "volume"
+                val ownerName = owner?.javaClass?.name.orEmpty()
+                val itemSpec = (call(item, "getSpec") as? String)
+                    ?: (field(item, "spec") as? String)
+                // HyperOS 4.0.4 wraps these controllers in implementation classes whose
+                // simpleName no longer equals the old exact names. Resolve the spec first,
+                // then use a stable owner-name suffix fallback for media and sliders.
+                val id = specs.entries.firstOrNull { it.value == itemSpec }?.key ?: when {
+                    ownerName.contains("MediaPlayerController") -> "media"
+                    ownerName.contains("BrightnessSliderController") -> "brightness"
+                    ownerName.contains("VolumeSliderController") -> "volume"
+                    ownerName.contains("QSCardsController") -> null
                     else -> null
                 }
                 all += Triple(index++, id, item)
             }
+        }
+        if (!blockMappingDiagnosticLogged) {
+            val mapping = all.joinToString { (position, id, item) ->
+                val spec = (call(item, "getSpec") as? String) ?: (field(item, "spec") as? String) ?: "?"
+                "$position:$spec=>$id"
+            }
+            val selected = selectedSpecs.entries.joinToString { entry -> entry.key + ":" + entry.value }
+            HookModuleLogger.log(module, ModuleLog.WARN, "HyperChanger",
+                "cc layout mapping active=${activeLayout.joinToString { it.id }} selected=$selected records=$mapping")
+            blockMappingDiagnosticLogged = true
         }
         val ids = linkedMapOf<Int, String>()
         all.forEach { (position, id, _) -> if (id != null) ids[position] = id }

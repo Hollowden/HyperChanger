@@ -24,6 +24,9 @@ internal const val CONTROL_CENTER_GLASS_OPTICS = """
     uniform float glassMode;
     uniform float meiloxDiffusion;
     uniform float meiloxIsDark;
+    uniform float meiloxRefractionScale;
+    uniform float meiloxBorderOpacity;
+    uniform float meiloxBottomShade;
     uniform float sceneBrightness;
     uniform float levelTop;
     $MEILOX_AIR_OPTICS_FUNCTIONS_AGSL
@@ -115,7 +118,7 @@ internal const val CONTROL_CENTER_GLASS_OPTICS = """
             float3 original = float3(sampleRawLocal(xy).rgb) * sceneBrightness;
 
             // 内折射射线 + 1:1 Glasmio 尺寸/边距动态模糊（raw <-> 5dp main）
-            float innerDisp = meiloxDisplacement(sd, 1.0 / max(innerH, 0.001), innerAmt);
+            float innerDisp = meiloxDisplacement(sd, 1.0 / max(innerH, 0.001), innerAmt * meiloxRefractionScale);
             float2 innerPt = xy + normal * innerDisp;
             float innerMainWeight = meiloxMainBlurMix(sd + innerDisp, minExtentDp, safeDensity);
             float3 innerRaw = float3(sampleRawLocal(innerPt).rgb) * sceneBrightness;
@@ -131,7 +134,7 @@ internal const val CONTROL_CENTER_GLASS_OPTICS = """
             float outerWeight = meiloxRefractionWeight(sd, -safeDensity, 0.0, 0.6);
             float3 outerColor = innerColor;
             if (outerWeight > 0.001) {
-                float outerDisp = meiloxDisplacement(sd, 1.0 / max(outerH, 0.001), outerAmt);
+                float outerDisp = meiloxDisplacement(sd, 1.0 / max(outerH, 0.001), outerAmt * meiloxRefractionScale);
                 outerColor = float3(sampleSceneLocal(xy + normal * outerDisp).rgb) * sceneBrightness;
             }
 
@@ -141,10 +144,12 @@ internal const val CONTROL_CENTER_GLASS_OPTICS = """
                 shiftedSd = meiloxBoundaryField(center - float2(0.0, 8.0 * safeDensity), bodyHalf, bodyRadius).z;
             }
 
-            float4 glassRgba = meiloxEvaluateAirGlass(
+            float4 glassRgba = meiloxEvaluateAirGlassTuned(
                 innerColor, fillColor, outerColor, original, float4(0.0), outerWeight,
                 sd, shiftedSd, normal, minExtentDp, safeDensity,
-                meiloxIsDark, meiloxDiffusion, 1.0, fill
+                meiloxIsDark, meiloxDiffusion, 1.0, fill, meiloxBorderOpacity,
+                meiloxBottomShade * smoothstep(0.55, 1.0,
+                    clamp((xy.y - shape.y) / max(shape.w, 1.0), 0.0, 1.0))
             );
             if (fill > 0.001) {
                 float bodyCov = meiloxShapeCoverage(sd, normal);

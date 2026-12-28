@@ -602,11 +602,7 @@ internal class ConnectivityTileMorph(
                 shader.setFloatUniform("shadowAlpha", (frame.contentProgress * 0.65f).coerceIn(0f, 0.65f))
                 shader.setFloatUniform(
                     "glassMode",
-                    when (shared.style) {
-                        FixedGlassStyle.CONTROL -> 0f
-                        FixedGlassStyle.CLEAR -> 1f
-                        FixedGlassStyle.MEILOX -> 2f
-                    },
+                    GlasmioNativeMaterialProfile.shaderMode(shared.style),
                 )
                 shader.setFloatUniform("meiloxDiffusion", shared.diffusion)
                 shader.setFloatUniform("sceneBrightness", shared.sceneBrightness)

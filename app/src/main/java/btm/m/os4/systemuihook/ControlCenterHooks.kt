@@ -30,6 +30,7 @@ internal class ControlCenterHooks(
     private val controlCenterCarrierHook by lazy { ControlCenterCarrierHook(module) }
     private val controlCenterClockHook by lazy { ControlCenterClockHook(module) }
     private val controlCenterTileSmoothingHook by lazy { ControlCenterTileSmoothingHook(module) }
+    private val controlCenterSfIconHook by lazy { ControlCenterSfIconHook(module) }
     private val connectivity by lazy { ControlCenterConnectivityWidgetHook(module, tr, liquidGlass::setFolderOverlay, liquidGlass::onOpeningSettings) }
     private val controlCenterTileLayoutHook by lazy {
         ControlCenterTileLayoutHook(module) { card, qsController, spec, gridW, gridH ->
@@ -38,6 +39,7 @@ internal class ControlCenterHooks(
     }
     private val controlCenterFocusModeHook by lazy { ControlCenterFocusModeHook(module) }
     private val controlCenterMediaBigCoverHook by lazy { ControlCenterMediaBigCoverHook(module) }
+    private val controlCenterSecondaryBackdropHook by lazy { ControlCenterSecondaryBackdropHook(module) }
     private val controlCenterMultiPageHook by lazy {
         ControlCenterMultiPageHook(module) { content, container ->
             controlCenterMediaBigCoverHook.bindExternalDetailContent(content, container)
@@ -68,8 +70,10 @@ internal class ControlCenterHooks(
         ControlCenterOverlayBackRouter.install(module, classLoader)
         controlCenterMultiPageHook.install(classLoader, preferences)
         controlCenterMediaBigCoverHook.install(classLoader, preferences)
+        controlCenterSecondaryBackdropHook.install(classLoader)
         classicControlCenterHook.install(classLoader, preferences)
         controlCenterTileSmoothingHook.install(classLoader, preferences)
+        controlCenterSfIconHook.install(classLoader, preferences)
     }
 
     fun onHeaderClassLoaded(loadedClass: Class<*>, preferences: SharedPreferences) {
@@ -83,8 +87,10 @@ internal class ControlCenterHooks(
         ControlCenterOverlayBackRouter.onClassLoaded(module, loadedClass)
         controlCenterMultiPageHook.onClassLoaded(loadedClass, preferences)
         controlCenterMediaBigCoverHook.onClassLoaded(loadedClass, preferences)
+        controlCenterSecondaryBackdropHook.onClassLoaded(loadedClass)
         classicControlCenterHook.onClassLoaded(loadedClass, preferences)
         controlCenterTileSmoothingHook.onClassLoaded(loadedClass, preferences)
+        controlCenterSfIconHook.onClassLoaded(loadedClass, preferences)
     }
 
     /** Clears the "force new control center" flag so the legacy shade comes back. */

@@ -1,0 +1,3 @@
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android" android:drawable="@drawable/hc_cc_sf_batterysaver">
+    <target android:name="pulse" android:animation="@animator/hc_cc_sf_battery_pulse" />
+</animated-vector>

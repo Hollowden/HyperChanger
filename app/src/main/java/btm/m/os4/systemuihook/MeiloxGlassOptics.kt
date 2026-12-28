@@ -4,18 +4,130 @@ package btm.m.os4.systemuihook
 import android.content.Context
 import android.content.SharedPreferences
 import io.github.libxposed.service.XposedService
+import org.json.JSONObject
+import kotlin.math.abs
 
 internal const val KEY_MEILOX_GLASS_DIFFUSION = "meilox_glass_diffusion_v1"
-internal const val DEFAULT_MEILOX_GLASS_DIFFUSION = 0.5f
+internal const val DEFAULT_MEILOX_GLASS_DIFFUSION = 0.72f
+internal const val KEY_MEILOX_REFRACTION_SCALE = "meilox_refraction_scale_v1"
+internal const val KEY_MEILOX_BORDER_OPACITY = "meilox_border_opacity_v1"
+internal const val KEY_MEILOX_BOTTOM_SHADE = "meilox_bottom_shade_v1"
+internal const val KEY_MEILOX_PROFILE_VERSION = "meilox_glass_profile_version"
+internal const val DEFAULT_MEILOX_REFRACTION_SCALE = 0.84f
+internal const val DEFAULT_MEILOX_BORDER_OPACITY = 1.10f
+internal const val DEFAULT_MEILOX_BOTTOM_SHADE = 1.20f
+
+private const val LEGACY_MEILOX_DIFFUSION = 0.5f
+private const val LEGACY_MEILOX_REFRACTION = 1f
+private const val LEGACY_MEILOX_BORDER = 1f
+private const val LEGACY_MEILOX_SHADE = 1f
+
+private fun hasUntouchedLegacyMeiloxProfile(preferences: SharedPreferences): Boolean {
+    if (preferences.getInt(KEY_MEILOX_PROFILE_VERSION, 0) >= 2) return false
+    val diffusion = runCatching { preferences.getFloat(KEY_MEILOX_GLASS_DIFFUSION, LEGACY_MEILOX_DIFFUSION) }
+        .getOrDefault(LEGACY_MEILOX_DIFFUSION)
+    val refraction = runCatching { preferences.getFloat(KEY_MEILOX_REFRACTION_SCALE, LEGACY_MEILOX_REFRACTION) }
+        .getOrDefault(LEGACY_MEILOX_REFRACTION)
+    val border = runCatching { preferences.getFloat(KEY_MEILOX_BORDER_OPACITY, LEGACY_MEILOX_BORDER) }
+        .getOrDefault(LEGACY_MEILOX_BORDER)
+    val shade = runCatching { preferences.getFloat(KEY_MEILOX_BOTTOM_SHADE, LEGACY_MEILOX_SHADE) }
+        .getOrDefault(LEGACY_MEILOX_SHADE)
+    return abs(diffusion - LEGACY_MEILOX_DIFFUSION) < 0.025f &&
+        abs(refraction - LEGACY_MEILOX_REFRACTION) < 0.025f &&
+        abs(border - LEGACY_MEILOX_BORDER) < 0.025f &&
+        abs(shade - LEGACY_MEILOX_SHADE) < 0.025f
+}
 
 internal fun normalizeMeiloxGlassDiffusion(value: Float): Float =
     if (value.isFinite()) value.coerceIn(0f, 1f) else DEFAULT_MEILOX_GLASS_DIFFUSION
 
+internal fun normalizeMeiloxRefractionScale(value: Float): Float =
+    if (value.isFinite()) value.coerceIn(0.5f, 1.2f) else DEFAULT_MEILOX_REFRACTION_SCALE
+
+internal fun normalizeMeiloxBorderOpacity(value: Float): Float =
+    if (value.isFinite()) value.coerceIn(0f, 1.5f) else DEFAULT_MEILOX_BORDER_OPACITY
+
+internal fun normalizeMeiloxBottomShade(value: Float): Float =
+    if (value.isFinite()) value.coerceIn(0f, 1.5f) else DEFAULT_MEILOX_BOTTOM_SHADE
+
+/**
+ * Move untouched v1 defaults to the darker, more diffused Glasmio reference profile once.
+ * Deliberate user tuning is preserved and the marker prevents later installs from overwriting it.
+ */
+internal fun migrateMeiloxGlassProfile(preferences: SharedPreferences?) {
+    if (preferences == null || preferences.getInt(KEY_MEILOX_PROFILE_VERSION, 0) >= 2) return
+    val untouched = hasUntouchedLegacyMeiloxProfile(preferences)
+    runCatching {
+        preferences.edit().apply {
+            if (untouched) {
+                putFloat(KEY_MEILOX_GLASS_DIFFUSION, DEFAULT_MEILOX_GLASS_DIFFUSION)
+                putFloat(KEY_MEILOX_REFRACTION_SCALE, DEFAULT_MEILOX_REFRACTION_SCALE)
+                putFloat(KEY_MEILOX_BORDER_OPACITY, DEFAULT_MEILOX_BORDER_OPACITY)
+                putFloat(KEY_MEILOX_BOTTOM_SHADE, DEFAULT_MEILOX_BOTTOM_SHADE)
+            }
+            putInt(KEY_MEILOX_PROFILE_VERSION, 2)
+        }.apply()
+    }
+}
+
 internal fun readMeiloxGlassDiffusion(preferences: SharedPreferences?): Float {
     if (preferences == null) return DEFAULT_MEILOX_GLASS_DIFFUSION
+    if (hasUntouchedLegacyMeiloxProfile(preferences)) return DEFAULT_MEILOX_GLASS_DIFFUSION
     val raw = runCatching { preferences.getFloat(KEY_MEILOX_GLASS_DIFFUSION, DEFAULT_MEILOX_GLASS_DIFFUSION) }
         .getOrDefault(DEFAULT_MEILOX_GLASS_DIFFUSION)
     return normalizeMeiloxGlassDiffusion(raw)
+}
+
+internal data class MeiloxGlassTuning(
+    val refractionScale: Float = DEFAULT_MEILOX_REFRACTION_SCALE,
+    val borderOpacity: Float = DEFAULT_MEILOX_BORDER_OPACITY,
+    val bottomShade: Float = DEFAULT_MEILOX_BOTTOM_SHADE,
+) {
+    fun normalized() = copy(
+        refractionScale = normalizeMeiloxRefractionScale(refractionScale),
+        borderOpacity = normalizeMeiloxBorderOpacity(borderOpacity),
+        bottomShade = normalizeMeiloxBottomShade(bottomShade),
+    )
+}
+
+internal fun readMeiloxGlassTuning(preferences: SharedPreferences?): MeiloxGlassTuning {
+    if (preferences == null) return MeiloxGlassTuning()
+    if (hasUntouchedLegacyMeiloxProfile(preferences)) return MeiloxGlassTuning()
+    return MeiloxGlassTuning(
+        refractionScale = runCatching { preferences.getFloat(KEY_MEILOX_REFRACTION_SCALE, DEFAULT_MEILOX_REFRACTION_SCALE) }
+            .getOrDefault(DEFAULT_MEILOX_REFRACTION_SCALE),
+        borderOpacity = runCatching { preferences.getFloat(KEY_MEILOX_BORDER_OPACITY, DEFAULT_MEILOX_BORDER_OPACITY) }
+            .getOrDefault(DEFAULT_MEILOX_BORDER_OPACITY),
+        bottomShade = runCatching { preferences.getFloat(KEY_MEILOX_BOTTOM_SHADE, DEFAULT_MEILOX_BOTTOM_SHADE) }
+            .getOrDefault(DEFAULT_MEILOX_BOTTOM_SHADE),
+    ).normalized()
+}
+
+internal fun writeMeiloxGlassTuning(
+    context: Context,
+    service: XposedService?,
+    tuning: MeiloxGlassTuning,
+) {
+    val safe = tuning.normalized()
+    val write: (SharedPreferences) -> Unit = { prefs ->
+        prefs.edit()
+            .putFloat(KEY_MEILOX_REFRACTION_SCALE, safe.refractionScale)
+            .putFloat(KEY_MEILOX_BORDER_OPACITY, safe.borderOpacity)
+            .putFloat(KEY_MEILOX_BOTTOM_SHADE, safe.bottomShade)
+            .putInt(KEY_MEILOX_PROFILE_VERSION, 2)
+            .apply()
+    }
+    write(context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE))
+    service?.getRemotePreferences(REMOTE_PREFERENCE_GROUP)?.let(write)
+}
+
+internal fun completeMeiloxGlassTuningPreset(values: JSONObject) {
+    fun put(key: String, value: Float) {
+        if (!values.has(key)) values.put(key, JSONObject().put("type", "float").put("value", value))
+    }
+    put(KEY_MEILOX_REFRACTION_SCALE, DEFAULT_MEILOX_REFRACTION_SCALE)
+    put(KEY_MEILOX_BORDER_OPACITY, DEFAULT_MEILOX_BORDER_OPACITY)
+    put(KEY_MEILOX_BOTTOM_SHADE, DEFAULT_MEILOX_BOTTOM_SHADE)
 }
 
 internal fun writeMeiloxGlassDiffusion(
@@ -25,9 +137,11 @@ internal fun writeMeiloxGlassDiffusion(
 ) {
     val safe = normalizeMeiloxGlassDiffusion(diffusion)
     val prefs = context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE)
-    prefs.edit().putFloat(KEY_MEILOX_GLASS_DIFFUSION, safe).apply()
+    prefs.edit().putFloat(KEY_MEILOX_GLASS_DIFFUSION, safe)
+        .putInt(KEY_MEILOX_PROFILE_VERSION, 2).apply()
     service?.getRemotePreferences(REMOTE_PREFERENCE_GROUP)?.edit()
         ?.putFloat(KEY_MEILOX_GLASS_DIFFUSION, safe)
+        ?.putInt(KEY_MEILOX_PROFILE_VERSION, 2)
         ?.apply()
 }
 
@@ -225,7 +339,7 @@ float4 meiloxVibrantHighlightOver(float4 completed, float3 original, float hlMas
 
 // 1:1 复刻 Glasmio `NativeGlassCompletion.kt` + `NavigationGlassFilter.kt` + `NativeGlassEdges.kt` 完整合成管线
 // 返回合法预乘 float4(rgb, alpha)，可直接输出给 Android Canvas SrcOver
-float4 meiloxEvaluateAirGlass(
+float4 meiloxEvaluateAirGlassTuned(
     float3 innerColor,
     float3 fillColor,
     float3 outerColor,
@@ -240,15 +354,17 @@ float4 meiloxEvaluateAirGlass(
     float isDark,
     float diffusion,
     float highlightIntensity,
-    float fillMask
+    float fillMask,
+    float borderOpacity,
+    float bottomShade
 ) {
     float coverage = meiloxShapeCoverage(sd, normal);
     float keyThreshold = mix(-0.27563736, 0.25881904, isDark); // cos(1.850049) / cos(1.308997)
     float key = (coverage < 1.0 && fillMask < 0.999)
-        ? meiloxStrokeKeyFill(sd, normal, coverage, density, keyThreshold) * (1.0 - fillMask)
+        ? meiloxStrokeKeyFill(sd, normal, coverage, density, keyThreshold) * (1.0 - fillMask) * borderOpacity
         : 0.0;
     float ring = (coverage > 0.0 && sd >= -36.0 * density && fillMask < 0.999)
-        ? meiloxRingCoverage(shiftedSd, coverage, density) * (1.0 - fillMask)
+        ? meiloxRingCoverage(shiftedSd, coverage, density) * (1.0 - fillMask) * borderOpacity
         : 0.0;
 
     if (coverage <= 0.0 && key <= 0.000001 && shadowResult.a <= 0.000001 && ring <= 0.000001) {
@@ -277,6 +393,7 @@ float4 meiloxEvaluateAirGlass(
 
         // 3. QuartzCore AIR Face 色彩管线
         faceResult = float4(meiloxApplyFace(color, minExtentDp, isDark, diffusion), 1.0);
+        faceResult.rgb = mix(faceResult.rgb, faceResult.rgb * (1.0 - 0.20 * bottomShade), bottomShade);
     }
 
     // 4. 覆盖率 + 投影 + 8dp 偏移顶部高斯内暗环
@@ -323,5 +440,31 @@ float4 meiloxEvaluateAirGlass(
     float outA = clamp(completed.a, 0.0, 1.0);
     float3 outRgb = clamp(completed.rgb, float3(0.0), float3(outA));
     return float4(outRgb, outA);
+}
+
+// Compatibility overload for the existing single-layer and preview shaders. Their material
+// contract keeps the original refraction, edge, and bottom-shade defaults.
+float4 meiloxEvaluateAirGlass(
+    float3 innerColor,
+    float3 fillColor,
+    float3 outerColor,
+    float3 original,
+    float4 shadowResult,
+    float outerWeight,
+    float sd,
+    float shiftedSd,
+    float2 normal,
+    float minExtentDp,
+    float density,
+    float isDark,
+    float diffusion,
+    float highlightIntensity,
+    float fillMask
+) {
+    return meiloxEvaluateAirGlassTuned(
+        innerColor, fillColor, outerColor, original, shadowResult, outerWeight,
+        sd, shiftedSd, normal, minExtentDp, density, isDark, diffusion,
+        highlightIntensity, fillMask, 1.0, 0.0
+    );
 }
 """

@@ -545,6 +545,7 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
                     if (state.transition == null) {
                         state.transition = captureTransitionSnapshot(field(animator, "fromView"), state)
                     }
+                    ControlCenterMediaMorphRuntime.update(content, size)
                     adjustAnimatorFrame(delegate, state, animValue, size, alphaProgress, alphaDeviceIcon, isCollapsing)
                     result
                 }
@@ -563,10 +564,15 @@ internal class ControlCenterMediaBigCoverHook(private val module: XposedModule) 
                     val state = panelStates[content] ?: return@intercept result
                     val expanded = (call(animator, "isExpanded") as? Boolean) == true
                     if (enabled && shouldUseBigCover(content)) {
+                        val finalProgress = if (expanded) 1f else 0f
+                        ControlCenterMediaMorphRuntime.update(content, finalProgress)
                         resetAnimatedViewStates(delegate, state, expanded)
                         if (!expanded) {
                             state.transition = null
                         }
+                        mainHandler.postDelayed({
+                            ControlCenterMediaMorphRuntime.clearIf(content, finalProgress)
+                        }, 180L)
                     }
                     result
                 }

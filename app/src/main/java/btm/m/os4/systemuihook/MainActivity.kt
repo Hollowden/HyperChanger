@@ -384,6 +384,7 @@ private enum class PageId {
     CONTROL_CENTER_TILE_LAYOUT,
     CONTROL_CENTER_TILE_LAYOUT_LANDSCAPE,
     CONTROL_CENTER_TILE_GROUP,
+    CONTROL_CENTER_SF_ICONS,
     CONTROL_CENTER_MULTI_PAGE,
     CONTROL_CENTER_FOCUS_MODE,
     CONTROL_CENTER_FOCUS_MODE_EDITOR,
@@ -588,6 +589,7 @@ private fun categoryIconResource(page: PageId?): Int? = when (page) {
     PageId.CONTROL_CENTER_TILE_LAYOUT,
     PageId.CONTROL_CENTER_TILE_LAYOUT_LANDSCAPE,
     PageId.CONTROL_CENTER_TILE_GROUP,
+    PageId.CONTROL_CENTER_SF_ICONS,
     PageId.CONTROL_CENTER_MULTI_PAGE,
     PageId.CONTROL_CENTER_FOCUS_MODE,
     PageId.CONTROL_CENTER_FOCUS_MODE_EDITOR,
@@ -972,6 +974,7 @@ private fun categoryDeepSearchItems(): List<CategorySearchItem> {
         entry("状态栏信号自定义", "状态栏信号自定义", PageId.STATUS_SIGNAL_CUSTOMIZATION, ui),
         entry("控制中心顶部按钮", "控制中心顶部按钮", PageId.CONTROL_CENTER_TOP_BUTTONS, ui),
         entry("cc_layout_title", "控制中心磁贴布局自定义", PageId.CONTROL_CENTER_TILE_LAYOUT, ui),
+        entry("cc_sf_icon_page_title", "控制中心 SF 风格图标", PageId.CONTROL_CENTER_SF_ICONS, ui),
         entry("cc_tile_group_title", "组合磁贴", PageId.CONTROL_CENTER_TILE_GROUP, ui),
         entry("classic_cc_title", "经典控制中心优化", PageId.CLASSIC_CONTROL_CENTER, ui),
         entry("classic_cc_presets", "经典控制中心预设", PageId.CLASSIC_CONTROL_CENTER_PRESETS, ui),
@@ -1076,6 +1079,7 @@ private fun categorySearchKeywords(page: PageId?): String = when (page) {
     PageId.CONTROL_CENTER_TOP_BUTTONS -> "控制中心 顶部按钮 玻璃 control center top buttons glass"
     PageId.CONTROL_CENTER_TILE_LAYOUT,
     PageId.CONTROL_CENTER_TILE_LAYOUT_LANDSCAPE -> "控制中心 磁贴 布局 横屏 自适应 control center tiles layout landscape adaptive"
+    PageId.CONTROL_CENTER_SF_ICONS -> "控制中心 SF 风格 图标 替换 动画 control center SF icons glyph animation"
     PageId.CONTROL_CENTER_TILE_GROUP -> "控制中心 磁贴 组合 预设 control center tile group preset"
     PageId.CONTROL_CENTER_MULTI_PAGE -> if (CONTROL_CENTER_MULTI_PAGE_FEATURE_ENABLED) {
         "控制中心 多页 媒体 连接 快捷控制 指示条 control center multi page media connectivity controls indicator"
@@ -7044,6 +7048,7 @@ private fun Detail(
         )
         PageId.CONTROL_CENTER_TILE_GROUP -> ControlCenterTileGroupPage(back)
         PageId.CONTROL_CENTER_TILE_LAYOUT_LANDSCAPE -> ControlCenterTileLayoutLandscapePage(back)
+        PageId.CONTROL_CENTER_SF_ICONS -> ControlCenterSfIconPage(back)
         PageId.CONTROL_CENTER_MULTI_PAGE -> ControlCenterMultiPagePage(back)
         PageId.CONTROL_CENTER_FOCUS_MODE -> ControlCenterFocusModePage(
             back = back,
@@ -10337,6 +10342,10 @@ private fun StatusSectionPage(
                 SharedViewArrowPreference(
                     title = tr("cc_layout_title", "控制中心磁贴布局自定义"),
                     onClick = { open(PageId.CONTROL_CENTER_TILE_LAYOUT) },
+                )
+                SharedViewArrowPreference(
+                    title = tr("cc_sf_icon_page_title", "控制中心 SF 风格图标"),
+                    onClick = { open(PageId.CONTROL_CENTER_SF_ICONS) },
                 )
                 SharedViewArrowPreference(
                     title = tr("cc_focus_mode_title", "专注模式"),

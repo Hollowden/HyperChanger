@@ -3,6 +3,7 @@ package btm.m.os4.systemuihook
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RenderEffect
@@ -20,11 +21,20 @@ internal class ControlCenterSceneBackground(private val backgrounds: ControlCent
     private var target: View? = null
     private var revealedWidth = 0f
     private var opacity = 0
+    private var shadeAlpha = 0
 
-    fun update(view: View?, frame: Bitmap?, progress: Float, notificationCover: Float = 0f) {
+    fun update(
+        view: View?,
+        frame: Bitmap?,
+        progress: Float,
+        notificationCover: Float = 0f,
+        backgroundShadeAlpha: Int = 0,
+    ) {
         val next = view?.takeIf { frame != null && it.width > 0 && it.height > 0 }
         val nextAlpha = (255 * progress.coerceIn(0f, 1f)).roundToInt()
-        val changed = next !== target || frame !== source || nextAlpha != opacity || notificationCover != revealedWidth
+        val nextShade = backgroundShadeAlpha.coerceIn(0, 255)
+        val changed = next !== target || frame !== source || nextAlpha != opacity ||
+            notificationCover != revealedWidth || nextShade != shadeAlpha
         if (!changed) return
         if (next !== target) {
             target?.let(backgrounds::release)
@@ -34,6 +44,7 @@ internal class ControlCenterSceneBackground(private val backgrounds: ControlCent
         source = frame
         opacity = nextAlpha
         revealedWidth = notificationCover
+        shadeAlpha = nextShade
         next?.invalidate()
     }
 
@@ -45,6 +56,11 @@ internal class ControlCenterSceneBackground(private val backgrounds: ControlCent
         destination.set(0f, 0f, view.width.toFloat(), view.height.toFloat())
         paint.alpha = fade
         canvas.drawBitmap(frame, null as Rect?, destination, paint)
+        if (shadeAlpha > 0) {
+            paint.color = Color.BLACK
+            paint.alpha = (shadeAlpha * fade / 255f).roundToInt()
+            canvas.drawRect(destination, paint)
+        }
         return true
     }
 

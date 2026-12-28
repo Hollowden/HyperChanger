@@ -1,0 +1,3 @@
+<objectAnimator xmlns:android="http://schemas.android.com/apk/res/android"
+    android:duration="420" android:repeatCount="0" android:valueFrom="-18" android:valueTo="18"
+    android:valueType="floatType" android:propertyName="rotation" />

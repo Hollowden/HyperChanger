@@ -1,0 +1,3 @@
+<objectAnimator xmlns:android="http://schemas.android.com/apk/res/android"
+    android:duration="460" android:repeatCount="0" android:valueFrom="0.86" android:valueTo="1.08"
+    android:valueType="floatType" android:propertyName="scaleX" />

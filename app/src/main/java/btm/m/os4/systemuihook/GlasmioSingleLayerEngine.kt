@@ -775,11 +775,7 @@ internal class GlasmioCardShellOverlayView(
             s.setFloatUniform("shadowAlpha", 0f)
             s.setFloatUniform(
                 "glassMode",
-                when (shared.style) {
-                    FixedGlassStyle.CONTROL -> 0f
-                    FixedGlassStyle.CLEAR -> 1f
-                    FixedGlassStyle.MEILOX -> 2f
-                },
+                GlasmioNativeMaterialProfile.shaderMode(shared.style),
             )
             s.setFloatUniform("meiloxDiffusion", shared.diffusion)
             s.setFloatUniform("sceneBrightness", shared.sceneBrightness)

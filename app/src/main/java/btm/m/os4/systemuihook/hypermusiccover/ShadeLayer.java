@@ -6,7 +6,6 @@ import btm.m.os4.systemuihook.newnotificationcenter.IosNotificationCenterPresent
 import btm.m.os4.systemuihook.newnotificationcenter.IosShadeGlassView;
 import btm.m.os4.systemuihook.newnotificationcenter.IosShadeWallpaperReveal;
 import btm.m.os4.systemuihook.newnotificationcenter.IosShadeBackdropBlur;
-import btm.m.os4.systemuihook.newnotificationcenter.ControlCenterBackdropHandoff;
 
 import android.content.Context;
 import android.graphics.Rect;
@@ -86,6 +85,17 @@ public final class ShadeLayer {
     private static boolean sIosSwitchDriver;
     private static android.animation.ValueAnimator sIosSettle;
     private static float sIosSettleTarget;
+
+    private static void traceIos(String event) {
+        Xp.log("[IOSShade] " + event
+                + " cc=" + IOS.controlCenter
+                + " p=" + IOS.progress
+                + " sw=" + IOS.switching
+                + " sf=" + IOS.switchFraction
+                + " enabled=" + sIosEnabled
+                + " root=" + (sRoot == null ? "null" : sRoot.getVisibility())
+                + " frame=" + (sFrame == null ? "null" : sFrame.getVisibility() + "/" + sFrame.getAlpha()));
+    }
 
     public static void onRawControllerAvailable() {
         sIosRawDriver = true;
@@ -205,9 +215,8 @@ public final class ShadeLayer {
         settle.addListener(new android.animation.AnimatorListenerAdapter() {
             @Override
             public void onAnimationEnd(android.animation.Animator animation) {
-                if (sIosSettle == animation) {
-                    sIosSettle = null;
-                }
+                if (sIosSettle != animation) return;
+                sIosSettle = null;
                 if (finalTarget <= 0.001f) {
                     IOS.move(0f);
                     hideIosLayer();
@@ -226,6 +235,7 @@ public final class ShadeLayer {
     }
 
     public static void onControlCenterAppearance(boolean visible) {
+        traceIos("controlAppearance " + visible + " enter");
         if (sIosSwitchDriver && visible) return;
         boolean wasControlCenter = IOS.controlCenter;
         IOS.controlCenter(visible);
@@ -242,9 +252,11 @@ public final class ShadeLayer {
             hideIosLayer();
             IosNotificationCenterPresentation.finishPresentation();
         }
+        traceIos("controlAppearance " + visible + " exit");
     }
 
     public static void onNotificationAppearance(boolean visible) {
+        traceIos("notificationAppearance " + visible + " enter");
         if (sIosSwitchDriver && visible) return;
         if (!visible) {
             if (IOS.switching) return;
@@ -252,6 +264,7 @@ public final class ShadeLayer {
             IOS.move(0f);
             hideIosLayer();
             IosNotificationCenterPresentation.finishPresentation();
+            traceIos("notificationAppearance false exit");
             return;
         }
         boolean returning = IOS.controlCenter;
@@ -261,15 +274,18 @@ public final class ShadeLayer {
             IOS.move(1f);
             applyIosProgress();
         }
+        traceIos("notificationAppearance true exit");
     }
 
     public static void onNotificationHidden() {
+        traceIos("notificationHidden enter");
         if (IOS.switching) return;
         cancelIosSettle();
         IOS.gestureTarget(0f, 0f, 0f, false);
         IOS.move(0f);
         if (sIosEnabled) hideIosLayer();
         IosNotificationCenterPresentation.finishPresentation();
+        traceIos("notificationHidden exit");
     }
 
     public static void onSwitchDriverAvailable() {
@@ -280,22 +296,17 @@ public final class ShadeLayer {
      * also fire when the opposite panel collapses, so they cannot determine ownership. */
     public static void onSwitchProgress(float progress, boolean switching) {
         boolean wasSwitching = IOS.switching;
-        boolean leavingNotifications = switching && !wasSwitching
-                && !IOS.controlCenter && IOS.progress > 0f;
+        boolean wasControlCenter = IOS.controlCenter;
         if (!IOS.switchProgress(progress, switching)) return;
         if (!sIosEnabled) return;
         IosNotificationCenterPresentation.setSwitching(IOS.switching);
         cancelIosSettle();
-        applyIosProgress();
-        ViewGroup root = sRoot;
-        boolean reachedControlCenter = wasSwitching && IOS.controlCenter;
-        if ((leavingNotifications || reachedControlCenter) && root != null) {
-            root.postOnAnimation(() -> {
-                if (root == sRoot && sIosEnabled
-                        && (leavingNotifications ? IOS.switching : IOS.controlCenter && !IOS.switching))
-                    ControlCenterBackdropHandoff.restore(root, leavingNotifications);
-            });
+        if (!switching && progress >= 0.999f && (wasControlCenter || wasSwitching)) {
+            IOS.notification();
+            IOS.move(1f);
         }
+        applyIosProgress();
+        if (!switching) traceIos("switch settled endpoint");
     }
 
     private static final android.graphics.Rect IOS_SWITCH_CLIP = new android.graphics.Rect();

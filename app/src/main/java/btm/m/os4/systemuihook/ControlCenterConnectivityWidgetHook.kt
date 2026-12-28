@@ -137,6 +137,7 @@ internal class ControlCenterConnectivityWidgetHook(
     private class CircleSlotViews(
         val circle: FrameLayout,
         val icon: ImageView,
+        val tint: View,
         var lastIconKey: Any? = null,
         var lastStateInt: Int = Int.MIN_VALUE,
         var lastTint: Int = 0,
@@ -197,6 +198,7 @@ internal class ControlCenterConnectivityWidgetHook(
         val collapseDeltaY: Float,
         val expandedSlots: HashMap<SlotKind, ExpandedSlotViews>,
     ) {
+        var direct = false
         var saved: Map<SlotKind, List<SavedConnection>>? = null
         var whenReady: (() -> Unit)? = null
         var morphRunner: GlasmioMorphRunner? = null
@@ -462,14 +464,31 @@ internal class ControlCenterConnectivityWidgetHook(
                         .setId("cc-connectivity:qs-cards:${target.name}")
                         .intercept { chain ->
                             val result = chain.proceed()
-                            val qs = call(field(chain.thisObject, "qsController"), "get")
+                        val controller = chain.thisObject
+                        val qs = call(field(controller, "qsController"), "get")
                             captureQsController(qs)
+                        rebindExistingCards(controller, qs)
                             result
                         }
                 }
         }.onFailure { error ->
             installed.remove(clazz)
             HookModuleLogger.log(module, Log.WARN, "HyperChanger", "Could not hook QSCardsController for connectivity widget", error)
+        }
+    }
+
+    /** Re-apply the custom surface after a SystemUI rebuilds records before layout callbacks fire. */
+    private fun rebindExistingCards(cardsController: Any?, qsController: Any?) {
+        val records = field(cardsController, "cardRecords") as? Iterable<*> ?: return
+        records.forEach { record ->
+            val spec = (call(record, "getSpec") as? String) ?: (field(record, "spec") as? String) ?: return@forEach
+            if (!isCcWidgetSpec(spec)) return@forEach
+            val holder = call(record, "getHolder")
+            val content = (call(holder, "getContentView") as? ViewGroup)
+                ?: (field(holder, "itemView") as? ViewGroup)
+                ?: return@forEach
+            val gridW = ((call(record, "getSpanSize") as? Int) ?: 2).coerceIn(1, 4)
+            bindConnectivityCard(content, qsController, spec, gridW, 2)
         }
     }
 
@@ -724,6 +743,12 @@ internal class ControlCenterConnectivityWidgetHook(
         state.widgetApplied = true
         state.attachedToWindow = card.isAttachedToWindow
 
+        // This widget is built by HyperOS's plugin adapter and never appears as an OEM
+        // QSCardItemView. Register the root and each circular face with the shared Glasmio
+        // capture so the collapsed control-center card does not fall back to MiGlass blur.
+        registerControlCenterGlassView(widgetRoot)
+        state.collapsedSlots.values.forEach { registerControlCenterGlassView(it.circle) }
+
         ensureTileBindings(card, state)
         if (!wasApplied) {
             if (card.isAttachedToWindow) {
@@ -754,6 +779,15 @@ internal class ControlCenterConnectivityWidgetHook(
             clipToPadding = false
             isClickable = true
             isFocusable = true
+            // Keep the collapsed group as one material card. The old path exposed four
+            // independent circles with no shared surface, which read as a broken card.
+            val density = resources.displayMetrics.density
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 24f * density
+                setColor(0x72141B27)
+                setStroke((1f * density).roundToInt().coerceAtLeast(1), 0x66FFFFFF)
+            }
             setOnClickListener {
                 if (state.isGroupCard) showExpandedOverlay(card, state)
             }
@@ -787,7 +821,7 @@ internal class ControlCenterConnectivityWidgetHook(
                 setOnLongClickListener {
                     it.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                     val handled = if (it.parent !== state.miniCluster) {
-                        showNativeDetail(card, state, kind) ||
+                        showNativeDetail(card, state, kind, it as FrameLayout) ||
                             (state.boundGroup != null && invokeSlotLongClick(state, kind))
                     } else {
                         false
@@ -796,12 +830,19 @@ internal class ControlCenterConnectivityWidgetHook(
                     true
                 }
             }
+            val tint = View(context).apply {
+                clipToOutline = true
+                outlineProvider = OVAL_OUTLINE_PROVIDER
+                isClickable = false
+                isFocusable = false
+            }
             val icon = ImageView(context).apply {
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }
+            circle.addView(tint, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER))
             circle.addView(icon, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.CENTER))
-            return CircleSlotViews(circle, icon).also { state.collapsedSlots[kind] = it }
+            return CircleSlotViews(circle, icon, tint).also { state.collapsedSlots[kind] = it }
         }
 
         val miniCluster = FrameLayout(context).apply {
@@ -890,6 +931,11 @@ internal class ControlCenterConnectivityWidgetHook(
                 View.MeasureSpec.makeMeasureSpec(size, View.MeasureSpec.EXACTLY),
             )
             views.circle.layout(x, y, x + size, y + size)
+            views.tint.measure(
+                View.MeasureSpec.makeMeasureSpec(size, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(size, View.MeasureSpec.EXACTLY),
+            )
+            views.tint.layout(0, 0, size, size)
             val iconSize = (size * iconRatio).roundToInt().coerceAtLeast(1)
             val inset = (size - iconSize) / 2
             views.icon.measure(
@@ -1298,76 +1344,12 @@ internal class ControlCenterConnectivityWidgetHook(
         }
     }
 
-    private fun showNativeDetail(card: ViewGroup, state: ConnectivityCardState, kind: SlotKind): Boolean {
+    private fun showNativeDetail(card: ViewGroup, state: ConnectivityCardState, kind: SlotKind, anchor: FrameLayout): Boolean {
         val effectiveKind = effectiveSlotKind(state, kind)
         if (effectiveKind !in setOf(SlotKind.WIFI, SlotKind.BLUETOOTH, SlotKind.CELL)) return false
-        val entry = state.bindings[kind] ?: return false
-        val controller = qsControllerRef?.get() ?: return false
-        return runCatching {
-            val detailAdapter = call(entry.tile, "getDetailAdapter") ?: return false
-            val holder = call(state.nativeRecord, "getHolder") ?: return false
-            // 兜底确保返回动画和假视图委托的 Hook 已挂入（幂等）。
-            val detailController = call(field(controller, "detailController"), "get")
-            detailController?.let { dc ->
-                field(dc, "animator")?.javaClass?.let(::installDetailPanelAnimatorHooks)
-            }
-            val record = entry.detailRecord ?: run {
-                val listController = call(field(controller, "qsListController"), "get") ?: return false
-                val factory = field(listController, "recordFactory") ?: return false
-                val create = factory.javaClass.methods.firstOrNull {
-                    it.name == "create" && it.parameterCount == 2 &&
-                        it.parameterTypes[0] == String::class.java &&
-                        it.parameterTypes[1] == Boolean::class.javaPrimitiveType
-                } ?: return false
-                create.invoke(factory, entry.spec, true).also { created ->
-                    // This record owns the detail lifecycle, not the combination card's
-                    // main view. Reuse our existing tile callback instead of attachQSTile:
-                    // its stock callback would asynchronously overwrite the whole card
-                    // with Wi-Fi/Bluetooth state, even after removeCallback was requested.
-                    val tileField = findField(created.javaClass, "tile") ?: return false
-                    tileField.set(created, entry.tile)
-                    entry.detailRecord = created
-                }
-            }
-            val tilesDelegate = call(record, "getTilesDelegate")
-            if (tilesDelegate != null) {
-                installDetailPanelTilesDelegateHooks(tilesDelegate.javaClass)
-                val existingTiles = call(tilesDelegate, "getTiles") as? Map<*, *>
-                if (existingTiles == null || !existingTiles.containsKey(entry.spec)) {
-                    creatingDetailFakeTiles = true
-                    try {
-                        call(tilesDelegate, "createTiles")
-                    } finally {
-                        creatingDetailFakeTiles = false
-                    }
-                }
-                runCatching { call(tilesDelegate, "updateTile", entry.tile) }
-            }
-            call(record, "setHolder", holder)
-            val showDetail = method(controller.javaClass, "showDetail", 2) ?: return false
-            dismissExpandedOverlay(immediate = true)
-            // 蓝牙 updateItemsRunnable 与移动数据 createDetailView 均要求 QSTileImpl.mShowingDetail == true，
-            // 否则会直接跳过设备/SIM 卡列表加载导致详情页空白。
-            runCatching { findField(entry.tile.javaClass, "mShowingDetail")?.setBoolean(entry.tile, true) }
-            activeDetailSpec = entry.spec
-            activeDetailRecord = WeakReference(record)
-            activeDetailTile = WeakReference(entry.tile)
-            activeDetailFromView = null
-            activeDetailCircle = null
-            // 使用整张组合卡片作为原生详情过渡源，避免 DetailPanelAnimator 按独立大磁贴裁切内部小圆按钮产生半圆残影
-            val cardOrigin = (state.widgetRoot?.parent as? ViewGroup) ?: state.widgetRoot
-            if (cardOrigin != null && cardOrigin.isAttachedToWindow && cardOrigin.width > 0 && cardOrigin.height > 0) {
-                activeDetailFromView = createSlotDetailFromView(holder, cardOrigin)
-                activeDetailCircle = WeakReference(cardOrigin)
-            }
-            // QSController owns detailRecord, setDetailListening and the toggle/scan
-            // callbacks. Routing only the adapter creates an empty WLAN/BT page.
-            showDetail.invoke(controller, true, record)
-            runCatching { call(detailAdapter, "updateItems") }
-            true
-        }.onFailure { error ->
-            HookModuleLogger.log(module, Log.WARN, "HyperChanger", "Native connectivity detail unavailable for $kind", error)
-        }.getOrDefault(false)
+        if (anchor.width <= 0 || !anchor.isShown || state.bindings[kind] == null) return false
+        showExpandedOverlay(card, state, kind to anchor)
+        return activeOverlay?.direct == true
     }
 
     private fun createSlotDetailFromView(holder: Any, circle: ViewGroup): Any? = runCatching {
@@ -1452,6 +1434,16 @@ internal class ControlCenterConnectivityWidgetHook(
                 views.circle.background = it
             }
             bg.setColor(circleColor)
+            views.tint.background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                val alpha = when {
+                    unavailable -> 0x16
+                    active -> 0x52
+                    else -> 0x2A
+                }
+                setColor((circleColor and 0x00FFFFFF) or (alpha shl 24))
+                setStroke((0.7f * card.resources.displayMetrics.density).roundToInt().coerceAtLeast(1), 0x55FFFFFF)
+            }
             val iconObj = resolveTileIconObject(tileState)
             val stableMiShare = displayKind == SlotKind.MISHARE &&
                 views.lastStateInt == stateInt &&
@@ -1753,12 +1745,17 @@ internal class ControlCenterConnectivityWidgetHook(
         return rootView to childOfRoot
     }
 
-    private fun showExpandedOverlay(card: ViewGroup, cardState: ConnectivityCardState) {
+    private fun showExpandedOverlay(
+        card: ViewGroup,
+        cardState: ConnectivityCardState,
+        direct: Pair<SlotKind, FrameLayout>? = null,
+    ) {
         dismissExpandedOverlay(immediate = true)
         ensureTileBindings(card, cardState)
         setTileBindingsListening(cardState, true)
 
-        val (host, hiddenPanelTarget) = resolveOverlayHostAndPanelTarget(card) ?: return
+        val (host, resolvedHiddenPanelTarget) = resolveOverlayHostAndPanelTarget(card) ?: return
+        val hiddenPanelTarget = resolvedHiddenPanelTarget.takeIf { direct == null }
         val context = card.context
         val pluginLoader = card.javaClass.classLoader
         val d = context.resources.displayMetrics.density
@@ -1831,7 +1828,9 @@ internal class ControlCenterConnectivityWidgetHook(
             clipToPadding = false
         }
 
-        if (cardState.boundGroup != null) {
+        if (direct != null) {
+            scrollView.visibility = View.GONE
+        } else if (cardState.boundGroup != null) {
             addGroupOverlayRows(
                 card = card,
                 cardState = cardState,
@@ -1951,9 +1950,8 @@ internal class ControlCenterConnectivityWidgetHook(
             ),
         )
         val liquidGlassEnabled = glassPreferences?.let(::readControlCenterLiquidGlass) == true
-        val sourceShell = GlasmioCardShellOverlayView(context, host, useLiquidGlass = liquidGlassEnabled).apply {
-            setSourceForeground(capturePureForegroundBitmap(cardState.widgetRoot, card.width, card.height))
-        }
+        val sourceShell = GlasmioCardShellOverlayView(context, host, useLiquidGlass = liquidGlassEnabled)
+        sourceShell.visibility = View.GONE
         overlayRoot.alpha = 1f
         overlayRoot.addView(
             sourceShell,
@@ -1991,10 +1989,6 @@ internal class ControlCenterConnectivityWidgetHook(
         val measuredScrollH = stack.measuredHeight.coerceIn(totalWidth, scrollMaxH).toFloat()
         val measuredContentH = (measuredScrollH - stackPadY * 2).coerceAtLeast(totalWidth * 0.5f)
 
-        // 【严格单层交接】：展开瞬间隐藏原 2x2 快捷中心卡片，由唯一 sourceShell 接管过渡
-        card.visibility = View.INVISIBLE
-        notifyControlCenterOverlayMutated()
-
         val overlayRecord = ActiveConnectivityOverlay(
             cardRef = WeakReference(card),
             cardState = cardState,
@@ -2008,8 +2002,10 @@ internal class ControlCenterConnectivityWidgetHook(
             collapseDeltaY = initialDeltaY,
             expandedSlots = expandedSlots,
         )
+        overlayRecord.direct = direct != null
         activeOverlay = overlayRecord
         val activeKinds = expandedSlots.keys.mapTo(HashSet()) { effectiveSlotKind(cardState, it) }
+        direct?.let { activeKinds.add(effectiveSlotKind(cardState, it.first)) }
         val needWifiSaved = SlotKind.WIFI in activeKinds
         val needBtSaved = SlotKind.BLUETOOTH in activeKinds
         val needCellSaved = SlotKind.CELL in activeKinds
@@ -2043,26 +2039,22 @@ internal class ControlCenterConnectivityWidgetHook(
             },
             onForceClose = { dismissExpandedOverlay(immediate = true) },
         )
+        if (direct != null) {
+            overlayRoot.post {
+                if (activeOverlay === overlayRecord) {
+                    if (direct.second.isShown && overlayRoot.width > 0)
+                        showDetailPopup(cardState, direct.first, direct.second)
+                    if (detailPopup == null && overlayRecord.whenReady == null)
+                        dismissExpandedOverlay(immediate = true)
+                }
+            }
+            return
+        }
         refreshAllSlots(card, cardState)
 
         // 使用 1:1 Glasmio 多通道二阶物理弹簧 + GPU RenderEffect 动态模糊聚焦（从 2x2 快捷中心卡片锚点水滴弹展）
         val smoothEase = android.view.animation.PathInterpolator(0.22f, 1f, 0.36f, 1f)
-        hiddenPanelTarget?.let { target ->
-            target.animate().cancel()
-            target.scaleX = 1f
-            target.scaleY = 1f
-            target.animate()
-                .alpha(0f)
-                .setDuration(190L)
-                .setInterpolator(smoothEase)
-                .withEndAction {
-                    if (activeOverlay === overlayRecord) {
-                        target.visibility = View.INVISIBLE
-                    }
-                }
-                .start()
-        }
-
+        hiddenPanelTarget?.animate()?.cancel()
         val cardW = card.width.coerceAtLeast(1).toFloat()
         val cardH = card.height.coerceAtLeast(1).toFloat()
         val cardLeft = (cardLoc[0] - hostLoc[0]) + (cardW * card.scaleX - cardW) * 0.5f
@@ -2093,7 +2085,10 @@ internal class ControlCenterConnectivityWidgetHook(
         val panelRunner = GlasmioMorphRunner(
             motion = panelMotion,
             onFrame = { f ->
-                sourceShell.updateFrame(f)
+                // Keep the live tile material through both endpoints.
+                val reveal = f.contentProgress.coerceIn(0f, 1f)
+                hiddenPanelTarget?.alpha = 1f - reveal
+                if (hiddenPanelTarget == null) card.alpha = 1f - reveal
                 val svW = scrollView.width.takeIf { it > 0 }?.toFloat() ?: scrollMeasureW.toFloat()
                 val svH = scrollView.height.takeIf { it > 0 }?.toFloat() ?: measuredScrollH
                 scrollView.pivotX = svW * 0.5f
@@ -2107,6 +2102,7 @@ internal class ControlCenterConnectivityWidgetHook(
             onSettled = { isExpanded ->
                 if (!isExpanded) {
                     panelFlex.cancel()
+                    hiddenPanelTarget?.alpha = 1f
                     overlayRecord.restoreSourceCard()
                     sourceShell.release()
                     if (dismissingOverlay === overlayRecord) dismissingOverlay = null
@@ -2429,7 +2425,11 @@ internal class ControlCenterConnectivityWidgetHook(
                     outline.setRoundRect(0, 0, view.width, view.height, cornerRadiusPx)
                 }
             }
-            attachGlasmioPressFeedback(this, cornerRadiusPx, pressScale = 1.035f)
+            attachGlasmioPressFeedback(
+                this,
+                cornerRadiusPx,
+                pressScale = GlasmioNativeMaterialProfile.PRESS_SCALE,
+            )
             setOnClickListener {
                 it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 onClick()
@@ -2565,7 +2565,9 @@ internal class ControlCenterConnectivityWidgetHook(
         val context = anchor.context
         val maxMenuWidth = (overlay.stack.width - overlay.stack.paddingLeft - overlay.stack.paddingRight)
             .takeIf { it > 0 } ?: overlay.overlayRoot.width
-        val width = minOf(overlay.overlayRoot.width, maxMenuWidth, (anchor.width * 1.61f).roundToInt())
+        val width = if (overlay.direct) minOf((overlay.overlayRoot.width * .72f).roundToInt(),
+            (340f * context.resources.displayMetrics.density).roundToInt())
+            else minOf(overlay.overlayRoot.width, maxMenuWidth, (anchor.width * 1.61f).roundToInt())
         if (width <= 0) return
         val rowHeight = (width * .172f).roundToInt().coerceAtLeast(1)
         val pad = rowHeight / 6
@@ -2626,7 +2628,10 @@ internal class ControlCenterConnectivityWidgetHook(
                 isNativeTileMaterialEnabled(pluginLoader, context) && applyNativeTileMaterial(pluginLoader, view)
             },
             dismiss = { dismissDetailPopup() },
-            finished = { detailPopup = null },
+            finished = {
+                detailPopup = null
+                if (overlay.direct && activeOverlay === overlay) dismissExpandedOverlay(immediate = true)
+            },
         )
         detailPopup = morph
         morph.open()
@@ -2744,17 +2749,20 @@ internal class ControlCenterConnectivityWidgetHook(
                 prev.overlayRoot.animate().cancel()
                 prev.scrollView.animate().cancel()
                 prev.stack.animate().cancel()
+                prev.hiddenPanelTarget?.alpha = 1f
                 prev.restoreSourceCard()
                 prev.sourceShell.release()
                 runCatching { prev.host.removeView(prev.overlayRoot) }
             }
         }
         val current = activeOverlay ?: return
+        if (current.direct && !immediate && dismissDetailPopup()) return
         current.panelFlex?.cancel()
-        dismissDetailPopup(immediate = true)
         activeOverlay = null
+        current.whenReady = null
+        dismissDetailPopup(immediate = true)
         ControlCenterOverlayBackRouter.clearActiveOverlay(current)
-        if (immediate) {
+        if (immediate || current.direct) {
             current.morphRunner?.cancel()
             current.portalLens?.clear(current.stack)
             applyGlasmioBlurEffect(current.stack, 0f)
@@ -2773,24 +2781,6 @@ internal class ControlCenterConnectivityWidgetHook(
             runCatching { current.host.removeView(current.overlayRoot) }
             overlayChanged(null)
             return
-        }
-        // 收回前刷新 2x2 快捷中心源前景（同步最新开关色/状态）
-        current.cardRef.get()?.let { card ->
-            current.sourceShell.setSourceForeground(
-                capturePureForegroundBitmap(current.cardState.widgetRoot, card.width, card.height),
-            )
-        }
-        val smoothEase = android.view.animation.PathInterpolator(0.22f, 1f, 0.36f, 1f)
-        current.hiddenPanelTarget?.let { target ->
-            target.animate().cancel()
-            target.visibility = View.VISIBLE
-            target.scaleX = 1f
-            target.scaleY = 1f
-            target.animate()
-                .alpha(1f)
-                .setDuration(210L)
-                .setInterpolator(smoothEase)
-                .start()
         }
         val runner = current.morphRunner
         if (runner != null) {

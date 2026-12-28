@@ -32,12 +32,18 @@ internal fun setLiquidGlassEnabled(context: Context, service: XposedService?, en
 
 internal fun syncFixedGlassStyles(context: Context, service: XposedService) {
     val prefs = context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE)
+    migrateMeiloxGlassProfile(prefs)
     val remote = service.getRemotePreferences(REMOTE_PREFERENCE_GROUP)
     val clearFrostEnabled = prefs.getBoolean(KEY_CLEAR_FROST_ENABLED, false)
     val liquidGlassEnabled = !clearFrostEnabled && prefs.getBoolean(KEY_LIQUID_GLASS_ENABLED, false)
     val edit = remote.edit()
     for (slot in SoftGlassSlot.entries) edit.putString(slot.key, slot.read(prefs).id)
     edit.putFloat(KEY_MEILOX_GLASS_DIFFUSION, readMeiloxGlassDiffusion(prefs))
+    val tuning = readMeiloxGlassTuning(prefs)
+    edit.putFloat(KEY_MEILOX_REFRACTION_SCALE, tuning.refractionScale)
+        .putFloat(KEY_MEILOX_BORDER_OPACITY, tuning.borderOpacity)
+        .putFloat(KEY_MEILOX_BOTTOM_SHADE, tuning.bottomShade)
+        .putInt(KEY_MEILOX_PROFILE_VERSION, 2)
     edit.putBoolean(KEY_LIQUID_GLASS_ENABLED, liquidGlassEnabled)
     edit.putBoolean(KEY_CLEAR_FROST_ENABLED, clearFrostEnabled)
     edit.remove(KEY_CC_LIQUID_GLASS).apply()

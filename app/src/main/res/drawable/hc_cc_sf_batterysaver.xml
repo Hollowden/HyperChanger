@@ -1,0 +1,7 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="32dp" android:height="32dp" android:viewportWidth="64" android:viewportHeight="64">
+    <group android:name="pulse" android:pivotX="32" android:pivotY="32">
+        <path android:name="battery" android:fillColor="#FFFFFFFF" android:pathData="M10,18h40v28H10zM52,26h4v12h-4z" />
+        <path android:fillColor="#FFFFFFFF" android:pathData="M30,22h6v10h8v6h-8v10h-6V38h-8v-6h8z" />
+    </group>
+</vector>

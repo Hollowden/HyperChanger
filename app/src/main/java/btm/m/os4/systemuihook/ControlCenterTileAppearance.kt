@@ -10,7 +10,7 @@ internal fun ccTileAccent(spec: String?): Int = when (spec) {
     "batterysaver", "superpower" -> 0xFFFFCC00.toInt()
     "cell", "hotspot" -> 0xFF34C759.toInt()
     "quietmode" -> 0xFF6457F5.toInt()
-    "wifi", "misharetile", "quickshare", "bt", "milinkcast", "location", "gps", "flashlight" -> 0xFF1E91FE.toInt()
+    "wifi", "misharetile", "quickshare", "bt", "milinkcast", "location", "gps", "flashlight" -> 0xFF0A84FF.toInt()
     else -> Color.rgb(54, 56, 62)
 }
 
@@ -26,8 +26,8 @@ internal object CcConnectionAppearance {
 
     fun face(slot: String, state: Int): Int = when (state) {
         2 -> filled[slot]?.let(::ccTileAccent) ?: 0xFFF4FAFD.toInt()
-        0 -> 0x338F9CB7
-        else -> 0x5A829FDF
+        0 -> 0x6A5D687A.toInt()
+        else -> 0x805A7899.toInt()
     }
 
     fun ink(slot: String, state: Int): Int = when {

@@ -173,6 +173,7 @@ private const val CONTROL_CENTER_POWER_PATH =
 private val gestureMaterialOverlays = Collections.synchronizedMap(WeakHashMap<View, View>())
 
 class HyperSystemUiModule : XposedModule() {
+    private var detailTargetsRecoveryScheduled = false
     private val controlCenterTopButtonsPlacement = ControlCenterTopButtonsPlacement()
     private val liquidGlass by lazy { ControlCenterLiquidGlass(this) }
     private val controlCenterHooks by lazy {
@@ -2122,13 +2123,20 @@ class HyperSystemUiModule : XposedModule() {
                             hideControlCenterTopButtons()
                         } else {
                             controller?.let { installControlCenterTopButtons(it, preferences) }
-                            // Switching from the notification shade to the control center
-                            // horizontally can make the header visible without emitting an
-                            // expand-progress callback.  In that path the injected buttons
-                            // remain in their default hidden-by-collapse state until the user
-                            // pulls down once more.  A visible header means the panel is already
-                            // shown, so synchronize the buttons to the fully expanded state.
-                            if (visible == true) updateControlCenterTopButtonsProgress(1f)
+                            // The header is attached before the panel body during a cold pull.
+                            // Treating header visibility as a fully expanded panel exposed the
+                            // injected buttons over a blurred desktop for one or more frames.
+                            // Let the real expand-progress callback own their visibility.
+                            val expand = synchronized(controlCenterButtonsLock) {
+                                controlCenterExpandController
+                            }
+                            if (expand != null) {
+                                updateControlCenterTopButtonsProgress(
+                                    controlCenterExpansionProgress(expand),
+                                )
+                            } else {
+                                hideControlCenterTopButtons()
+                            }
                         }
                         result
                     }
@@ -2304,13 +2312,27 @@ class HyperSystemUiModule : XposedModule() {
     ) {
         if (!ModuleSafetyRuntime.allows(SafetySection.CONTROL_CENTER)) return
         if (controlCenterExpandLifecycleHookInstalled) return
-        if (controlCenterClassDiscoveryInProgress.get() == true && alreadyLoadedClass == null) return
+        if (!controlCenterExpandLifecycleHookInstalling.compareAndSet(false, true)) return
+        if (controlCenterClassDiscoveryInProgress.get() == true && alreadyLoadedClass == null) {
+            controlCenterExpandLifecycleHookInstalling.set(false)
+            return
+        }
         runCatching {
             val expandClass = alreadyLoadedClass
                 ?.takeIf { it.name == CONTROL_CENTER_EXPAND_CONTROLLER_CLASS }
                 ?: classLoader.loadClass(CONTROL_CENTER_EXPAND_CONTROLLER_CLASS)
+            btm.m.os4.systemuihook.HookModuleLogger.log(
+                this,
+                Log.INFO,
+                TAG,
+                "Control-center expand class discovered: ${expandClass.name}, methods=${expandClass.methods.size}",
+            )
             var count = 0
-            expandClass.methods.filter { method ->
+            val candidateMethods = (expandClass.declaredMethods.asSequence() + expandClass.methods.asSequence())
+                .distinctBy { method ->
+                    method.name + method.parameterTypes.joinToString(",") { it.name }
+                }
+                .filter { method ->
                 (method.name == "onExpandChange" && method.parameterCount == 3 &&
                     method.parameterTypes[0] == Float::class.javaPrimitiveType &&
                     method.parameterTypes[1] == Float::class.javaPrimitiveType &&
@@ -2319,13 +2341,32 @@ class HyperSystemUiModule : XposedModule() {
                         method.parameterTypes.all { it == Boolean::class.javaPrimitiveType }) ||
                     ((method.name in setOf("onStart", "onStop", "onExpandCancel")) && method.parameterCount == 0) ||
                     (method.name == "onExpandFinish" && method.parameterCount == 1) ||
-                    (method.name in setOf("notifyBlurRatioChanged", "notifyStretchHeightChanged") &&
-                        method.parameterTypes.contentEquals(arrayOf(Float::class.javaPrimitiveType)))
-            }.forEachIndexed { index, method ->
-                hookDeoptimized(method)
+                    (method.name == "notifyBlurRatioChanged" &&
+                        method.parameterTypes.contentEquals(arrayOf(Float::class.javaPrimitiveType))) ||
+                    (method.name == "notifyStretchHeightChanged" &&
+                        method.parameterTypes.contentEquals(arrayOf(Float::class.javaPrimitiveType))) ||
+                    (method.name == "notifyExpandHeightChanged" && method.parameterCount == 4)
+                }
+                .toList()
+            if (readControlCenterLiquidGlass(preferences)) runCatching {
+                val loader = expandClass.classLoader ?: classLoader
+                val blur = loader.loadClass("miui.systemui.controlcenter.windowview.BlurController")
+                hookDeoptimized(blur.getDeclaredMethod("setBlurRatio", Float::class.javaPrimitiveType))
                     .setExceptionMode(ExceptionMode.PROTECTIVE)
-                    .setId("control-center:top-buttons-expand-$index")
+                    .setId("control-center:gesture-blur")
                     .intercept { chain ->
+                        val t = chain.getArg(0) as Float
+                        if (t > 0f && t < 1f && !btm.m.os4.systemuihook.hypermusiccover.ShadeLayer.isShadeSwitching())
+                            chain.proceed(arrayOf(t * t * (2f - t)))
+                        else chain.proceed()
+                    }
+            }
+            candidateMethods.forEachIndexed { index, method ->
+                runCatching {
+                    hookDeoptimized(method)
+                        .setExceptionMode(ExceptionMode.PROTECTIVE)
+                        .setId("control-center:top-buttons-expand-$index")
+                        .intercept { chain ->
                         when (method.name) {
                             "onExpandChange" -> controlCenterPullWidth.beginDrag()
                             "onExpandFinish", "onExpandCancel" -> controlCenterPullWidth.release(chain.thisObject)
@@ -2349,8 +2390,19 @@ class HyperSystemUiModule : XposedModule() {
                             controlCenterExpandController = chain.thisObject
                         }
                         when (method.name) {
-                            "onStart" ->
-                                controlCenterHooks.onLiquidGlassPanelVisibility(chain.thisObject, preferences, true)
+                            "onStart" -> {
+                                // onStart fires while the vendor root is still preparing its
+                                // first frame. Activating the composed backdrop here paints a
+                                // full-screen blur before notifications or control-center
+                                // cards exist. The first onExpandChange callback below is the
+                                // authoritative visible transition.
+                                controlCenterHooks.onLiquidGlassPanelVisibility(
+                                    chain.thisObject,
+                                    preferences,
+                                    false,
+                                )
+                                hideControlCenterTopButtons()
+                            }
                             "onExpandChange" -> {
                                 val progress = controlCenterExpansionProgress(chain.thisObject)
                                 updateControlCenterTopButtonsProgress(progress)
@@ -2382,8 +2434,17 @@ class HyperSystemUiModule : XposedModule() {
                             }
                         }
                         result
-                    }
-                count++
+                        }
+                    count++
+                }.onFailure { error ->
+                    btm.m.os4.systemuihook.HookModuleLogger.log(
+                        this,
+                        Log.DEBUG,
+                        TAG,
+                        "Control-center expand method hook unavailable: ${method.name}",
+                        error,
+                    )
+                }
             }
             if (count > 0) {
                 controlCenterExpandLifecycleHookInstalled = true
@@ -2392,6 +2453,7 @@ class HyperSystemUiModule : XposedModule() {
         }.onFailure { error ->
             btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.DEBUG, TAG, "Control-center expand lifecycle hook unavailable", error)
         }
+        if (!controlCenterExpandLifecycleHookInstalled) controlCenterExpandLifecycleHookInstalling.set(false)
     }
 
     private fun hideControlCenterTopButtons() {
@@ -3937,14 +3999,26 @@ class HyperSystemUiModule : XposedModule() {
             name.startsWith("com.android.systemui.") ||
             name.startsWith("com.android.keyguard.") ||
             name.startsWith("com.miui.") ||
-            name.startsWith("com.xiaomi.")
+            name.startsWith("com.xiaomi.") ||
+            name == "androidx.recyclerview.widget.RecyclerView"
     }
 
     private fun handleDynamicIslandDiscoveredClass(
         loadedClass: Class<*>,
         preferences: SharedPreferences,
     ) {
-        if (controlCenterClassDiscoveryInProgress.get() == true) return
+        if (controlCenterClassDiscoveryInProgress.get() == true) {
+            // Plugin classes are often resolved from inside another discovery callback.
+            // The old guard dropped those classes permanently, which left the secondary
+            // detail animator unhooked after a cold SystemUI start. Re-dispatch only the
+            // control-center target classes after the outer callback returns.
+            if (loadedClass.name in ControlCenterConnectivityWidgetHook.TARGET_CLASSES) {
+                Handler(Looper.getMainLooper()).post {
+                    handleDynamicIslandDiscoveredClass(loadedClass, preferences)
+                }
+            }
+            return
+        }
         controlCenterClassDiscoveryInProgress.set(true)
         try {
             controlCenterHooks.onHeaderClassLoaded(loadedClass, preferences)
@@ -3968,6 +4042,13 @@ class HyperSystemUiModule : XposedModule() {
                         loadedClass.name == CONTROL_CENTER_CONTENT_DISTRIBUTOR_CLASS
                     ) {
                         installControlCenterEditButtonHook(pluginClassLoader, preferences, loadedClass)
+                        // The plugin is often loaded well after the package callback's retry
+                        // window.  During this discovery callback the re-entry guard deliberately
+                        // blocks class-loader based hooks, so schedule the lifecycle hook after
+                        // the guard is cleared instead of relying on the early retries.
+                        Handler(Looper.getMainLooper()).post {
+                            installControlCenterExpandLifecycleHook(pluginClassLoader, preferences)
+                        }
                     }
                     if (loadedClass.name == CONTROL_CENTER_MAIN_PANEL_CONTROLLER_CLASS) {
                         installControlCenterMainPanelHook(pluginClassLoader, preferences, loadedClass)
@@ -4052,6 +4133,32 @@ class HyperSystemUiModule : XposedModule() {
             }
         }
         dynamicIslandClassDiscoveryPrefs?.let { prefs ->
+            if (!detailTargetsRecoveryScheduled &&
+                name in setOf(
+                    ControlCenterConnectivityWidgetHook.QS_CARD_ITEM_VIEW,
+                    ControlCenterConnectivityWidgetHook.QS_CONTROLLER,
+                    ControlCenterConnectivityWidgetHook.QS_CARDS_CONTROLLER,
+                )
+            ) {
+                detailTargetsRecoveryScheduled = true
+                val pluginLoader = loadedClass.classLoader
+                Handler(Looper.getMainLooper()).post {
+                    listOf(
+                        ControlCenterConnectivityWidgetHook.DETAIL_PANEL_ANIMATOR,
+                        ControlCenterConnectivityWidgetHook.DETAIL_PANEL_TILES_DELEGATE,
+                        "miui.systemui.controlcenter.panel.main.MainPanelAnimController",
+                    ).forEach { targetName ->
+                        runCatching { pluginLoader?.loadClass(targetName) }.getOrNull()?.let { target ->
+                            controlCenterHooks.onHeaderClassLoaded(target, prefs)
+                        }
+                    }
+                }
+            }
+            if (name in ControlCenterConnectivityWidgetHook.TARGET_CLASSES) {
+                Handler(Looper.getMainLooper()).post {
+                    controlCenterHooks.onHeaderClassLoaded(loadedClass, prefs)
+                }
+            }
             handleDynamicIslandDiscoveredClass(loadedClass, prefs)
         }
     }
@@ -4075,23 +4182,44 @@ class HyperSystemUiModule : XposedModule() {
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("unified-class-discovery")
                 .intercept { chain ->
-                    val requestedName = chain.getArg(0) as? String
-                    val loadedClass = chain.proceed() as? Class<*> ?: return@intercept null
-                    if (isCandidateDiscoveryClassName(requestedName)) {
-                        dispatchUnifiedDiscoveredClass(loadedClass)
+                    // Discovery handlers themselves resolve vendor classes.  Without a
+                    // per-thread guard every nested ClassLoader.loadClass call re-enters
+                    // this hook and can stall SystemUI's main thread during plugin/AOD
+                    // inflation.  Keep nested loads on the original path and dispatch
+                    // only the outermost request.
+                    if (unifiedClassDiscoveryInProgress.get() == true) {
+                        return@intercept chain.proceed()
                     }
-                    loadedClass
+                    unifiedClassDiscoveryInProgress.set(true)
+                    val requestedName = chain.getArg(0) as? String
+                    try {
+                        val loadedClass = chain.proceed() as? Class<*> ?: return@intercept null
+                        if (isCandidateDiscoveryClassName(requestedName)) {
+                            dispatchUnifiedDiscoveredClass(loadedClass)
+                        }
+                        loadedClass
+                    } finally {
+                        unifiedClassDiscoveryInProgress.remove()
+                    }
                 }
             hook(loadClassWithResolveMethod)
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .setId("unified-class-discovery-resolve")
                 .intercept { chain ->
-                    val requestedName = chain.getArg(0) as? String
-                    val loadedClass = chain.proceed() as? Class<*> ?: return@intercept null
-                    if (isCandidateDiscoveryClassName(requestedName)) {
-                        dispatchUnifiedDiscoveredClass(loadedClass)
+                    if (unifiedClassDiscoveryInProgress.get() == true) {
+                        return@intercept chain.proceed()
                     }
-                    loadedClass
+                    unifiedClassDiscoveryInProgress.set(true)
+                    val requestedName = chain.getArg(0) as? String
+                    try {
+                        val loadedClass = chain.proceed() as? Class<*> ?: return@intercept null
+                        if (isCandidateDiscoveryClassName(requestedName)) {
+                            dispatchUnifiedDiscoveredClass(loadedClass)
+                        }
+                        loadedClass
+                    } finally {
+                        unifiedClassDiscoveryInProgress.remove()
+                    }
                 }
             btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.INFO, TAG, "Installed unified SystemUI class discovery hook")
         }.onFailure { error ->
@@ -4117,6 +4245,42 @@ class HyperSystemUiModule : XposedModule() {
             runCatching { systemUiClassLoader.loadClass(CONTROL_CENTER_EXPAND_CONTROLLER_CLASS) }
                 .getOrNull()
                 ?.let { handleDynamicIslandDiscoveredClass(it, preferences) }
+            // HyperOS 4 keeps the control-center panel classes in the lazily attached
+            // miui.systemui.plugin class loader.  They can already be defined before the
+            // global ClassLoader discovery hook is installed, and the SystemUI loader cannot
+            // resolve them.  Reuse the main-panel controller's loader to recover the existing
+            // adapter and card classes at package startup, otherwise the tile-layout and
+            // connectivity hooks never see MainPanelAdapter after a SystemUI restart.
+            val pluginLoader = runCatching {
+                systemUiClassLoader.loadClass(CONTROL_CENTER_MAIN_PANEL_CONTROLLER_CLASS)?.classLoader
+            }.getOrNull()
+            val pluginClasses = listOf(
+                // MainPanelAnimController is often defined before unified discovery
+                // starts. Recover it from the already attached plugin loader so the
+                // native secondary-page backdrop hook is installed on cold starts.
+                "miui.systemui.controlcenter.panel.main.MainPanelAnimController",
+                "miui.systemui.controlcenter.panel.main.recyclerview.MainPanelAdapter",
+                "miui.systemui.controlcenter.qs.tileview.QSCardItemView",
+                "miui.systemui.controlcenter.qs.QSController",
+                "miui.systemui.controlcenter.panel.main.qs.QSCardsController",
+                "miui.systemui.controlcenter.panel.secondary.detail.DetailPanelAnimator",
+                "miui.systemui.controlcenter.panel.secondary.detail.DetailPanelTilesDelegate",
+            )
+            pluginLoader?.let { loader ->
+                pluginClasses.forEach { name ->
+                    runCatching { loader.loadClass(name) }.getOrNull()?.let { loaded ->
+                        handleDynamicIslandDiscoveredClass(loaded, preferences)
+                        if (loaded.name in ControlCenterConnectivityWidgetHook.TARGET_CLASSES) {
+                            // Some secondary-panel classes are already defined before the
+                            // unified ClassLoader hook is installed. Re-deliver them after
+                            // plugin discovery so connectivity detail transitions are wired.
+                            Handler(Looper.getMainLooper()).post {
+                                controlCenterHooks.onHeaderClassLoaded(loaded, preferences)
+                            }
+                        }
+                    }
+                }
+            }
             btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.INFO, TAG, "Registered dynamic-island plugin class discovery in unified hook")
         }.onFailure { error ->
             btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not run initial dynamic-island plugin class discovery", error)
@@ -13212,6 +13376,7 @@ class HyperSystemUiModule : XposedModule() {
         )
         private val classDiscoveryHookLock = Any()
         @Volatile private var classDiscoveryHookInstalled = false
+        private val unifiedClassDiscoveryInProgress = ThreadLocal.withInitial<Boolean> { false }
         @Volatile private var softGlassThemeClassLoadPrefs: SharedPreferences? = null
         @Volatile private var cornerClassDiscoveryPrefs: SharedPreferences? = null
         @Volatile private var dynamicIslandClassDiscoveryPrefs: SharedPreferences? = null
@@ -13237,6 +13402,7 @@ class HyperSystemUiModule : XposedModule() {
         private var controlCenterContentDistributorHookInstalled = false
         private var controlCenterTopButtonsHookInstalled = false
         private var controlCenterExpandLifecycleHookInstalled = false
+        private val controlCenterExpandLifecycleHookInstalling = AtomicBoolean(false)
         private var globalActionsHookInstalled = false
         private var controlCenterTouchHookInstalled = false
         private var controlCenterTouchDispatchHookInstalled = false

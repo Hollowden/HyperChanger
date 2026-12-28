@@ -71,6 +71,8 @@ class HookApplication : Application(), XposedServiceHelper.OnServiceListener {
                 .onFailure { ModuleLog.w("NavigationBadges", "Could not sync navigation badge setting", it) }
             runCatching { ModuleHotReloadSettingsStore(this).syncRemote(service) }
                 .onFailure { ModuleLog.w("HotReload", "Could not sync hot reload setting", it) }
+            runCatching { ControlCenterSfIconSettingsStore(this).syncRemote(service) }
+                .onFailure { ModuleLog.w("ControlCenterSfIcons", "Could not sync SF icon settings", it) }
             runCatching { ModuleSafetySettingsStore(this).syncRemote(service) }
                 .onFailure { ModuleLog.w("ModuleSafety", "Could not sync safety settings", it) }
             runCatching { CustomDepthWallpaperSettingsStore(this).syncRemote(service) }

@@ -7,7 +7,9 @@ import org.json.JSONObject
 internal enum class FixedGlassStyle(val id: String, val label: String) {
     CONTROL("control", "控制中心玻璃"),
     CLEAR("clear", "桌面全透玻璃"),
-    MEILOX("meilox", "MeiloX 液态玻璃");
+    // Keep the preference id for backward compatibility. The implementation is the Glasmio/iOS
+    // 27 AIR recipe used by both the module app and the native SystemUI adapter.
+    MEILOX("meilox", "Glasmio 液态玻璃");
 
     // HGLS and the assistant apply relative factors to the surface supplied by their host.
     val nativeAdjustments: Map<String, Int> by lazy {
