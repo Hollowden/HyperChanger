@@ -1,4 +1,0 @@
--keep class io.github.amadeusssssss.hypertransit.Main { *; }
--dontwarn io.github.libxposed.**
--keep class io.github.libxposed.api.** { *; }
--repackageclasses

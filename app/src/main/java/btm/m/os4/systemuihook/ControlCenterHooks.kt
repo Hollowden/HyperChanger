@@ -52,12 +52,20 @@ internal class ControlCenterHooks(
         controlCenterHeaderHeightHook.install(classLoader, preferences)
         controlCenterCarrierHook.install(classLoader, preferences)
         controlCenterClockHook.install(classLoader, preferences)
-        controlCenterTileLayoutHook.install(classLoader, preferences)
-        controlCenterFocusModeHook.install(classLoader, preferences)
-        controlCenterConnectivityWidgetHook.install(classLoader, preferences)
+        if (module.useKaltsitTiles) {
+            module.auroraCenter.installTiles(classLoader, preferences)
+        } else {
+            controlCenterTileLayoutHook.install(classLoader, preferences)
+            controlCenterFocusModeHook.install(classLoader, preferences)
+            controlCenterConnectivityWidgetHook.install(classLoader, preferences)
+        }
         ControlCenterOverlayBackRouter.install(module, classLoader)
-        controlCenterMultiPageHook.install(classLoader, preferences)
-        controlCenterMediaBigCoverHook.install(classLoader, preferences)
+        if (module.useKaltsitGlass) {
+            module.auroraCenter.installMaterial(classLoader, preferences)
+        } else {
+            controlCenterMultiPageHook.install(classLoader, preferences)
+            controlCenterMediaBigCoverHook.install(classLoader, preferences)
+        }
         classicControlCenterHook.install(classLoader, preferences)
         controlCenterTileSmoothingHook.install(classLoader, preferences)
     }
@@ -67,12 +75,20 @@ internal class ControlCenterHooks(
         controlCenterHeaderHeightHook.onClassLoaded(loadedClass, preferences)
         controlCenterCarrierHook.onClassLoaded(loadedClass, preferences)
         controlCenterClockHook.onClassLoaded(loadedClass, preferences)
-        controlCenterTileLayoutHook.onClassLoaded(loadedClass, preferences)
-        controlCenterFocusModeHook.onClassLoaded(loadedClass, preferences)
-        controlCenterConnectivityWidgetHook.onClassLoaded(loadedClass, preferences)
+        if (module.useKaltsitTiles) {
+            module.auroraCenter.onClassLoadedTiles(loadedClass, preferences)
+        } else {
+            controlCenterTileLayoutHook.onClassLoaded(loadedClass, preferences)
+            controlCenterFocusModeHook.onClassLoaded(loadedClass, preferences)
+            controlCenterConnectivityWidgetHook.onClassLoaded(loadedClass, preferences)
+        }
         ControlCenterOverlayBackRouter.onClassLoaded(module, loadedClass)
-        controlCenterMultiPageHook.onClassLoaded(loadedClass, preferences)
-        controlCenterMediaBigCoverHook.onClassLoaded(loadedClass, preferences)
+        if (module.useKaltsitGlass) {
+            module.auroraCenter.onClassLoadedMaterial(loadedClass, preferences)
+        } else {
+            controlCenterMultiPageHook.onClassLoaded(loadedClass, preferences)
+            controlCenterMediaBigCoverHook.onClassLoaded(loadedClass, preferences)
+        }
         classicControlCenterHook.onClassLoaded(loadedClass, preferences)
         controlCenterTileSmoothingHook.onClassLoaded(loadedClass, preferences)
     }
@@ -118,6 +134,7 @@ internal class ControlCenterHooks(
     }
 
     fun installCustomTileHooks(loader: ClassLoader, prefs: SharedPreferences) {
+        if (module.useKaltsitTiles) return module.auroraCenter.installCustomTileHooks(loader, prefs)
         if (!ModuleSafetyRuntime.allows(SafetySection.CONTROL_CENTER)) return
         if (customTileHookInstalled) {
             installPluginTileHook(loader, prefs)

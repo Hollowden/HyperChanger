@@ -43,7 +43,6 @@ import android.media.MediaMetadataRetriever
 import android.os.Bundle
 import android.os.Build
 import android.os.Environment
-import android.os.SystemClock
 import btm.m.os4.systemuihook.ModuleLog as Log
 import android.util.Base64
 import android.widget.Toast
@@ -267,16 +266,6 @@ import java.util.zip.ZipInputStream
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-internal const val ACTION_APPLY_ICON_PACK = "io.github.hollowden.hyperchanger.aurora.APPLY_ICON_PACK"
-internal const val EXTRA_ICON_PACK_PACKAGE = "packageName"
-internal const val EXTRA_TARGET_PAGE = "target_page"
-
-private data class ExternalIconPackJumpRequest(
-    val token: Long,
-    val targetPage: PageId,
-    val packageName: String?,
-)
-
 class MainActivity : ComponentActivity() {
     internal val sharedViewAnimations by lazy { SharedViewAnimationSettingsStore(this) }
     private val hookStore by lazy { HookSettingsStore(this) }
@@ -286,77 +275,13 @@ class MainActivity : ComponentActivity() {
     private val deviceProfileStore by lazy { DeviceProfileStore(this) }
     private val appearanceStore by lazy { SettingsAppearanceStore(this) }
     private val airDropStore by lazy { AirDropSettingsStore(this) }
-    private val externalIconPackJump = mutableStateOf<ExternalIconPackJumpRequest?>(null)
-    private var externalJumpToken = 0L
-
-    private fun nextExternalJumpToken(): Long {
-        val now = SystemClock.elapsedRealtimeNanos().coerceAtLeast(1L)
-        val next = if (now > externalJumpToken) now else externalJumpToken + 1L
-        externalJumpToken = next
-        return next
-    }
-
-    private fun dispatchExternalIconPackIntent(incoming: Intent?) {
-        incoming ?: return
-        if ((incoming.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return
-        val action = incoming.action
-        val targetPageExtra = runCatching { incoming.getStringExtra(EXTRA_TARGET_PAGE) }
-            .getOrNull()
-            ?.trim()
-            .orEmpty()
-        val isIconPackJump = action == ACTION_APPLY_ICON_PACK ||
-            targetPageExtra == "DESKTOP_CUSTOM_ICON_PACKS" ||
-            targetPageExtra == "DESKTOP_CUSTOM_ICONS"
-        if (!isIconPackJump) return
-
-        val targetPage = when (targetPageExtra) {
-            "DESKTOP_CUSTOM_ICONS" -> PageId.DESKTOP_CUSTOM_ICONS
-            else -> PageId.DESKTOP_CUSTOM_ICON_PACKS
-        }
-        val requestedPkg = runCatching { incoming.getStringExtra(EXTRA_ICON_PACK_PACKAGE) }
-            .getOrNull()
-            ?.trim()
-            ?.takeIf { pkg ->
-                pkg.isNotEmpty() && pkg.matches(Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+"))
-            }
-        externalIconPackJump.value = ExternalIconPackJumpRequest(
-            token = nextExternalJumpToken(),
-            targetPage = targetPage,
-            packageName = requestedPkg,
-        )
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) {
-            dispatchExternalIconPackIntent(intent)
-        }
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.statusBarColor = Color.TRANSPARENT
         window.navigationBarColor = Color.TRANSPARENT
-        setContent {
-            Root(
-                hookStore,
-                navigationStore,
-                lockscreenCapsuleStore,
-                cameraStore,
-                deviceProfileStore,
-                appearanceStore,
-                airDropStore,
-                externalIconPackJump = externalIconPackJump.value,
-                onConsumeExternalIconPackJump = { token ->
-                    if (externalIconPackJump.value?.token == token) {
-                        externalIconPackJump.value = null
-                    }
-                },
-            )
-        }
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        dispatchExternalIconPackIntent(intent)
+        setContent { Root(hookStore, navigationStore, lockscreenCapsuleStore, cameraStore, deviceProfileStore, appearanceStore, airDropStore) }
     }
 
     override fun onStart() {
@@ -460,7 +385,7 @@ private enum class PageId {
     LEGAL_DISCLAIMER, LEGAL_PRIVACY, LEGAL_USER_AGREEMENT,
     SOFTWARE_UPDATE, UPDATE_LOG,
     REAR_SCREEN, REAR_SCREEN_GENERAL, REAR_SCREEN_AI_THEME, REAR_SCREEN_MUSIC_SECTION, REAR_SCREEN_SHELL, REAR_CUSTOM_CENTER, REAR_MUSIC_APPS, REAR_SWIPE_APP, REAR_MINI_PLAYER,
-    OTHER, OTHER_SCREEN_RECORDER, MI_SMART_CARD, MI_SMART_CARD_DISPLAY, OTHER_JOYOSE, OTHER_SYSTEM_APPS, OTHER_EXPERIMENTAL, AIRDROP,
+    OTHER, OTHER_SCREEN_RECORDER, MI_SMART_CARD, MI_SMART_CARD_DISPLAY, OTHER_JOYOSE, OTHER_SYSTEM_APPS, OTHER_EXPERIMENTAL,
     SIDEBAR, SIDEBAR_GLASS, PERSONAL_ASSISTANT, ASSISTANT_WIDGET_GLASS, WIDGETS, CONTACTS_DIALER, CONTACTS_DIALER_BACKGROUND, PORTAL, PORTAL_MATERIAL, APP_NAVIGATION, RESTART_SCOPES, DISCLAIMER, SIMULATE_MEDIA_NOTIFICATION, SIMULATE_ISLAND, MODULE_PRESET_IMPORT_PREVIEW,
     STATUS_MOBILE_NETWORK_TYPE_TUNING,
     CLOUD_CONTROL,
@@ -625,7 +550,6 @@ private fun categoryIconResource(page: PageId?): Int? = when (page) {
     PageId.OTHER_JOYOSE,
     PageId.OTHER_SYSTEM_APPS,
     PageId.OTHER_EXPERIMENTAL,
-    PageId.AIRDROP,
     PageId.SIDEBAR,
     PageId.SIDEBAR_GLASS,
     PageId.PERSONAL_ASSISTANT,
@@ -1117,7 +1041,6 @@ private fun categorySearchKeywords(page: PageId?): String = when (page) {
     PageId.ENVIRONMENT_DETECTION -> "环境检测 root lsposed xposed bootloader environment detection"
     PageId.CLOUD_CONTROL -> "云控 cloud control"
     PageId.PRIVACY_GUARD -> "预装 隐私 拦截 privacy guard"
-    PageId.AIRDROP -> "隔空投送 小米互传 quick share airdrop xos mosey awdl ksu"
     PageId.OTHER -> "其他 截屏 截图 录屏 屏幕录制 健康 互传 screenshot screen recorder health airdrop"
     else -> ""
 }
@@ -1186,8 +1109,6 @@ private fun Root(
     deviceProfiles: DeviceProfileStore,
     appearances: SettingsAppearanceStore,
     airDrop: AirDropSettingsStore,
-    externalIconPackJump: ExternalIconPackJumpRequest? = null,
-    onConsumeExternalIconPackJump: (Long) -> Unit = {},
 ) {
     val service by HookApplication.service.collectAsStateWithLifecycle()
     var settings by remember { mutableStateOf(hooks.settings) }
@@ -1951,10 +1872,10 @@ private fun Root(
                 ModulePresetCodec.reset(context, service)
                 navigation.reload()
                 navigationSettings = navigation.settings
-                hooks.reload(); lockscreenCapsules.reload(); cameras.reload(); deviceProfiles.reload(); appearances.reload(); airDrop.reload()
+                hooks.reload(); lockscreenCapsules.reload(); cameras.reload(); deviceProfiles.reload(); appearances.reload()
                 musicStore.reload(); dockStore.reload(); homeRecentsStore.reload(); homeMultiSplitStore.reload(); homeFolderStore.reload(); homeMaterialStore.reload()
                 settings = hooks.settings; lockscreenCapsuleSettings = lockscreenCapsules.settings; cameraSettings = cameras.settings
-                deviceProfile = deviceProfiles.settings; appearance = appearances.settings; airDropSettings = airDrop.settings; musicWhitelist = musicStore.apps
+                deviceProfile = deviceProfiles.settings; appearance = appearances.settings; musicWhitelist = musicStore.apps
                 dockSettings = dockStore.settings; homeRecentsSettings = homeRecentsStore.settings; homeMultiSplitSettings = homeMultiSplitStore.settings
                 homeFolderSettings = homeFolderStore.settings; homeMaterialSettings = homeMaterialStore.settings
                 Toast.makeText(context, tr("已恢复默认配置", "已恢复默认配置"), Toast.LENGTH_SHORT).show()
@@ -2036,8 +1957,6 @@ private fun Root(
                 }
             },
             onEnterOobe = { showOobe = true },
-            externalIconPackJump = externalIconPackJump,
-            onConsumeExternalIconPackJump = onConsumeExternalIconPackJump,
         )
         qrShareRequest?.let { request ->
             QrShareDialog(
@@ -2147,8 +2066,6 @@ private fun Shell(
     onColorModeAssetAction: (String, Boolean, Boolean) -> Unit,
     onRequestNotificationPermission: () -> Unit,
     onEnterOobe: () -> Unit,
-    externalIconPackJump: ExternalIconPackJumpRequest? = null,
-    onConsumeExternalIconPackJump: (Long) -> Unit = {},
 ) {
     val context = LocalContext.current
     val homeIconStyle = rememberModuleHomeIconStyle()
@@ -2203,9 +2120,6 @@ private fun Shell(
         }
     }
     val pageStack = remember { mutableStateListOf<PageId>() }
-    var lastHandledExternalJumpToken by rememberSaveable { mutableLongStateOf(0L) }
-    var externalIconPackPackage by remember { mutableStateOf<String?>(null) }
-    var externalIconPackToken by remember { mutableLongStateOf(0L) }
     val seamless = remember { SeamlessNavigationState() }
     val seamlessScope = rememberCoroutineScope()
     val seamlessEnabled = (context as MainActivity).sharedViewAnimations.enabled
@@ -2266,31 +2180,6 @@ private fun Shell(
                 pageStack += target
             }
             if (target == PageId.DISCLAIMER) disclaimerRead = true
-        }
-    }
-    LaunchedEffect(externalIconPackJump?.token) {
-        val req = externalIconPackJump ?: return@LaunchedEffect
-        if (req.token == lastHandledExternalJumpToken) {
-            onConsumeExternalIconPackJump(req.token)
-            return@LaunchedEffect
-        }
-        lastHandledExternalJumpToken = req.token
-        onConsumeExternalIconPackJump(req.token)
-        if (req.targetPage == PageId.DESKTOP_CUSTOM_ICON_PACKS && !req.packageName.isNullOrBlank()) {
-            externalIconPackPackage = req.packageName
-            externalIconPackToken = req.token
-        } else {
-            externalIconPackPackage = null
-            externalIconPackToken = 0L
-        }
-        closingOverlays.clear()
-        seamless.entries.clear()
-        ordinaryClosingIndex = -1
-        navigatingForward = true
-        pageStack.clear()
-        pageStack += PageId.DESKTOP_CUSTOM_ICONS
-        if (req.targetPage == PageId.DESKTOP_CUSTOM_ICON_PACKS) {
-            pageStack += PageId.DESKTOP_CUSTOM_ICON_PACKS
         }
     }
     LaunchedEffect(modulePresetImportPreview) {
@@ -2358,8 +2247,10 @@ private fun Shell(
     )
     val backdrop = rememberLayerBackdrop()
     val rootMiuixSurface = MiuixTheme.colorScheme.surface
-    // miuix 0.9.5-rc06: backgroundColor is painted before the auto-recorded content.
-    val rootMiuixBackdrop = rememberMiuixLayerBackdrop(backgroundColor = rootMiuixSurface)
+    val rootMiuixBackdrop = rememberMiuixLayerBackdrop {
+        drawRect(rootMiuixSurface)
+        drawContent()
+    }
     var homeSearchActive by remember { mutableStateOf(false) }
     var homeSearchExpanded by remember { mutableStateOf(false) }
     var homeSearchProgress by remember { mutableFloatStateOf(0f) }
@@ -2441,14 +2332,6 @@ private fun Shell(
                 updateScreenRecorder = updateScreenRecorder,
                 suggestedRestartTargets = suggestedRestartTargets,
                 onRestartedTargets = onRestartedTargets,
-                externalIconPackPackage = externalIconPackPackage,
-                externalIconPackToken = externalIconPackToken,
-                onConsumeExternalIconPack = { consumedToken ->
-                    if (externalIconPackToken == consumedToken) {
-                        externalIconPackPackage = null
-                        externalIconPackToken = 0L
-                    }
-                },
         )
         }
     }
@@ -3470,14 +3353,11 @@ private fun OtherSectionPage(
                         temperatureSettings = temperatureStore.settings
                     },
                 )
-                SharedViewArrowPreference(
-                    title = tr("airdrop_page_title", "隔空投送"),
-                    summary = if (airDropSettings.forceEnable) {
-                        airDropChannelLabel(airDropSettings.channelMode)
-                    } else {
-                        tr("airdrop_tier_inactive", "未启用")
-                    },
-                    onClick = { open(PageId.AIRDROP) },
+                SwitchPreference(
+                    title = tr("强制启用隔空投送", "强制启用隔空投送"),
+                    summary = tr("启用小米互传的 Apple 设备入口并修正设备发现。收发文件仍需系统提供 AWDL 无线连接。", "启用小米互传的 Apple 设备入口并修正设备发现。收发文件仍需系统提供 AWDL 无线连接。"),
+                    checked = airDropSettings.forceEnable,
+                    onCheckedChange = { enabled -> updateAirDrop { it.copy(forceEnable = enabled) } },
                 )
             }
         }
@@ -5449,7 +5329,6 @@ private fun DesktopIconsAndMaterialPage(
                     summary = tr("home_custom_icons_entry_summary", "自定义单个应用图标或应用第三方图标包，支持丰富的渲染参数"),
                     onClick = { openPage(PageId.DESKTOP_CUSTOM_ICONS) },
                 )
-                ClockSecondPreferenceRows()
             }
         }
     }
@@ -7233,9 +7112,6 @@ private fun Detail(
     modulePresetImportPreview: ModulePresetCodec.Preview?,
     onConfirmModulePresetImport: () -> Unit,
     onCancelModulePresetImport: () -> Unit,
-    externalIconPackPackage: String? = null,
-    externalIconPackToken: Long = 0L,
-    onConsumeExternalIconPack: (Long) -> Unit = {},
 ) {
     when (page) {
         PageId.MODULE_SAFETY -> ModuleSafetyPage(
@@ -7267,12 +7143,7 @@ private fun Detail(
             openIconPackManager = { openPage(PageId.DESKTOP_CUSTOM_ICON_PACKS) },
             back = back,
         )
-        PageId.DESKTOP_CUSTOM_ICON_PACKS -> HomeIconPackManagerPage(
-            back = back,
-            initialPackPackage = externalIconPackPackage,
-            initialPackRequestToken = externalIconPackToken,
-            onConsumeInitialPack = onConsumeExternalIconPack,
-        )
+        PageId.DESKTOP_CUSTOM_ICON_PACKS -> HomeIconPackManagerPage(back)
         PageId.SHADE_PRESETS -> ShadePresets(settings, update, presetActions, back)
         PageId.SOFT_GLASS_PARAMETERS -> SoftGlassParametersPage(openPage, back)
         PageId.SOFT_GLASS_PRESETS -> SoftGlassPresetsPage(back)
@@ -7417,7 +7288,6 @@ private fun Detail(
         PageId.OTHER_JOYOSE,
         PageId.OTHER_SYSTEM_APPS,
         PageId.OTHER_EXPERIMENTAL -> OtherSectionPage(page, airDropSettings, updateAirDrop, openPage, back)
-        PageId.AIRDROP -> AirDropSettingsPage(airDropSettings, updateAirDrop, back)
         PageId.ENVIRONMENT_DETECTION -> EnvironmentDetectionPage(back)
         PageId.CLOUD_CONTROL -> CloudControlPage(back)
         PageId.PRIVACY_GUARD -> PrivacyGuardPage(back)
@@ -12341,7 +12211,6 @@ private fun Lock(
         ScopeApplication.AOD,
     ),
 ) { p, scroll ->
-    val context = LocalContext.current
     AppList(p, scroll, 28) {
         item {
             Card(Modifier.fillMaxWidth(), cornerRadius = 26.dp) {
@@ -12356,17 +12225,6 @@ private fun Lock(
                 SharedViewArrowPreference(
                     title = tr("\u901a\u77e5\u4e0e\u8d85\u7ea7\u5c9b", "\u901a\u77e5\u4e0e\u8d85\u7ea7\u5c9b"),
                     onClick = { open(PageId.LOCK_NOTIFICATION_ISLAND) },
-                )
-                SharedViewArrowPreference(
-                    title = tr("htTransitOpenSettings", "导航岛设置"),
-                    summary = tr("htTransitOpenSettingsSummary", "高德导航超级岛、步行导航与骑行退出；修改后重启系统界面生效"),
-                    onClick = {
-                        openBundledSettings(
-                            context,
-                            "io.github.amadeusssssss.hypertransit.MainActivity",
-                            "导航岛设置",
-                        )
-                    },
                 )
                 SharedViewArrowPreference(
                     title = tr("lockscreenMediaFeatures", "锁屏媒体"),
@@ -13160,16 +13018,13 @@ private fun MusicLockscreenPage(
     ) { padding, scroll ->
         AppList(padding, scroll, 28) {
             item {
-                MusicEnginePreference()
-            }
-            item {
                 Group(tr("musicMaster", "音乐锁屏总开关")) {
                     SwitchPreference(
                         title = tr("musicMaster", "音乐锁屏总开关"),
                         summary = when {
-                            conflicts.musicBlocked -> tr("musicHmcAllConflict", "检测到增强引擎已启用音乐锁屏和歌词，已自动停用对应功能")
-                            conflicts.coverConflict -> tr("musicHmcCoverConflict", "检测到增强引擎已启用音乐锁屏，已停用本模块封面和壁纸替换")
-                            conflicts.lyricsConflict -> tr("musicHmcLyricsConflict", "检测到增强引擎已启用锁屏歌词，已停用本模块锁屏歌词")
+                            conflicts.musicBlocked -> tr("musicHmcAllConflict", "检测到 HMC 已启用音乐锁屏和歌词，已自动停用对应功能")
+                            conflicts.coverConflict -> tr("musicHmcCoverConflict", "检测到 HMC 已启用音乐锁屏，已停用本模块封面和壁纸替换")
+                            conflicts.lyricsConflict -> tr("musicHmcLyricsConflict", "检测到 HMC 已启用锁屏歌词，已停用本模块锁屏歌词")
                             else -> tr("musicMasterSummary", "统一控制音乐锁屏和锁屏歌词；关闭后隐藏下方设置")
                         },
                         checked = visible,
@@ -13193,7 +13048,7 @@ private fun MusicLockscreenPage(
                         Group(tr("音乐锁屏", "音乐锁屏")) {
                             SwitchPreference(
                                 title = tr("音乐锁屏", "音乐锁屏"),
-                                summary = if (conflicts.coverConflict) tr("musicHmcCoverConflict", "检测到增强引擎已启用音乐锁屏，已停用本模块封面和壁纸替换")
+                                summary = if (conflicts.coverConflict) tr("musicHmcCoverConflict", "检测到 HMC 已启用音乐锁屏，已停用本模块封面和壁纸替换")
                                     else tr("需要同时重启“系统界面”和“壁纸”应用", "需要同时重启“系统界面”和“壁纸”应用"),
                                 checked = s.lockscreenMusicLockscreenEnabled && !conflicts.coverConflict,
                                 enabled = !conflicts.coverConflict,
@@ -13210,7 +13065,7 @@ private fun MusicLockscreenPage(
                         Group(tr("锁屏歌词", "锁屏歌词")) {
                             SwitchPreference(
                                 title = tr("锁屏歌词", "锁屏歌词"),
-                                summary = if (conflicts.lyricsConflict) tr("musicHmcLyricsConflict", "检测到增强引擎已启用锁屏歌词，已停用本模块锁屏歌词")
+                                summary = if (conflicts.lyricsConflict) tr("musicHmcLyricsConflict", "检测到 HMC 已启用锁屏歌词，已停用本模块锁屏歌词")
                                     else tr("hmcLyricsSummary", "支持歌词库、播放器歌词、词幕和在线歌词"),
                                 checked = s.lockscreenMusicLyricsEnabled && !conflicts.lyricsConflict,
                                 enabled = !conflicts.lyricsConflict,
@@ -17268,20 +17123,6 @@ private fun openProjects() = listOf(
     OpenProject("AndroidX", tr("\u591a\u4e2a\u7ec4\u4ef6", "\u591a\u4e2a\u7ec4\u4ef6"), tr("Activity\u3001Lifecycle\u3001Core \u7b49 Android \u57fa\u7840\u5e93", "Activity\u3001Lifecycle\u3001Core \u7b49 Android \u57fa\u7840\u5e93"), "https://github.com/androidx/androidx"),
     OpenProject(tr("HyperMusicCover", "HyperMusicCover"), tr("hmcSnapshot", "源码快照 2026-10-30"), tr("hmcAttribution", "音乐锁屏、歌词与锁屏胶囊；保留旧通知中心实现"), "https://github.com/zyl6932/HyperMusicCover", tr("hmcLicense", "AGPL-3.0-only；部分代码为 Apache-2.0 / GPL-3.0")),
     OpenProject(
-        tr("hmcEnhancedName", "HyperMusicCover-Enhanced"),
-        tr("hmcEnhancedVersion", "1.2.0（内置）"),
-        tr("hmcEnhancedAttribution", "增强音乐引擎：平板适配、小米沉浸歌词、锁屏封面/胶囊/播放器自定义与液态玻璃等，在 HyperChanger 内以增强引擎提供。"),
-        "https://github.com/Lewewe/HyperMusicCover-Enhanced",
-        tr("hmcEnhancedLicense", "AGPL-3.0-only"),
-    ),
-    OpenProject(
-        tr("htiName", "HyperTransitIsland"),
-        tr("htiVersion", "0.2.0（内置）"),
-        tr("htiAttribution", "高德地图导航超级岛、步行/骑行导航退出与背屏卡片，以“导航岛设置”内置提供。"),
-        "https://github.com/Amadeusssssss/HyperTransitIsland",
-        tr("htiLicense", "AGPL-3.0-only"),
-    ),
-    OpenProject(
         tr("HyperCeiler", "HyperCeiler"),
         tr("hyperCeilerVersions", "多个版本"),
         tr("hyperCeilerAttribution", "省电与电池、视频工具箱温控去除相关代码"),
@@ -17359,8 +17200,10 @@ internal fun AppPage(
     val scroll = MiuixScrollBehavior()
     val backdrop = rememberLayerBackdrop()
     val surface = MiuixTheme.colorScheme.surface
-    // miuix 0.9.5-rc06: backgroundColor is painted before the auto-recorded content.
-    val progressiveBackdrop = rememberMiuixLayerBackdrop(backgroundColor = surface)
+    val progressiveBackdrop = rememberMiuixLayerBackdrop {
+        drawRect(surface)
+        drawContent()
+    }
     val collapsedFraction = scroll.state.collapsedFraction.coerceIn(0f, 1f)
     val topBarMaterialProgress by animateFloatAsState(
         targetValue = collapsedFraction,
@@ -18565,104 +18408,6 @@ internal fun detectAppearanceMime(context: android.content.Context, uri: Uri): S
     }
 }
 
-/**
- * Chooses which music runtime owns the lock-screen / control-centre media surfaces.
- *
- * - LEGACY (default): the original HyperChanger music engine, unchanged behaviour.
- * - ENHANCED: the merged HyperMusicCover-Enhanced engine (tablet adaptation, MiSans520
- *   immersive lyrics and its own cover/island features). The legacy entry points and the
- *   runtime bridge are gated by [com.os4.musiccover.EngineGate] so the two never hook the
- *   same surfaces at once. The choice is stored in the host remote-preferences group and
- *   only takes effect after the user restarts SystemUI manually.
- */
-@Composable
-private fun MusicEnginePreference() {
-    val context = LocalContext.current
-    val service by HookApplication.service.collectAsStateWithLifecycle()
-    val enginePrefs = remember(context) {
-        context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, android.content.Context.MODE_PRIVATE)
-    }
-    var enhanced by remember {
-        mutableStateOf(
-            enginePrefs.getString(
-                com.os4.musiccover.EngineGate.KEY,
-                com.os4.musiccover.EngineGate.LEGACY,
-            ) == com.os4.musiccover.EngineGate.ENHANCED,
-        )
-    }
-
-    LaunchedEffect(service) {
-        service?.let { svc ->
-            runCatching {
-                val remote = svc.getRemotePreferences(REMOTE_PREFERENCE_GROUP)
-                remote.getString(com.os4.musiccover.EngineGate.KEY, null)?.let { value ->
-                    enhanced = value == com.os4.musiccover.EngineGate.ENHANCED
-                    enginePrefs.edit().putString(com.os4.musiccover.EngineGate.KEY, value).apply()
-                }
-            }
-        }
-    }
-
-    fun persist(value: Boolean) {
-        val mode = if (value) {
-            com.os4.musiccover.EngineGate.ENHANCED
-        } else {
-            com.os4.musiccover.EngineGate.LEGACY
-        }
-        enhanced = value
-        enginePrefs.edit().putString(com.os4.musiccover.EngineGate.KEY, mode).apply()
-        service?.let { svc ->
-            runCatching {
-                svc.getRemotePreferences(REMOTE_PREFERENCE_GROUP).edit()
-                    .putString(com.os4.musiccover.EngineGate.KEY, mode).apply()
-            }
-        }
-    }
-
-    Group(tr("musicEngine", "音乐引擎")) {
-        SwitchPreference(
-            title = tr("hmcEngineEnhanced", "增强音乐引擎"),
-            summary = tr(
-                "hmcEngineEnhancedSummary",
-                "开启后由内置增强引擎接管锁屏与控制中心音乐、平板适配及小米沉浸歌词，无需另装模块；关闭使用经典引擎。切换后需手动重启“系统界面”生效；若增强模式异常，回到此处切回经典引擎即可。",
-            ),
-            checked = enhanced,
-            onCheckedChange = { persist(it) },
-        )
-        SharedViewArrowPreference(
-            title = tr("hmcEngineOpenSettings", "音乐锁屏增强设置"),
-            summary = if (enhanced) {
-                tr("hmcEngineOpenSettingsSummary", "配置平板布局、沉浸歌词字体与封面样式；修改后重启系统界面生效")
-            } else {
-                tr("hmcEngineOpenSettingsSummaryOff", "当前为经典引擎；可先在此配置，开启上方增强引擎并重启系统界面后生效")
-            },
-            onClick = { openBundledSettings(context, "com.os4.musiccover.MainActivity", "音乐锁屏增强设置") },
-        )
-    }
-}
-
-private fun openBundledSettings(context: android.content.Context, component: String, label: String) {
-    runCatching {
-        com.os4.musiccover.HostEmbed.embedded = true
-        val intent = android.content.Intent()
-            .setClassName(context.packageName, component)
-            .putExtra(com.os4.musiccover.HostEmbed.EXTRA_EMBEDDED, true)
-            // Keep the bundled screen in HyperChanger's task; NEW_TASK made it look like a
-            // separately installed app in the recent-apps list.
-            .addFlags(
-                android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                    android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP,
-            )
-        context.startActivity(intent)
-    }.onFailure { error ->
-        android.widget.Toast.makeText(
-            context,
-            "无法打开$label：${error.message}",
-            android.widget.Toast.LENGTH_LONG,
-        ).show()
-    }
-}
-
 private enum class HyperMusicCoverSection { COVER, LYRICS, CAPSULE_APPEARANCE, CAPSULE_FEATURES }
 
 @Composable
@@ -18730,11 +18475,13 @@ private fun cameraWatermarkSuffixItems(): List<Pair<Int, String>> = listOf(
     WATERMARK_SUFFIX_LEICA to tr("camera_suffix_leica", "by Leica"),
 )
 
-
 private fun setAuroraMaterial(context: Context, service: XposedService?, mode: Int) {
     val local = context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE)
+    val savedTiles = kaltsitTiles(local)
     listOfNotNull(local, service?.getRemotePreferences(REMOTE_PREFERENCE_GROUP)).forEach { prefs ->
-        prefs.edit().putBoolean(KEY_LIQUID_GLASS_ENABLED, mode == 1)
+        val editor = prefs.edit()
+        if (!prefs.contains(KEY_AURORA_TILES)) editor.putBoolean(KEY_AURORA_TILES, savedTiles)
+        editor.putBoolean(KEY_LIQUID_GLASS_ENABLED, mode == 1)
             .putBoolean(KEY_SOFT_GLASS_ENABLED, mode == 2)
             .putBoolean(KEY_CLEAR_FROST_ENABLED, mode == 3).apply()
     }
@@ -18752,14 +18499,15 @@ private fun AuroraMaterialPicker(changed: () -> Unit = {}) {
         else -> 0
     }
     var selected by remember(service) { mutableIntStateOf(current()) }
+    var tiles by remember(service) { mutableStateOf(kaltsitTiles(prefs)) }
     DisposableEffect(prefs) {
-        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> selected = current() }
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> selected = current(); tiles = kaltsitTiles(prefs) }
         prefs.registerOnSharedPreferenceChangeListener(listener)
         onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
     OverlayDropdownPreference(
-        title = tr("auroraMode", "材质与磁贴 · 重启系统界面生效"),
-        items = listOf(tr("auroraStock", "上游默认"), tr("auroraLiquid", "凯尔希液态玻璃与磁贴"),
+        title = tr("auroraMode", "控制中心材质"),
+        items = listOf(tr("auroraStock", "不增强材质（保留其他设置）"), tr("auroraLiquid", "凯尔希液态玻璃"),
             tr("auroraSoft", "上游柔光玻璃"), tr("auroraFrost", "上游轻透磨砂")),
         selectedIndex = selected,
         onSelectedIndexChange = { mode ->
@@ -18769,6 +18517,21 @@ private fun AuroraMaterialPicker(changed: () -> Unit = {}) {
         },
     )
 
+    OverlayDropdownPreference(
+        title = tr("auroraTileEngine", "磁贴样式"),
+        items = listOf(tr("auroraTileStock", "上游磁贴"), tr("auroraTileKaltsit", "凯尔希磁贴")),
+        selectedIndex = if (tiles) 1 else 0,
+        onSelectedIndexChange = { index ->
+            val enabled = index == 1
+            prefs.edit().putBoolean(KEY_AURORA_TILES, enabled).apply()
+            service?.getRemotePreferences(REMOTE_PREFERENCE_GROUP)?.edit()?.putBoolean(KEY_AURORA_TILES, enabled)?.apply()
+            tiles = enabled
+        },
+    )
+    SmallTitle(
+        tr("auroraTileHint", "两种磁贴均可编辑布局，切换样式不改变材质。重启系统界面后生效。"),
+        insideMargin = PaddingValues(start = 12.dp, top = 4.dp, end = 12.dp, bottom = 8.dp),
+    )
     if (selected == 1) {
         var tuning by remember { mutableStateOf(readMeiloxGlassTuning(prefs)) }
         var diffusion by remember { mutableFloatStateOf(readMeiloxGlassDiffusion(prefs)) }

@@ -32,9 +32,6 @@ class HookApplication : Application(), XposedServiceHelper.OnServiceListener {
 
     override fun onCreate() {
         super.onCreate()
-        // Merged HyperMusicCover-Enhanced: install tablet activity-embedding split rules.
-        // Its self-updater / crash-update hook are intentionally not started in the host.
-        com.os4.musiccover.HmcAppBoot.install(this)
         ModuleLogger.attachApp(this)
         ModuleLogRepository.scheduleCleanup(this)
         Thread { runCatching { ModuleLogRepository(this).cleanup() } }.start()
@@ -47,7 +44,7 @@ class HookApplication : Application(), XposedServiceHelper.OnServiceListener {
             runCatching {
                 val local = getSharedPreferences(REMOTE_PREFERENCE_GROUP, MODE_PRIVATE)
                 val remote = service.getRemotePreferences(REMOTE_PREFERENCE_GROUP).edit()
-                for (k in listOf(KEY_LIQUID_GLASS_ENABLED, KEY_DOUYIN_BG_AUDIOMIX_GUARD, KEY_AURORA_IDLE_WIDGET)) {
+                for (k in listOf(KEY_AURORA_TILES, KEY_LIQUID_GLASS_ENABLED, KEY_DOUYIN_BG_AUDIOMIX_GUARD, KEY_AURORA_IDLE_WIDGET)) {
                     if (local.contains(k)) remote.putBoolean(k, local.getBoolean(k, false))
                 }
                 for (key in listOf(KEY_MEILOX_GLASS_DIFFUSION, KEY_MEILOX_REFRACTION_SCALE, KEY_MEILOX_BORDER_OPACITY, KEY_MEILOX_BOTTOM_SHADE)) {

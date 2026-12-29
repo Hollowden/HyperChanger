@@ -5,7 +5,6 @@ package btm.m.os4.systemuihook
 import android.content.Context
 import android.content.res.Resources
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Rect
 import android.graphics.drawable.AdaptiveIconDrawable
@@ -59,14 +58,8 @@ internal object HomeDynamicPackIconTranslator {
 
     private data class ClockLayerEntry(
         val fileName: String,
+        val nightFileName: String?,
         val rotationExpr: String?,
-    )
-
-    private data class RenderedClockVariant(
-        val layers: List<ClockLayerEntry>,
-        val entries: Map<String, ByteArray>,
-        val hasSecond: Boolean,
-        val fallbackPng: ByteArray,
     )
 
     fun translateCalendar(
@@ -77,142 +70,26 @@ internal object HomeDynamicPackIconTranslator {
         renderSize: Int,
         settings: HomeCustomIconSettings,
         overrideParams: HomeIconAppOverride?,
-        cachedPackRes: Resources? = null,
-        cachedNightPackRes: Resources? = null,
-        nightPackPackage: String? = null,
-        nightPrefix: String? = null,
     ): DynamicFancyIconBundle? {
         if (packageName.isBlank() || packPackage.isBlank() || prefix.isBlank()) return null
 
-        val packRes = cachedPackRes
-            ?: HomeCustomIconEngine.getPackResourcesForNightMode(context, packPackage, nightMode = false)
+        val packRes = runCatching { context.packageManager.getResourcesForApplication(packPackage) }.getOrNull()
             ?: return null
         val hasNight = settings.writeNightModeIcons
-        val usePackNight = hasNight && settings.useIconPackNightIcons
-        val nightRes = if (usePackNight) {
-            cachedNightPackRes
-                ?: HomeCustomIconEngine.getPackResourcesForNightMode(
-                    context,
-                    nightPackPackage?.takeIf { it.isNotBlank() } ?: packPackage,
-                    nightMode = true,
-                )
-        } else {
-            null
-        }
         val entries = LinkedHashMap<String, ByteArray>(if (hasNight) 63 else 32)
         val densityDpi = context.resources.displayMetrics.densityDpi.coerceAtLeast(480)
         val layerSize = renderSize.coerceIn(48, MAML_MAX_LAYER_SIZE_PX)
-        val canPassthroughDay = HomeCustomIconEngine.isIdentityRenderParams(settings.renderParams, overrideParams)
         var zeroPad = false
-        var nightZeroPad = false
-
-        fun resolveNightCalendarDayBytes(
-            day: Int,
-            dayDrawableName: String,
-            daySourceForCompare: Bitmap? = null,
-        ): ByteArray? {
-            if (!usePackNight || nightRes == null) return null
-            if (!nightPackPackage.isNullOrBlank() && !nightPrefix.isNullOrBlank()) {
-                val nightDrawable = resolveCalendarDayDrawableName(nightRes, nightPackPackage, nightPrefix, day, nightZeroPad)
-                    ?: when {
-                        day == 1 -> resolveCalendarDayDrawableName(nightRes, nightPackPackage, nightPrefix, day, zeroPad = true)
-                            ?.also { nightZeroPad = true }
-                        day < 10 -> resolveCalendarDayDrawableName(nightRes, nightPackPackage, nightPrefix, day, !nightZeroPad)
-                        else -> null
-                    }
-                if (nightDrawable != null) {
-                    if (canPassthroughDay) {
-                        HomeCustomIconEngine.tryReadRawSquarePngBytes(nightRes, nightPackPackage, nightDrawable, layerSize)
-                            ?.let { return it }
-                    }
-                    val loadedNight = HomeCustomIconEngine.loadPackSourceBitmap(nightRes, nightPackPackage, nightDrawable, layerSize, densityDpi)
-                    if (loadedNight != null) {
-                        val (nightRaw, shouldRecycleNight) = loadedNight
-                        return try {
-                            val renderedNight = HomeCustomIconEngine.renderCustomIconBitmap(
-                                source = nightRaw,
-                                globalParams = settings.renderParams,
-                                appOverride = overrideParams,
-                                overrideSizePx = layerSize,
-                                nightDimPercent = null,
-                            )
-                            try {
-                                HomeCustomIconEngine.bitmapToPngBytes(renderedNight)
-                            } finally {
-                                renderedNight.recycle()
-                            }
-                        } finally {
-                            if (shouldRecycleNight) nightRaw.recycle()
-                        }
-                    }
-                }
-            }
-            if (nightPackPackage == null || nightPackPackage == packPackage) {
-                return HomeCustomIconEngine.resolveNativeNightPackIconBytes(
-                    dayRes = packRes,
-                    nightRes = nightRes,
-                    packPackage = packPackage,
-                    drawableName = dayDrawableName,
-                    sizePx = layerSize,
-                    globalParams = settings.renderParams,
-                    overrideParams = overrideParams,
-                    canPassthrough = canPassthroughDay,
-                    daySourceForCompare = daySourceForCompare,
-                    densityDpi = densityDpi,
-                )
-            }
-            return null
-        }
 
         for (day in 1..31) {
-            val drawableName = resolveCalendarDayDrawableName(packRes, packPackage, prefix, day, zeroPad)
+            val raw = loadCalendarDayBitmap(packRes, packPackage, prefix, day, layerSize, densityDpi, zeroPad)
                 ?: when {
-                    day == 1 -> resolveCalendarDayDrawableName(packRes, packPackage, prefix, day, zeroPad = true)
+                    day == 1 -> loadCalendarDayBitmap(packRes, packPackage, prefix, day, layerSize, densityDpi, zeroPad = true)
                         ?.also { zeroPad = true }
-                    day < 10 -> resolveCalendarDayDrawableName(packRes, packPackage, prefix, day, !zeroPad)
+                    day < 10 -> loadCalendarDayBitmap(packRes, packPackage, prefix, day, layerSize, densityDpi, !zeroPad)
                     else -> null
                 }
                 ?: return null
-
-            val passthroughDayBytes = if (canPassthroughDay) {
-                HomeCustomIconEngine.tryReadRawSquarePngBytes(packRes, packPackage, drawableName, layerSize)
-            } else {
-                null
-            }
-
-            if (passthroughDayBytes != null) {
-                entries["day_$day.png"] = passthroughDayBytes
-                if (hasNight) {
-                    val packNightBytes = resolveNightCalendarDayBytes(day, drawableName)
-                    if (packNightBytes != null) {
-                        entries["night_day_$day.png"] = packNightBytes
-                    } else {
-                        val decoded = BitmapFactory.decodeByteArray(passthroughDayBytes, 0, passthroughDayBytes.size)
-                            ?: return null
-                        try {
-                            val nightBmp = HomeCustomIconEngine.renderCustomIconBitmap(
-                                source = decoded,
-                                globalParams = settings.renderParams,
-                                appOverride = overrideParams,
-                                overrideSizePx = layerSize,
-                                nightDimPercent = settings.nightModeDimPercent,
-                            )
-                            entries["night_day_$day.png"] = try {
-                                HomeCustomIconEngine.bitmapToPngBytes(nightBmp)
-                            } finally {
-                                nightBmp.recycle()
-                            }
-                        } finally {
-                            decoded.recycle()
-                        }
-                    }
-                }
-                continue
-            }
-
-            val loaded = HomeCustomIconEngine.loadPackSourceBitmap(packRes, packPackage, drawableName, layerSize, densityDpi)
-                ?: return null
-            val (raw, shouldRecycleRaw) = loaded
             try {
                 val rendered = HomeCustomIconEngine.renderCustomIconBitmap(
                     source = raw,
@@ -229,24 +106,22 @@ internal object HomeDynamicPackIconTranslator {
                 entries["day_$day.png"] = dayBytes
 
                 if (hasNight) {
-                    val packNightBytes = resolveNightCalendarDayBytes(day, drawableName, daySourceForCompare = raw)
-                    entries["night_day_$day.png"] = packNightBytes ?: run {
-                        val nightBmp = HomeCustomIconEngine.renderCustomIconBitmap(
-                            source = raw,
-                            globalParams = settings.renderParams,
-                            appOverride = overrideParams,
-                            overrideSizePx = layerSize,
-                            nightDimPercent = settings.nightModeDimPercent,
-                        )
-                        try {
-                            HomeCustomIconEngine.bitmapToPngBytes(nightBmp)
-                        } finally {
-                            nightBmp.recycle()
-                        }
+                    val nightBmp = HomeCustomIconEngine.renderCustomIconBitmap(
+                        source = raw,
+                        globalParams = settings.renderParams,
+                        appOverride = overrideParams,
+                        overrideSizePx = layerSize,
+                        nightDimPercent = settings.nightModeDimPercent,
+                    )
+                    val nightBytes = try {
+                        HomeCustomIconEngine.bitmapToPngBytes(nightBmp)
+                    } finally {
+                        nightBmp.recycle()
                     }
+                    entries["night_day_$day.png"] = nightBytes
                 }
             } finally {
-                if (shouldRecycleRaw) raw.recycle()
+                raw.recycle()
             }
         }
 
@@ -274,173 +149,53 @@ internal object HomeDynamicPackIconTranslator {
         renderSize: Int,
         settings: HomeCustomIconSettings,
         overrideParams: HomeIconAppOverride?,
-        cachedPackRes: Resources? = null,
-        cachedNightPackRes: Resources? = null,
-        nightPackPackage: String? = null,
-        nightDrawableName: String? = null,
-        nightSpec: DynamicClockSpec? = null,
     ): DynamicFancyIconBundle? {
         if (packageName.isBlank() || packPackage.isBlank() || drawableName.isBlank()) return null
 
         val densityDpi = context.resources.displayMetrics.densityDpi.coerceAtLeast(480)
-        val packRes = cachedPackRes
-            ?: HomeCustomIconEngine.getPackResourcesForNightMode(context, packPackage, nightMode = false)
+        val packRes = runCatching { context.packageManager.getResourcesForApplication(packPackage) }.getOrNull()
             ?: return null
         val rawDrawable = HomeCustomIconEngine.loadPackDrawable(packRes, packPackage, drawableName, densityDpi)
             ?: return null
-        if (!hasSupportedClockStructure(rawDrawable)) return null
-
-        val dayVariant = renderClockVariant(
-            rawDrawable = rawDrawable,
-            packRes = packRes,
-            spec = spec,
-            renderSize = renderSize,
-            settings = settings,
-            overrideParams = overrideParams,
-            filePrefix = "",
-            nightDim = null,
-        ) ?: return null
-
-        val entries = LinkedHashMap<String, ByteArray>(dayVariant.entries.size * 2 + 1)
-        entries.putAll(dayVariant.entries)
-
-        var nightVariant: RenderedClockVariant? = null
-        if (settings.writeNightModeIcons) {
-            if (settings.useIconPackNightIcons) {
-                // 1) Explicit Dark Mode clock from dedicated dark pack or `appfilter_night.xml`
-                if (!nightPackPackage.isNullOrBlank() && !nightDrawableName.isNullOrBlank() && nightSpec != null) {
-                    val nightRes = cachedNightPackRes
-                        ?: HomeCustomIconEngine.getPackResourcesForNightMode(context, nightPackPackage, nightMode = true)
-                    val nightRaw = nightRes?.let {
-                        HomeCustomIconEngine.loadPackDrawable(it, nightPackPackage, nightDrawableName, densityDpi)
-                    }
-                    if (nightRes != null && nightRaw != null && hasSupportedClockStructure(nightRaw)) {
-                        nightVariant = renderClockVariant(
-                            rawDrawable = nightRaw,
-                            packRes = nightRes,
-                            spec = nightSpec,
-                            renderSize = renderSize,
-                            settings = settings,
-                            overrideParams = overrideParams,
-                            filePrefix = "night_",
-                            nightDim = null,
-                        )
-                    }
-                }
-                // 2) Same pack's native Android `-night` clock drawable (`drawable-night` / `values-night`)
-                if (nightVariant == null && (nightPackPackage == null || nightPackPackage == packPackage)) {
-                    val sameNightRes = cachedNightPackRes
-                        ?: HomeCustomIconEngine.getPackResourcesForNightMode(context, packPackage, nightMode = true)
-                    val sameNightRaw = sameNightRes?.let {
-                        HomeCustomIconEngine.loadPackDrawable(it, packPackage, drawableName, densityDpi)
-                    }
-                    if (sameNightRes != null && sameNightRaw != null && hasSupportedClockStructure(sameNightRaw)) {
-                        val dayProbe = HomeCustomIconEngine.drawableToBitmap(cloneDrawable(rawDrawable, packRes), 96)
-                        val nightProbe = HomeCustomIconEngine.drawableToBitmap(cloneDrawable(sameNightRaw, sameNightRes), 96)
-                        val differs = try {
-                            !dayProbe.sameAs(nightProbe)
-                        } finally {
-                            dayProbe.recycle()
-                            nightProbe.recycle()
-                        }
-                        if (differs) {
-                            nightVariant = renderClockVariant(
-                                rawDrawable = sameNightRaw,
-                                packRes = sameNightRes,
-                                spec = spec,
-                                renderSize = renderSize,
-                                settings = settings,
-                                overrideParams = overrideParams,
-                                filePrefix = "night_",
-                                nightDim = null,
-                            )
-                        }
-                    }
-                }
-            }
-            // 3) Fallback: dim the daytime clock layers
-            if (nightVariant == null) {
-                nightVariant = renderClockVariant(
-                    rawDrawable = rawDrawable,
-                    packRes = packRes,
-                    spec = spec,
-                    renderSize = renderSize,
-                    settings = settings,
-                    overrideParams = overrideParams,
-                    filePrefix = "night_",
-                    nightDim = settings.nightModeDimPercent,
-                )
-            }
-            nightVariant?.let { entries.putAll(it.entries) }
+        val hasSupportedStructure = when (rawDrawable) {
+            is AdaptiveIconDrawable -> findLayerDrawable(rawDrawable.foreground) != null
+            else -> findLayerDrawable(rawDrawable) != null
         }
+        if (!hasSupportedStructure) return null
 
-        val ov = if (overrideParams?.enabled == true) overrideParams else null
-        // Mirror renderCustomIconBitmap's frameRect (minus shadowInset) + postTranslate + postRotate
-        // so the MAML rotation pivot matches the rendered dial hub exactly under any render params.
-        val shadowInsetFraction = if (settings.renderParams.shadowEnabled) {
-            (settings.renderParams.shadowRadiusPercent / 100f) * 0.65f
-        } else {
-            0f
-        }
-        val frameSpan = MAML_CANVAS_SIZE * (1f - 2f * shadowInsetFraction)
-        val offsetXPct = ov?.offsetXPercent ?: settings.renderParams.offsetXPercent
-        val offsetYPct = ov?.offsetYPercent ?: settings.renderParams.offsetYPercent
-        val rotationDeg = ov?.rotationDegrees ?: settings.renderParams.rotationDegrees
-        val dx = frameSpan * (offsetXPct / 100f)
-        val dy = frameSpan * (offsetYPct / 100f)
-        val rad = Math.toRadians(rotationDeg.toDouble())
-        val rotDx = (dx * cos(rad) - dy * sin(rad)).toFloat()
-        val rotDy = (dx * sin(rad) + dy * cos(rad)).toFloat()
-        val pivotX = formatCoord(MAML_HALF_SIZE + rotDx)
-        val pivotY = formatCoord(MAML_HALF_SIZE + rotDy)
-
-        val manifest = buildClockManifest(
-            dayLayers = dayVariant.layers,
-            nightLayers = nightVariant?.layers,
-            hasSecond = dayVariant.hasSecond || (nightVariant?.hasSecond == true),
-            pivotX = pivotX,
-            pivotY = pivotY,
-        )
-        entries["manifest.xml"] = manifest.toByteArray(Charsets.UTF_8)
-
-        return DynamicFancyIconBundle(
-            folderName = packageName,
-            entries = entries,
-            fallbackDayPng = dayVariant.fallbackPng,
-            fallbackNightPng = nightVariant?.fallbackPng,
-        )
-    }
-
-    private fun hasSupportedClockStructure(rawDrawable: Drawable): Boolean = when (rawDrawable) {
-        is AdaptiveIconDrawable -> findLayerDrawable(rawDrawable.foreground) != null
-        else -> findLayerDrawable(rawDrawable) != null
-    }
-
-    private fun renderClockVariant(
-        rawDrawable: Drawable,
-        packRes: Resources,
-        spec: DynamicClockSpec,
-        renderSize: Int,
-        settings: HomeCustomIconSettings,
-        overrideParams: HomeIconAppOverride?,
-        filePrefix: String,
-        nightDim: Int?,
-    ): RenderedClockVariant? {
         // Render default resting pose (level=0, e.g. 10:10:30) from an isolated clone as static fallback.
         val fallbackDrawable = cloneDrawable(rawDrawable, packRes)
         val fallbackRaw = HomeCustomIconEngine.drawableToBitmap(fallbackDrawable, renderSize)
-        val fallbackPng = try {
+        val fallbackDay: ByteArray
+        val fallbackNight: ByteArray?
+        try {
             val rendered = HomeCustomIconEngine.renderCustomIconBitmap(
                 source = fallbackRaw,
                 globalParams = settings.renderParams,
                 appOverride = overrideParams,
                 overrideSizePx = renderSize,
-                nightDimPercent = nightDim,
+                nightDimPercent = null,
             )
-            try {
+            fallbackDay = try {
                 HomeCustomIconEngine.bitmapToPngBytes(rendered)
             } finally {
                 rendered.recycle()
+            }
+            fallbackNight = if (settings.writeNightModeIcons) {
+                val nightBmp = HomeCustomIconEngine.renderCustomIconBitmap(
+                    source = fallbackRaw,
+                    globalParams = settings.renderParams,
+                    appOverride = overrideParams,
+                    overrideSizePx = renderSize,
+                    nightDimPercent = settings.nightModeDimPercent,
+                )
+                try {
+                    HomeCustomIconEngine.bitmapToPngBytes(nightBmp)
+                } finally {
+                    nightBmp.recycle()
+                }
+            } else {
+                null
             }
         } finally {
             fallbackRaw.recycle()
@@ -470,7 +225,7 @@ internal object HomeDynamicPackIconTranslator {
         // so wrapper insets and XML <layer-list> item insets/gravity both propagate into child bounds.
         layerHost.bounds = layerBounds
 
-        val entries = LinkedHashMap<String, ByteArray>(layerCount + 1)
+        val entries = LinkedHashMap<String, ByteArray>()
         val mamlLayers = ArrayList<ClockLayerEntry>(layerCount + 1)
         var hasBaseLayer = false
 
@@ -479,9 +234,16 @@ internal object HomeDynamicPackIconTranslator {
             val rawBg = renderLayerToBitmap(bgDrawable.mutate(), layerSize, layerBounds, preRotateDeg = 0f)
             try {
                 if (!isBitmapTransparent(rawBg)) {
-                    val fileName = "${filePrefix}bg.png"
-                    entries[fileName] = renderLayerBytes(rawBg, layerSize, settings, overrideParams, nightDim = nightDim, isOverlay = false)
-                    mamlLayers += ClockLayerEntry(fileName = fileName, rotationExpr = null)
+                    val dayBytes = renderLayerBytes(rawBg, layerSize, settings, overrideParams, nightDim = null, isOverlay = false)
+                    entries["bg.png"] = dayBytes
+                    val nightName = if (settings.writeNightModeIcons) {
+                        val nightBytes = renderLayerBytes(rawBg, layerSize, settings, overrideParams, nightDim = settings.nightModeDimPercent, isOverlay = false)
+                        entries["night_bg.png"] = nightBytes
+                        "night_bg.png"
+                    } else {
+                        null
+                    }
+                    mamlLayers += ClockLayerEntry(fileName = "bg.png", nightFileName = nightName, rotationExpr = null)
                     hasBaseLayer = true
                 }
             } finally {
@@ -543,12 +305,21 @@ internal object HomeDynamicPackIconTranslator {
             val rawLayer = renderLayerToBitmap(child, layerSize, childBounds, preRotateDeg)
             try {
                 if (isBitmapTransparent(rawLayer)) continue
-                val fileName = "$filePrefix$roleName.png"
+                val fileName = "$roleName.png"
                 // First non-rotating dial layer acts as the base layer when no adaptive background is present;
                 // rotating hands and upper overlays always skip shape clipping/shadow/border.
                 val isOverlay = rotationExpr != null || hasBaseLayer
-                entries[fileName] = renderLayerBytes(rawLayer, layerSize, settings, overrideParams, nightDim = nightDim, isOverlay = isOverlay)
-                mamlLayers += ClockLayerEntry(fileName = fileName, rotationExpr = rotationExpr)
+                val dayBytes = renderLayerBytes(rawLayer, layerSize, settings, overrideParams, nightDim = null, isOverlay = isOverlay)
+                entries[fileName] = dayBytes
+                val nightName = if (settings.writeNightModeIcons) {
+                    val nName = "night_$fileName"
+                    val nightBytes = renderLayerBytes(rawLayer, layerSize, settings, overrideParams, nightDim = settings.nightModeDimPercent, isOverlay = isOverlay)
+                    entries[nName] = nightBytes
+                    nName
+                } else {
+                    null
+                }
+                mamlLayers += ClockLayerEntry(fileName = fileName, nightFileName = nightName, rotationExpr = rotationExpr)
                 if (!isOverlay) hasBaseLayer = true
                 if (rotationExpr != null) hasMovingHand = true
                 if (i == spec.secondLayerIndex) hasSecondHand = true
@@ -558,11 +329,41 @@ internal object HomeDynamicPackIconTranslator {
         }
 
         if (!hasMovingHand) return null
-        return RenderedClockVariant(
+
+        val ov = if (overrideParams?.enabled == true) overrideParams else null
+        // Mirror renderCustomIconBitmap's frameRect (minus shadowInset) + postTranslate + postRotate
+        // so the MAML rotation pivot matches the rendered dial hub exactly under any render params.
+        val shadowInsetFraction = if (settings.renderParams.shadowEnabled) {
+            (settings.renderParams.shadowRadiusPercent / 100f) * 0.65f
+        } else {
+            0f
+        }
+        val frameSpan = MAML_CANVAS_SIZE * (1f - 2f * shadowInsetFraction)
+        val offsetXPct = ov?.offsetXPercent ?: settings.renderParams.offsetXPercent
+        val offsetYPct = ov?.offsetYPercent ?: settings.renderParams.offsetYPercent
+        val rotationDeg = ov?.rotationDegrees ?: settings.renderParams.rotationDegrees
+        val dx = frameSpan * (offsetXPct / 100f)
+        val dy = frameSpan * (offsetYPct / 100f)
+        val rad = Math.toRadians(rotationDeg.toDouble())
+        val rotDx = (dx * cos(rad) - dy * sin(rad)).toFloat()
+        val rotDy = (dx * sin(rad) + dy * cos(rad)).toFloat()
+        val pivotX = formatCoord(MAML_HALF_SIZE + rotDx)
+        val pivotY = formatCoord(MAML_HALF_SIZE + rotDy)
+
+        val manifest = buildClockManifest(
             layers = mamlLayers,
-            entries = entries,
             hasSecond = hasSecondHand,
-            fallbackPng = fallbackPng,
+            hasNight = settings.writeNightModeIcons,
+            pivotX = pivotX,
+            pivotY = pivotY,
+        )
+        entries["manifest.xml"] = manifest.toByteArray(Charsets.UTF_8)
+
+        return DynamicFancyIconBundle(
+            folderName = packageName,
+            entries = entries,
+            fallbackDayPng = fallbackDay,
+            fallbackNightPng = fallbackNight,
         )
     }
 
@@ -589,21 +390,21 @@ internal object HomeDynamicPackIconTranslator {
         }
     }
 
-    private fun resolveCalendarDayDrawableName(
+    private fun loadCalendarDayBitmap(
         packRes: Resources,
         packPackage: String,
         prefix: String,
         day: Int,
+        renderSize: Int,
+        densityDpi: Int,
         zeroPad: Boolean,
-    ): String? {
+    ): Bitmap? {
         val drawableName = if (zeroPad && day < 10) {
             String.format(Locale.US, "%s%02d", prefix, day)
         } else {
             "$prefix$day"
         }
-        val exists = packRes.getIdentifier(drawableName, "drawable", packPackage) != 0 ||
-            packRes.getIdentifier(drawableName, "mipmap", packPackage) != 0
-        return if (exists) drawableName else null
+        return HomeCustomIconEngine.loadPackBitmap(packRes, packPackage, drawableName, renderSize, densityDpi)
     }
 
     private fun cloneDrawable(drawable: Drawable, res: Resources): Drawable {
@@ -710,9 +511,9 @@ internal object HomeDynamicPackIconTranslator {
     }
 
     private fun buildClockManifest(
-        dayLayers: List<ClockLayerEntry>,
-        nightLayers: List<ClockLayerEntry>?,
+        layers: List<ClockLayerEntry>,
         hasSecond: Boolean,
+        hasNight: Boolean,
         pivotX: String,
         pivotY: String,
     ): String {
@@ -731,7 +532,7 @@ internal object HomeDynamicPackIconTranslator {
             append("        </Trigger>\n")
             append("    </ExternalCommands>\n")
 
-            if (!nightLayers.isNullOrEmpty()) {
+            if (hasNight) {
                 append("    <Var name=\"darkModeWatcher\" expression=\"#__darkmode\" threshold=\"1\" type=\"number\">\n")
                 append("        <Trigger>\n")
                 append("            <FrameRateCommand rate=\"10\" />\n")
@@ -739,13 +540,13 @@ internal object HomeDynamicPackIconTranslator {
                 append("        </Trigger>\n")
                 append("    </Var>\n")
                 append("    <Group x=\"0\" y=\"0\" w=\"$MAML_CANVAS_SIZE\" h=\"$MAML_CANVAS_SIZE\" visibility=\"not(#__darkmode)\">\n")
-                appendClockLayers(dayLayers, indent = "        ", pivotX = pivotX, pivotY = pivotY)
+                appendClockLayers(layers, useNight = false, indent = "        ", pivotX = pivotX, pivotY = pivotY)
                 append("    </Group>\n")
                 append("    <Group x=\"0\" y=\"0\" w=\"$MAML_CANVAS_SIZE\" h=\"$MAML_CANVAS_SIZE\" visibility=\"#__darkmode\">\n")
-                appendClockLayers(nightLayers, indent = "        ", pivotX = pivotX, pivotY = pivotY)
+                appendClockLayers(layers, useNight = true, indent = "        ", pivotX = pivotX, pivotY = pivotY)
                 append("    </Group>\n")
             } else {
-                appendClockLayers(dayLayers, indent = "    ", pivotX = pivotX, pivotY = pivotY)
+                appendClockLayers(layers, useNight = false, indent = "    ", pivotX = pivotX, pivotY = pivotY)
             }
             append("</Icon>\n")
         }
@@ -753,20 +554,22 @@ internal object HomeDynamicPackIconTranslator {
 
     private fun StringBuilder.appendClockLayers(
         layers: List<ClockLayerEntry>,
+        useNight: Boolean,
         indent: String,
         pivotX: String,
         pivotY: String,
     ) {
         for (layer in layers) {
+            val src = if (useNight) (layer.nightFileName ?: layer.fileName) else layer.fileName
             if (layer.rotationExpr != null) {
                 append(
                     "$indent<Group x=\"0\" y=\"0\" w=\"$MAML_CANVAS_SIZE\" h=\"$MAML_CANVAS_SIZE\" " +
                         "pivotX=\"$pivotX\" pivotY=\"$pivotY\" rotation=\"${layer.rotationExpr}\">\n",
                 )
-                append("$indent    <Image x=\"0\" y=\"0\" w=\"$MAML_CANVAS_SIZE\" h=\"$MAML_CANVAS_SIZE\" src=\"${layer.fileName}\" antiAlias=\"true\" />\n")
+                append("$indent    <Image x=\"0\" y=\"0\" w=\"$MAML_CANVAS_SIZE\" h=\"$MAML_CANVAS_SIZE\" src=\"$src\" antiAlias=\"true\" />\n")
                 append("$indent</Group>\n")
             } else {
-                append("$indent<Image x=\"0\" y=\"0\" w=\"$MAML_CANVAS_SIZE\" h=\"$MAML_CANVAS_SIZE\" src=\"${layer.fileName}\" antiAlias=\"true\" />\n")
+                append("$indent<Image x=\"0\" y=\"0\" w=\"$MAML_CANVAS_SIZE\" h=\"$MAML_CANVAS_SIZE\" src=\"$src\" antiAlias=\"true\" />\n")
             }
         }
     }

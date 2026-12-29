@@ -177,11 +177,17 @@ private val gestureMaterialOverlays = Collections.synchronizedMap(WeakHashMap<Vi
 class HyperSystemUiModule : XposedModule() {
     private val controlCenterTopButtonsPlacement = ControlCenterTopButtonsPlacement()
     // Pick one owner for the lifetime of SystemUI. Never register both sets of tile hooks.
-    private val useKaltsit by lazy { readControlCenterLiquidGlass(getRemotePreferences(REMOTE_PREFERENCE_GROUP)) }
+    private val centerChoices by lazy {
+        val prefs = getRemotePreferences(REMOTE_PREFERENCE_GROUP)
+        CenterChoices(kaltsitTiles(prefs), readControlCenterLiquidGlass(prefs))
+    }
+    private data class CenterChoices(val tiles: Boolean, val glass: Boolean)
+    internal val useKaltsitTiles get() = centerChoices.tiles
+    internal val useKaltsitGlass get() = centerChoices.glass
     private val liquidGlass by lazy { ControlCenterLiquidGlass(this) }
     private val controlCenterPullWidth by lazy { ControlCenterPullWidth() }
-    private val auroraCenter by lazy {
-        AuroraControlCenterHooks(this, liquidGlass, ::tr, ::readContext, { systemUiApplicationContext }, ::showCachedGlobalActions)
+    internal val auroraCenter by lazy {
+        AuroraControlCenterHooks(this, liquidGlass, ::tr, ::readContext, { systemUiApplicationContext })
     }
     private val controlCenterHooks by lazy {
         ControlCenterHooks(
@@ -513,6 +519,13 @@ class HyperSystemUiModule : XposedModule() {
             PredictiveBackToHomeHook.install(this, loader, prefs)
         }.onFailure { error ->
             btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install predictive back-to-home hook", error)
+        }
+
+        // ---- Pinned desktop shortcut custom icons ----
+        runCatching {
+            HomeShortcutIconHook.install(this, loader, prefs)
+        }.onFailure { error ->
+            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install shortcut icon hook", error)
         }
 
         // ---- OS 4.100 Screen Recorder Island meta-data ----
@@ -1133,17 +1146,12 @@ class HyperSystemUiModule : XposedModule() {
             if (batteryProcess == "com.miui.securitycenter") {
                 othersHooks.installPowerBatteryInfoHooks(param, preferences)
             }
-            val securityCenterProcess = runCatching { android.app.Application.getProcessName() }.getOrNull()
-            if (securityCenterProcess == "com.miui.securitycenter:ui") {
+            if (runCatching { android.app.Application.getProcessName() == "com.miui.securitycenter:ui" }.getOrDefault(false)) {
+                othersHooks.installSidebarHooks(param, preferences)
                 othersHooks.installSidebarAppearanceHooks(param.defaultClassLoader, preferences)
                 othersHooks.installSidebarIconCountHooks(param.defaultClassLoader, preferences)
                 othersHooks.installVideoToolboxHooks(param, preferences)
             }
-            // The toolbox/sidebar glass hooks are attempted in every SecurityCenter process.
-            // Phones host the sidebar in :ui, but tablets / large-screen firmware may host it in
-            // the main process or another child. SidebarHooks self-gates on the switch and the
-            // installed flag, and every reflection call is protective/runCatching guarded.
-            othersHooks.installSidebarHooks(param, preferences)
             if (preferences.isEnvironmentDetectionEnabled() && preferences.getBoolean(KEY_SECURITYCENTER_ROOTED_DIAGNOSTICS, false)) {
                 SecurityCenterRootDiagnostics.inspectRootedCheck(this, param)
             }
@@ -1327,11 +1335,6 @@ class HyperSystemUiModule : XposedModule() {
                 .onFailure { error -> btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install MiShare AirDrop hooks", error) }
             return
         }
-        if (param.packageName == INTENT_RESOLVER_PACKAGE) {
-            runCatching { othersHooks.installIntentResolverAirDropHook(param) }
-                .onFailure { error -> btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.WARN, TAG, "Could not install IntentResolver AirDrop hook", error) }
-            return
-        }
         if (param.packageName == GMS_PACKAGE) {
             runCatching { othersHooks.installGoogleFeatureUnlockHooks(param) }
                 .onFailure { error -> HookModuleLogger.log(this, Log.ERROR, TAG, "Could not install GMS feature unlock hooks", error) }
@@ -1384,7 +1387,7 @@ class HyperSystemUiModule : XposedModule() {
             val preferences = getRemotePreferences(REMOTE_PREFERENCE_GROUP)
             when (param.packageName) {
                 SYSTEM_UI, SYSTEM_UI_PLUGIN -> {
-                    if (useKaltsit) auroraCenter.installHeaderHooks(param.defaultClassLoader, preferences) else controlCenterHooks.installHeaderHooks(param.defaultClassLoader, preferences)
+                    controlCenterHooks.installHeaderHooks(param.defaultClassLoader, preferences)
                     statusBarHooks.installImportedIconHooks(preferences)
                     if (param.packageName == SYSTEM_UI) {
                         statusBarHooks.installAdjustmentHooks(param.defaultClassLoader, preferences)
@@ -1393,7 +1396,7 @@ class HyperSystemUiModule : XposedModule() {
                     if (param.packageName == SYSTEM_UI) {
                         lockscreenFaceUnlockHook.install(param.defaultClassLoader, preferences)
                     }
-                    if (useKaltsit) auroraCenter.installCustomTileHooks(param.defaultClassLoader, preferences) else controlCenterHooks.installCustomTileHooks(param.defaultClassLoader, preferences)
+                    controlCenterHooks.installCustomTileHooks(param.defaultClassLoader, preferences)
                     if (param.packageName == SYSTEM_UI) {
                         synchronized(controlCenterButtonsLock) {
                             systemUiClassLoader = param.defaultClassLoader
@@ -1665,7 +1668,6 @@ class HyperSystemUiModule : XposedModule() {
                     }
                 }
                 THEME_MANAGER -> {
-                    ThemeManagerIconRefreshHook.install(this, ::hookDeoptimized, param.defaultClassLoader)
                     lockscreenHooks.installInteractiveEditor(param.defaultClassLoader, preferences)
                     customDepthWallpaperHooks.installThemeManager(param.defaultClassLoader, preferences)
                     customDepthWallpaperHooks.installVideoValidationBypass(param.defaultClassLoader)
@@ -1715,8 +1717,6 @@ class HyperSystemUiModule : XposedModule() {
         preferences: SharedPreferences,
     ) {
         if (!ModuleSafetyRuntime.allows(SafetySection.LOCKSCREEN)) return
-        // Enhanced HMCE owns the lock-screen media presentation and the legacy PROBE bridge.
-        if (com.os4.musiccover.EngineGate.isEnhanced(preferences)) return
         if (hyperMusicCoverGestureBridgeInstalled) return
         hyperMusicCoverGestureBridgeInstalled = true
 
@@ -1943,7 +1943,7 @@ class HyperSystemUiModule : XposedModule() {
         val handler = Handler(Looper.getMainLooper())
         listOf(500L, 1500L, 3000L, 6000L, 10000L, 16000L).forEach { delay ->
             handler.postDelayed({
-                if (useKaltsit) auroraCenter.installHeaderHooks(classLoader, preferences) else controlCenterHooks.installHeaderHooks(classLoader, preferences)
+                controlCenterHooks.installHeaderHooks(classLoader, preferences)
                 islandSmoothingHook.install(classLoader, preferences)
                 val complete = controlCenterEditButtonHookInstalled &&
                     controlCenterTopButtonsHookInstalled &&
@@ -2577,7 +2577,7 @@ class HyperSystemUiModule : XposedModule() {
         classLoader: ClassLoader,
         alreadyLoadedClass: Class<*>? = null,
     ) {
-        if (useKaltsit) return installKaltsitExpandHook(classLoader, getRemotePreferences(REMOTE_PREFERENCE_GROUP), alreadyLoadedClass)
+        if (useKaltsitGlass) return installKaltsitExpandHook(classLoader, getRemotePreferences(REMOTE_PREFERENCE_GROUP), alreadyLoadedClass)
         if (!ModuleSafetyRuntime.allows(SafetySection.CONTROL_CENTER)) return
         if (controlCenterExpandLifecycleHookInstalled) return
         if (controlCenterClassDiscoveryInProgress.get() == true && alreadyLoadedClass == null) return
@@ -4217,7 +4217,7 @@ class HyperSystemUiModule : XposedModule() {
                     name.startsWith("com.android.systemui.statusbar.") ||
                     name.startsWith("com.android.systemui.settings.brightness.") ||
                     name.startsWith("com.miui.systemui.shade.")
-                ) if (useKaltsit) auroraCenter.onHeaderClassLoaded(loadedClass, preferences) else controlCenterHooks.onHeaderClassLoaded(loadedClass, preferences)
+                ) controlCenterHooks.onHeaderClassLoaded(loadedClass, preferences)
                 if (name.startsWith("miui.systemui.")) {
                     notificationHooks.onClassLoaded(loadedClass, preferences)
                     islandSmoothingHook.onClassLoaded(loadedClass, preferences)
@@ -4533,16 +4533,6 @@ class HyperSystemUiModule : XposedModule() {
 
     private fun rememberSoftGlassBaseline(view: View, method: Method, arguments: Array<Any?>) {
         if (softGlassRefreshing.get() == true) return
-        // When the main soft-glass feature is off and no retained surface (iOS notification
-        // clock glass / classic control-center shade) still owns this baseline store, do not
-        // keep recording new baselines after disable: it pollutes restoration data and wastes
-        // work. Replay + clearing on disable is handled by softGlassRefresh, whose replay
-        // already re-enters here with softGlassRefreshing set, so this gate never blocks restore.
-        val retainedByClock = iosNotificationClockGlassRuntime?.settings?.enabled == true &&
-            btm.m.os4.systemuihook.newnotificationcenter.ShadePresentation.isHostedClockView(view)
-        val retainedByClassicShade = classicCcShadeRuntime?.settings?.enabled == true &&
-            isClassicCcShadeSurface(view)
-        if (softGlassRuntime?.settings?.enabled != true && !retainedByClock && !retainedByClassicShade) return
         synchronized(softGlassBaselines) { softGlassBaselines.getOrPut(view) { mutableMapOf() }[method] = arguments }
     }
 
@@ -12692,7 +12682,6 @@ class HyperSystemUiModule : XposedModule() {
         @Volatile private var superWallpaperDepthActive = false
         private const val SETTINGS_PACKAGE = "com.android.settings"
         private const val AIRDROP_PACKAGE = "com.miui.mishare.connectivity"
-        private const val INTENT_RESOLVER_PACKAGE = "com.android.intentresolver"
         private const val GMS_PACKAGE = "com.google.android.gms"
         private const val KEY_HIDE_APP_ICON = "hide_app_icon"
         private const val TAG = "HyperSystemUIHook"

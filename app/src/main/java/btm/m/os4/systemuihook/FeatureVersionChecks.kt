@@ -22,9 +22,6 @@ internal class FeatureVersionChecks(
     // Leave missing local keys alone until the service supplies its fallback values.
     fun recheck(local: SharedPreferences, disableRemote: (String) -> Unit) {
         for (target in RequiredVersion.entries) {
-            // The toolbox sidebar glass uses reflection-based compatibility attempts instead
-            // of a hard version gate (tablet / channel component builds differ); never auto-off.
-            if (target == RequiredVersion.SIDEBAR) continue
             if (!local.getBoolean(target.key, false) || allows(target)) continue
             local.edit().putBoolean(target.key, false).apply()
             disableRemote(target.key)
@@ -35,7 +32,6 @@ internal class FeatureVersionChecks(
         for (target in RequiredVersion.entries) {
             val entry = values.getJSONObject(target.key)
             require(entry.getString("type") == "boolean")
-            if (target == RequiredVersion.SIDEBAR) continue
             if (entry.getBoolean("value") && !allows(target)) entry.put("value", false)
         }
     }

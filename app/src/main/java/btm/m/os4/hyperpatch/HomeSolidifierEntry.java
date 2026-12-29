@@ -19,9 +19,6 @@ public final class HomeSolidifierEntry {
         "hyperpatch.bin",
         "hyperchanger-launch-tilt",
         "hyperchanger-icon-no-clip",
-        "hyperchanger-night-icons",
-        "hyperchanger-app-nomask",
-        "hyperchanger-shortcut-nomask",
         "hyperdock-reveal-duration",
         "hyperchanger-safety"
     };

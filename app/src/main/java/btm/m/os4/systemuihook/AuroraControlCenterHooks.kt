@@ -24,12 +24,7 @@ internal class AuroraControlCenterHooks(
     private val tr: (Context, String, String) -> String,
     private val readContext: (Any) -> Context?,
     private val applicationContext: () -> Context?,
-    private val showGlobalActions: () -> Unit = {},
 ) {
-    private val controlCenterHeaderHeightHook by lazy { ControlCenterHeaderHeightHook(module) }
-    private val controlCenterCarrierHook by lazy { ControlCenterCarrierHook(module) }
-    private val controlCenterClockHook by lazy { ControlCenterClockHook(module) }
-    private val controlCenterTileSmoothingHook by lazy { ControlCenterTileSmoothingHook(module) }
     private val connectivity by lazy { AuroraControlCenterConnectivityWidgetHook(module, tr, liquidGlass::setFolderOverlay, liquidGlass::onOpeningSettings) }
     private val controlCenterTileLayoutHook by lazy {
         AuroraControlCenterTileLayoutHook(module) { card, qsController, spec, gridW, gridH ->
@@ -44,7 +39,6 @@ internal class AuroraControlCenterHooks(
             controlCenterMediaBigCoverHook.bindExternalDetailContent(content, container)
         }
     }
-    private val classicControlCenterHook by lazy { ClassicControlCenterHook(module, showGlobalActions) }
 
     fun onLiquidGlassPanelVisibility(
         controller: Any?, preferences: SharedPreferences, visible: Boolean, animatingOut: Boolean = false,
@@ -58,64 +52,28 @@ internal class AuroraControlCenterHooks(
     private var customPluginTileHookInstalled = false
     private var customTileRetryScheduled = false
 
-    fun installHeaderHooks(classLoader: ClassLoader, preferences: SharedPreferences) {
-        if (!ModuleSafetyRuntime.allows(SafetySection.CONTROL_CENTER)) return
-        controlCenterHeaderHeightHook.install(classLoader, preferences)
-        controlCenterCarrierHook.install(classLoader, preferences)
-        controlCenterClockHook.install(classLoader, preferences)
+    fun installTiles(classLoader: ClassLoader, preferences: SharedPreferences) {
         controlCenterTileLayoutHook.install(classLoader, preferences)
         connectivity.install(classLoader, preferences)
         controlCenterFocusModeHook.install(classLoader, preferences)
-        ControlCenterOverlayBackRouter.install(module, classLoader)
+    }
+
+    fun installMaterial(classLoader: ClassLoader, preferences: SharedPreferences) {
         controlCenterMultiPageHook.install(classLoader, preferences)
         controlCenterMediaBigCoverHook.install(classLoader, preferences)
         controlCenterSecondaryBackdropHook.install(classLoader)
-        classicControlCenterHook.install(classLoader, preferences)
-        controlCenterTileSmoothingHook.install(classLoader, preferences)
     }
 
-    fun onHeaderClassLoaded(loadedClass: Class<*>, preferences: SharedPreferences) {
-        if (!ModuleSafetyRuntime.allows(SafetySection.CONTROL_CENTER)) return
-        controlCenterHeaderHeightHook.onClassLoaded(loadedClass, preferences)
-        controlCenterCarrierHook.onClassLoaded(loadedClass, preferences)
-        controlCenterClockHook.onClassLoaded(loadedClass, preferences)
+    fun onClassLoadedTiles(loadedClass: Class<*>, preferences: SharedPreferences) {
         controlCenterTileLayoutHook.onClassLoaded(loadedClass, preferences)
         connectivity.onClassLoaded(loadedClass, preferences)
         controlCenterFocusModeHook.onClassLoaded(loadedClass, preferences)
-        ControlCenterOverlayBackRouter.onClassLoaded(module, loadedClass)
+    }
+
+    fun onClassLoadedMaterial(loadedClass: Class<*>, preferences: SharedPreferences) {
         controlCenterMultiPageHook.onClassLoaded(loadedClass, preferences)
         controlCenterMediaBigCoverHook.onClassLoaded(loadedClass, preferences)
         controlCenterSecondaryBackdropHook.onClassLoaded(loadedClass)
-        classicControlCenterHook.onClassLoaded(loadedClass, preferences)
-        controlCenterTileSmoothingHook.onClassLoaded(loadedClass, preferences)
-    }
-
-    /** Clears the "force new control center" flag so the legacy shade comes back. */
-    fun installOldControlCenterHook(loader: ClassLoader, prefs: SharedPreferences) {
-        if (!ModuleSafetyRuntime.allows(SafetySection.CONTROL_CENTER)) return
-        val classicUnlock = readClassicControlCenterSettings(prefs).let { it.enabled && it.unlockClassicInSystemUi }
-        if (!readSettingsAppScopePreferences(prefs).oldControlCenter && !classicUnlock) return
-        listOf(
-            "com.miui.systemui.controlcenter.data.repository.ControlCenterSettingsRepositoryImpl" to "forceUseControlCenter",
-            "com.android.systemui.controlcenter.policy.ControlCenterControllerImpl" to "forceUseControlCenterPanel",
-        ).forEach { (className, fieldName) ->
-            runCatching {
-                val cls = loader.loadClass(className)
-                cls.declaredConstructors.forEach { constructor ->
-                    module.hook(constructor)
-                        .setExceptionMode(ExceptionMode.PROTECTIVE)
-                        .setId("hyperchanger:old-cc-${cls.simpleName}")
-                        .intercept { chain ->
-                            val result = chain.proceed()
-                            runCatching {
-                                cls.getDeclaredField(fieldName).apply { isAccessible = true }
-                                    .setBoolean(chain.thisObject, false)
-                            }
-                            result
-                        }
-                }
-            }
-        }
     }
 
     private fun invokeNoArgResult(target: Any, name: String): Any? = runCatching {

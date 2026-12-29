@@ -107,17 +107,11 @@ internal class ClearFrostRuntimeSettings(
     onChanged: () -> Unit = {},
 ) {
     @Volatile var settings: ClearFrostSettings = readClearFrostSettings(preferences); private set
-    private val watchedPrefixes = listOf(CLEAR_FROST_PREFIX)
-    private var fingerprint = relevantPreferenceFingerprint(preferences, watchedPrefixes)
 
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == null || key.startsWith(CLEAR_FROST_PREFIX)) {
-            val next = relevantPreferenceFingerprint(preferences, watchedPrefixes)
-            if (next != fingerprint) {
-                fingerprint = next
-                settings = readClearFrostSettings(preferences)
-                onChanged()
-            }
+            settings = readClearFrostSettings(preferences)
+            onChanged()
         }
     }
 
