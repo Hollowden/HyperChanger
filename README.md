@@ -1,6 +1,6 @@
 # HyperChanger Aurora · 上游同步版
 
-**1.2.4-aurora.2 · 测试中**　[查看 Kaltsit 凯尔希经典版](https://github.com/Hollowden/HyperChanger/tree/edition/kaltsit)
+**1.2.4-aurora.3 · 测试中**　[查看 Kaltsit 凯尔希经典版](https://github.com/Hollowden/HyperChanger/tree/edition/kaltsit)
 
 Aurora 基于 [ColdP/HyperChanger 正式版 v1.2.4](https://github.com/ColdP/HyperChanger/releases/tag/v1.2.4)。保留上游设置界面、桌面、锁屏、通知中心、音乐引擎和相机功能。此版本独立维护，原作者与许可证信息见下文。
 
@@ -10,6 +10,11 @@ Aurora 基于 [ColdP/HyperChanger 正式版 v1.2.4](https://github.com/ColdP/Hyp
 | Kaltsit | `kzg.os4.systemuihook` | 保留原有 Glasmio 界面与桌面定制 |
 
 两个版本可以共存。请在 LSPosed 中只启用其中一个，同时停用作用域重叠的其他 HyperChanger 版本。安装 Aurora 不会自动导入旧版设置。
+
+### 从上游开发版引入的功能
+
+- 锁屏 → 导航岛设置（HyperTransitIsland 0.2.0），支持高德导航超级岛和背屏卡片。
+- 音乐锁屏 → 音乐引擎 → 音乐锁屏增强设置（HyperMusicCover-Enhanced 1.2.0）。默认使用经典引擎，切换后需重启系统界面。
 
 ### 控制中心
 
