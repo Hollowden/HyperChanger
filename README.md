@@ -1,3 +1,13 @@
+# HyperChanger Kaltsit · 凯尔希经典版
+
+**经典分支**　[查看 Aurora 上游同步版](https://github.com/Hollowden/HyperChanger/tree/edition/aurora)
+
+这里保留凯尔希 `1.2.3_kaltsit` 的 Glasmio 界面、控制中心和旧版桌面适配。代码基线为 `8372e90`，包名为 `kzg.os4.systemuihook`。本分支与 Aurora 可同时安装，在 LSPosed 中请只启用一份。
+
+本页下方包含历史构建和原项目说明。旧版 Stage 1 安装包早于本分支源码，二者不可等同。此分支暂未公开新的安装包。
+
+---
+
 > **个人适配分支 · 已在指定设备验证**
 >
 > 基于 [ColdP/HyperChanger](https://github.com/ColdP/HyperChanger)，保留原作者署名与 AGPL-3.0 许可证，非官方构建。
