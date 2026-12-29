@@ -33,7 +33,6 @@ internal class AuroraControlCenterHooks(
     }
     private val controlCenterFocusModeHook by lazy { AuroraControlCenterFocusModeHook(module) }
     private val controlCenterMediaBigCoverHook by lazy { AuroraControlCenterMediaBigCoverHook(module) }
-    private val controlCenterSecondaryBackdropHook by lazy { ControlCenterSecondaryBackdropHook(module) }
     private val controlCenterMultiPageHook by lazy {
         AuroraControlCenterMultiPageHook(module) { content, container ->
             controlCenterMediaBigCoverHook.bindExternalDetailContent(content, container)
@@ -61,7 +60,6 @@ internal class AuroraControlCenterHooks(
     fun installMaterial(classLoader: ClassLoader, preferences: SharedPreferences) {
         controlCenterMultiPageHook.install(classLoader, preferences)
         controlCenterMediaBigCoverHook.install(classLoader, preferences)
-        controlCenterSecondaryBackdropHook.install(classLoader)
     }
 
     fun onClassLoadedTiles(loadedClass: Class<*>, preferences: SharedPreferences) {
@@ -73,7 +71,6 @@ internal class AuroraControlCenterHooks(
     fun onClassLoadedMaterial(loadedClass: Class<*>, preferences: SharedPreferences) {
         controlCenterMultiPageHook.onClassLoaded(loadedClass, preferences)
         controlCenterMediaBigCoverHook.onClassLoaded(loadedClass, preferences)
-        controlCenterSecondaryBackdropHook.onClassLoaded(loadedClass)
     }
 
     private fun invokeNoArgResult(target: Any, name: String): Any? = runCatching {

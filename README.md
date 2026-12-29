@@ -1,6 +1,6 @@
 # HyperChanger Aurora · 上游同步版
 
-**1.2.4-aurora.4 · 测试中**　[查看 Kaltsit 凯尔希经典版](https://github.com/Hollowden/HyperChanger/tree/edition/kaltsit)
+**1.2.4-aurora.5 · 测试中**　[查看 Kaltsit 凯尔希经典版](https://github.com/Hollowden/HyperChanger/tree/edition/kaltsit)
 
 Aurora 基于 [ColdP/HyperChanger 正式版 v1.2.4](https://github.com/ColdP/HyperChanger/releases/tag/v1.2.4)。保留上游设置界面、桌面、锁屏、通知中心、音乐引擎和相机功能。此版本独立维护，原作者与许可证信息见下文。
 
@@ -17,6 +17,8 @@ Aurora 基于 [ColdP/HyperChanger 正式版 v1.2.4](https://github.com/ColdP/Hyp
 - 音乐锁屏 → 音乐引擎 → 音乐锁屏增强设置（HyperMusicCover-Enhanced 1.2.0）。默认使用经典引擎，切换后需重启系统界面。
 
 ### 控制中心
+
+凯尔希液态玻璃下的媒体、亮度、音量和磁贴原生详情使用小米的主面板显隐动画，背景透明度和缩放由系统控制。
 
 上游磁贴的组合卡片圆角偏移设为 0 时跟随媒体卡片。进入「控制中心磁贴布局自定义 → 组合磁贴」，编辑布局中实际使用的组合并保存。
 
