@@ -835,7 +835,7 @@ internal class ControlCenterTileLayoutHook(
         }
     }
 
-    private fun resolveEnlargedCardCornerRadius(root: View): Float {
+    internal fun resolveEnlargedCardCornerRadius(root: View): Float {
         val d = root.resources.displayMetrics.density
         val maxRadius = (minOf(root.width, root.height) / 2f).coerceAtLeast(0f)
         val liveMediaRadius = mediaHolders.entries.firstOrNull { (mediaView, _) ->

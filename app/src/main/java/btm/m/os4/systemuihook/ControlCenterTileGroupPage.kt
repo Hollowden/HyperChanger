@@ -314,8 +314,8 @@ internal fun ControlCenterTileGroupPage(back: () -> Unit) = AppPage(
                     onCheckedChange = { draft = draft.copy(showStatus = it) },
                 )
                 InterfaceSwitchPreference(
-                    title = tr("cc_tile_group_long_press", "长按大按钮执行磁贴操作"),
-                    summary = tr("cc_tile_group_long_press_hint", "关闭后，长按大按钮会展开组合。"),
+                    title = tr("cc_tile_group_long_press", "长按大按钮打开小米原生详情"),
+                    summary = tr("cc_tile_group_long_press_hint", "没有原生详情时展开组合。关闭后，长按只展开组合。"),
                     checked = draft.directLongPress,
                     onCheckedChange = { draft = draft.copy(directLongPress = it) },
                 )

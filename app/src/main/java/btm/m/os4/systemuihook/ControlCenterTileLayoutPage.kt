@@ -128,7 +128,7 @@ internal fun ControlCenterTileLayoutPage(openLandscape: () -> Unit, openGroup: (
                         store.update(service, settings)
                     })
                 ParameterIntSlide(
-                    title = tr("cc_connectivity_tile_corner_radius", "快捷连接和组合磁贴圆角"),
+                    title = tr("cc_connectivity_tile_corner_radius", "组合磁贴圆角偏移（上游样式 0 跟随媒体卡片）"),
                     value = connectivitySettings.tileCornerRadiusOffsetDp,
                     range = CC_CONNECTIVITY_CORNER_RADIUS_MIN..CC_CONNECTIVITY_CORNER_RADIUS_MAX,
                     suffix = " dp",

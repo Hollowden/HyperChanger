@@ -28,8 +28,8 @@ android {
         applicationId = "io.github.hollowden.hyperchanger.aurora"
         minSdk = 35
         targetSdk = 37
-        versionCode = 1020441
-        versionName = "1.2.4-aurora.3"
+        versionCode = 1020442
+        versionName = "1.2.4-aurora.4"
         buildConfigField("String", "BUILD_DATE", "\"$buildDate\"")
         ndk { abiFilters += "arm64-v8a" }
 

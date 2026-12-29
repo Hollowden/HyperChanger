@@ -1,7 +1,5 @@
 package io.github.amadeusssssss.hypertransit;
 
-import com.os4.musiccover.EngineGate;
-
 import io.github.amadeusssssss.hypertransit.transit.AmapFocus;
 import io.github.amadeusssssss.hypertransit.transit.AmapHost;
 import io.github.amadeusssssss.hypertransit.transit.RideCodeExit;
@@ -11,9 +9,7 @@ import io.github.libxposed.api.XposedModule;
 /**
  * Module entry point for HyperTransitIsland (libxposed API 102).
  *
- * <p>Merged into HyperChanger: it installs only under the "enhanced" music engine so the
- * legacy HyperMusicCover transit hooks (still active under the default "legacy" engine) are
- * not double-registered against Amap / SystemUI.
+ * Transit owns trip sharing and the island for both music engines.
  */
 public class Main extends XposedModule {
 
@@ -27,11 +23,6 @@ public class Main extends XposedModule {
     @Override
     public void onPackageLoaded(PackageLoadedParam param) {
         Xp.attach(this);
-        // Fail safe: when the engine preference is unavailable or resolves to legacy, do not
-        // install, leaving the legacy transit runtime as the single owner.
-        if (EngineGate.isLegacy(this)) {
-            return;
-        }
         String pkg = param.getPackageName();
         ClassLoader cl = param.getDefaultClassLoader();
         if (TransitContract.PKG_SYSUI.equals(pkg)) {

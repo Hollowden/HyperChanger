@@ -28,7 +28,11 @@ internal class ControlCenterHooks(
     private val controlCenterCarrierHook by lazy { ControlCenterCarrierHook(module) }
     private val controlCenterClockHook by lazy { ControlCenterClockHook(module) }
     private val controlCenterTileSmoothingHook by lazy { ControlCenterTileSmoothingHook(module) }
-    private val controlCenterConnectivityWidgetHook by lazy { ControlCenterConnectivityWidgetHook(module) }
+    private val controlCenterConnectivityWidgetHook: ControlCenterConnectivityWidgetHook by lazy {
+        ControlCenterConnectivityWidgetHook(module) { card ->
+            controlCenterTileLayoutHook.resolveEnlargedCardCornerRadius(card)
+        }
+    }
     private val controlCenterTileLayoutHook by lazy {
         ControlCenterTileLayoutHook(module) { card, qsController, spec, gridW, gridH ->
             controlCenterConnectivityWidgetHook.bindConnectivityCard(card, qsController, spec, gridW, gridH)

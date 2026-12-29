@@ -49,7 +49,10 @@ internal const val CC_CONNECTIVITY_TILE_SPEC = "custom_connectivity"
  * All icons and localized labels are sourced live from SystemUI's real `QSTile` instances and the
  * user's active theme resources, with AirDrop replaced by Xiaomi Share (`misharetile`).
  */
-internal class ControlCenterConnectivityWidgetHook(private val module: XposedModule) {
+internal class ControlCenterConnectivityWidgetHook(
+    private val module: XposedModule,
+    private val mediaRadius: (View) -> Float,
+) {
     private val scheduled = Collections.newSetFromMap(WeakHashMap<Class<*>, Boolean>())
     private val installed = Collections.newSetFromMap(WeakHashMap<Class<*>, Boolean>())
     private val cardStates = WeakHashMap<ViewGroup, ConnectivityCardState>()
@@ -607,9 +610,8 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
         if (w <= 0 || h <= 0) return
         val side = minOf(w, h)
         val d = card.resources.displayMetrics.density
-        // Independent iOS 18/26 2x2 Connectivity concentric R-corner (~44dp at offset 0 dp),
-        // completely decoupled from Control Center top-button corner radius settings.
-        val baseRadius = side * 0.278f
+        // Zero offset matches the adjacent media card, including its configured radius.
+        val baseRadius = mediaRadius(card)
         val targetRadius = (baseRadius + widgetSettings.tileCornerRadiusOffsetDp * d).coerceIn(0f, side / 2f)
         if (state.customOutlineApplied && kotlin.math.abs(state.currentCornerRadiusPx - targetRadius) < 0.25f) return
         if (!state.customOutlineApplied) {
@@ -682,7 +684,10 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
                 setOnLongClickListener {
                     it.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                     if (it.parent === state.miniCluster ||
-                        state.boundGroup?.directLongPress != true || !invokeSlotLongClick(card, state, kind)) {
+                        state.boundGroup?.directLongPress != true ||
+                        state.bindings[kind]?.let { entry ->
+                            runCatching { tryOpenTileDetailPanel(card, entry, nativeOnly = true) }.getOrDefault(false)
+                        } != true) {
                         showExpandedOverlay(card, state)
                     }
                     true
@@ -1196,10 +1201,10 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
         card.alpha = 1f
     }
 
-    private fun tryOpenTileDetailPanel(card: ViewGroup, entry: BoundTileEntry): Boolean {
+    private fun tryOpenTileDetailPanel(card: ViewGroup, entry: BoundTileEntry, nativeOnly: Boolean = false): Boolean {
         val controller = qsControllerRef?.get() ?: return false
         val longClickToDetail = (call(controller, "getLongClickToDetail") as? Boolean) ?: true
-        if (!longClickToDetail) return false
+        if (!nativeOnly && !longClickToDetail) return false
         val detailAdapter = runCatching { call(entry.tile, "getDetailAdapter") }.getOrNull() ?: return false
 
         // 1. Prefer the native QSRecord route when this tile is already bound on the main panel.
@@ -1207,7 +1212,11 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
             method(controller.javaClass, "getTile", 1)?.invoke(controller, entry.spec)
         }.getOrNull()
         val existingHolder = existingRecord?.let { call(it, "getHolder") }
-        if (existingRecord != null && existingHolder != null) {
+        if (existingRecord != null && existingHolder != null && nativeOnly) {
+            val show = method(controller.javaClass, "showDetail", 2)
+            if (show != null && runCatching { show.invoke(controller, true, existingRecord) }.isSuccess) return true
+        }
+        if (existingRecord != null && existingHolder != null && !nativeOnly) {
             dismissExpandedOverlay(immediate = true)
             card.post {
                 val secondary = entry.tile.javaClass.methods.firstOrNull { it.name == "secondaryClick" && it.parameterCount == 0 }
@@ -1224,6 +1233,7 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
         val pluginLoader = card.javaClass.classLoader ?: return false
         return runCatching {
             val router = field(controller, "secondaryPanelRouter")?.let { call(it, "get") } ?: return@runCatching false
+            if (nativeOnly && method(router.javaClass, "routeToDetail", 1) == null) return@runCatching false
             val detailCtrl = field(controller, "detailController")?.let { call(it, "get") }
             val delegate = detailCtrl?.let { call(it, "getDelegate") }
             val originalCallback = field(controller, "detailCallback")
@@ -1281,7 +1291,7 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
                     runCatching { call(delegate, "setDetailCallBack", wrappedCallback) }
                 }
                 // Let the tile run its own secondaryClick preparation (e.g., CellularTile SIM list).
-                runCatching {
+                if (!nativeOnly) runCatching {
                     val secondary0 = entry.tile.javaClass.methods.firstOrNull { it.name == "secondaryClick" && it.parameterCount == 0 }
                     val secondary1 = entry.tile.javaClass.methods.firstOrNull { it.name == "secondaryClick" && it.parameterCount == 1 }
                     when {
@@ -1289,7 +1299,14 @@ internal class ControlCenterConnectivityWidgetHook(private val module: XposedMod
                         secondary1 != null -> secondary1.invoke(entry.tile, null)
                     }
                 }
-                runCatching { call(router, "routeToDetail", params) }
+                val routed = runCatching { call(router, "routeToDetail", params) }
+                if (nativeOnly && (routed.isFailure || routed.getOrNull() == false)) {
+                    runCatching { call(entry.tile, "setDetailListening", false) }
+                    activeDetailTileRef = null
+                    if (delegate != null) runCatching { call(delegate, "setDetailCallBack", originalCallback) }
+                    cardStates[card]?.let { showExpandedOverlay(card, it) }
+                    return@post
+                }
                 mainHandler.postDelayed({
                     if (activeDetailTileRef?.get() === entry.tile) {
                         runCatching { call(detailAdapter, "updateItems") }
