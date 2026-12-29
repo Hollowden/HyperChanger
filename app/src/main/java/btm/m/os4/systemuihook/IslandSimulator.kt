@@ -29,8 +29,8 @@ import kotlinx.coroutines.launch
 internal object IslandSimulator {
     private const val CHANNEL = "hyperchanger_island_simulation"
     private const val TAG = ISLAND_SIMULATION_TAG
-    private const val CANCEL = "btm.m.os4.systemuihook.CANCEL_SIMULATED_ISLAND"
-    private const val COPY = "btm.m.os4.systemuihook.COPY_SIMULATED_ISLAND_CODE"
+    private const val CANCEL = "io.github.hollowden.hyperchanger.aurora.CANCEL_SIMULATED_ISLAND"
+    private const val COPY = "io.github.hollowden.hyperchanger.aurora.COPY_SIMULATED_ISLAND_CODE"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var progressJob: Job? = null
 

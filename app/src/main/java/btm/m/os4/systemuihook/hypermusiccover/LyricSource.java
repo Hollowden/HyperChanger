@@ -417,7 +417,7 @@ final class LyricSource {
         android.database.Cursor cursor = null;
         try {
             android.net.Uri library = android.net.Uri.parse(
-                    "content://btm.m.os4.systemuihook.settingsappearance/lyrics");
+                    "content://io.github.hollowden.hyperchanger.aurora.settingsappearance/lyrics");
             cursor = context.getContentResolver().query(library, null, null, null, null);
             if (cursor == null) {
                 return new SourceResult(Collections.<LyricLine>emptyList(), "local library unavailable");

@@ -25,11 +25,11 @@ android {
 
 
     defaultConfig {
-        applicationId = "btm.m.os4.systemuihook"
+        applicationId = "io.github.hollowden.hyperchanger.aurora"
         minSdk = 35
         targetSdk = 37
         versionCode = 1020439
-        versionName = "1.2.4"
+        versionName = "1.2.4-aurora.1"
         buildConfigField("String", "BUILD_DATE", "\"$buildDate\"")
         ndk { abiFilters += "arm64-v8a" }
 

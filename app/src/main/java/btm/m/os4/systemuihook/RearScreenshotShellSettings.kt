@@ -16,7 +16,7 @@ import java.util.UUID
 import java.util.zip.ZipInputStream
 import org.json.JSONObject
 
-internal const val REAR_SCREENSHOT_SHELL_AUTHORITY = "btm.m.os4.systemuihook.rearscreenshot.shells"
+internal const val REAR_SCREENSHOT_SHELL_AUTHORITY = "io.github.hollowden.hyperchanger.aurora.rearscreenshot.shells"
 internal const val KEY_REAR_SCREENSHOT_SHELL_ENABLED = "rear_screenshot_shell_enabled"
 internal const val KEY_REAR_SCREENSHOT_SHELL_FOCUS_ID = "rear_screenshot_shell_focus_id"
 internal const val KEY_REAR_SCREENSHOT_SHELL_FULL_ID = "rear_screenshot_shell_full_id"

@@ -1182,7 +1182,7 @@ public final class CoverPush {
     }
 
     static Intent wallpaperIntent(String op) {
-        Intent out = new Intent("btm.m.os4.systemuihook.hypermusiccover.next.WPROBE");
+        Intent out = new Intent("io.github.hollowden.hyperchanger.aurora.hypermusiccover.next.WPROBE");
         out.setPackage("com.miui.miwallpaper");
         out.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
         out.putExtra("op", op);

@@ -50,6 +50,9 @@ object ImmersiveShadeController {
 
     private val ui = Handler(Looper.getMainLooper())
     private val state = IosShadeState()
+    internal val auroraSwitching get() = state.switching
+    internal val auroraProgress get() = state.progress
+    internal val auroraFraction get() = state.switchFraction
 
     @Volatile private var host: Host? = null
     @Volatile private var enabled = false

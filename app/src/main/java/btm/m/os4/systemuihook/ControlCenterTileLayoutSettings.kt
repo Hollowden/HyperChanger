@@ -21,6 +21,16 @@ internal data class CcTile(val id: String, val col: Int, val row: Int, val w: In
 
 /** Shared, deterministic grid model used by both the offline editor and plugin layout. */
 internal object CcTileLayouts {
+    val reference = listOf(
+        CcTile("connectivity", 0, 0, 2, 2), CcTile("media", 2, 0, 2, 2),
+        CcTile("rotation", 0, 2, 1, 1), CcTile("mute", 1, 2, 1, 1),
+        CcTile("brightness", 2, 2, 1, 2), CcTile("volume", 3, 2, 1, 2),
+        CcTile("quietmode", 0, 3, 2, 1),
+        CcTile("flashlight", 0, 4, 1, 1), CcTile("milinkcast", 1, 4, 1, 1),
+        CcTile("scanner", 2, 4, 1, 1), CcTile("batterysaver", 3, 4, 1, 1),
+        CcTile("carsickness", 0, 5, 1, 1), CcTile("hearingassisttile", 0, 6, 1, 1),
+    )
+
     val initial = listOf(
         CcTile("wlan", 0, 0, 2, 1), CcTile("data", 2, 0, 2, 1),
         CcTile("media", 0, 1, 2, 2), CcTile("brightness", 2, 1, 1, 2), CcTile("volume", 3, 1, 1, 2),

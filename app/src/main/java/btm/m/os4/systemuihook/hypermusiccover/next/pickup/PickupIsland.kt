@@ -76,14 +76,14 @@ internal object PickupIsland {
     /** The display the back screen's launcher runs on, `displayId=1` in `dumpsys activity top`. */
     private const val REAR_DISPLAY = 1
 
-    private const val ACTION_OPEN = "btm.m.os4.systemuihook.hypermusiccover.next.PICKUP_OPEN"
+    private const val ACTION_OPEN = "io.github.hollowden.hyperchanger.aurora.hypermusiccover.next.PICKUP_OPEN"
     /** The island's own "back down" broadcast, which the plugin listens for and collapses on. */
     private const val ACTION_COLLAPSE_ISLAND = "com.miui.action.ACTION_COLLAPSE_ISLAND"
-    private const val ACTION_GONE = "btm.m.os4.systemuihook.hypermusiccover.next.PICKUP_GONE"
+    private const val ACTION_GONE = "io.github.hollowden.hyperchanger.aurora.hypermusiccover.next.PICKUP_GONE"
     /** How long a card of an order still being made stays up: ColorOS's `seeding_max_time`. */
     private const val WAITED = 2 * 60 * 60_000L
     /** The ready card's 「我已取餐」. */
-    private const val ACTION_PICKED = "btm.m.os4.systemuihook.hypermusiccover.next.PICKUP_PICKED"
+    private const val ACTION_PICKED = "io.github.hollowden.hyperchanger.aurora.hypermusiccover.next.PICKUP_PICKED"
 
     /**
      * What the tap needs, carried in the tap itself.

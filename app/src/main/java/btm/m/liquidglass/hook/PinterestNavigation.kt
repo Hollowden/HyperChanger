@@ -42,7 +42,7 @@ internal object PinterestNavigation {
         private val snapshots = IdentityHashMap<ImageView, Snapshot>()
         private val resourceIcons = mutableMapOf<Int, ImageBitmap>()
         private val moduleContext by lazy {
-            activity.createPackageContext("btm.m.os4.systemuihook", Context.CONTEXT_IGNORE_SECURITY)
+            activity.createPackageContext("io.github.hollowden.hyperchanger.aurora", Context.CONTEXT_IGNORE_SECURITY)
         }
 
         fun detect(root: ViewGroup): Bar? = runCatching {

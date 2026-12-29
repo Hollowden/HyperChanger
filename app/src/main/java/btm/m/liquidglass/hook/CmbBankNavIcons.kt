@@ -13,7 +13,7 @@ import java.util.IdentityHashMap
 /** Original, byte-for-byte APK WebP assets. Unknown server tabs retain the host drawable. */
 internal class CmbBankNavIcons(context: Context) {
     private val assets = runCatching {
-        context.createPackageContext("btm.m.os4.systemuihook", Context.CONTEXT_IGNORE_SECURITY).assets
+        context.createPackageContext("io.github.hollowden.hyperchanger.aurora", Context.CONTEXT_IGNORE_SECURITY).assets
     }.getOrNull()
     private val extracted = mutableMapOf<String, ImageBitmap?>()
     private val native = IdentityHashMap<Drawable, MutableMap<List<Int>, ImageBitmap>>()

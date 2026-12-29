@@ -1,0 +1,9 @@
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@drawable/ic_hyperchanger" />
+    <item>
+        <vector android:width="48dp" android:height="48dp" android:viewportWidth="108" android:viewportHeight="108">
+            <path android:fillColor="#142641" android:pathData="M80,61a18,18 0,1 0,0.01,0Z" />
+            <path android:fillColor="#73F6DC" android:pathData="M80,64C81,74 84,78 94,79C84,80 81,84 80,94C79,84 76,80 66,79C76,78 79,74 80,64Z" />
+        </vector>
+    </item>
+</layer-list>

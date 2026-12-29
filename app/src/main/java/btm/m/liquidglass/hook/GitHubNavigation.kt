@@ -272,7 +272,7 @@ internal object GitHubNavigation {
     internal class Detector(private val activity: Activity) {
         private val icons = mutableMapOf<Int, ImageBitmap>()
         private val moduleContext by lazy {
-            runCatching { activity.createPackageContext("btm.m.os4.systemuihook", Context.CONTEXT_IGNORE_SECURITY) }.getOrNull()
+            runCatching { activity.createPackageContext("io.github.hollowden.hyperchanger.aurora", Context.CONTEXT_IGNORE_SECURITY) }.getOrNull()
         }
 
         fun detect(content: ViewGroup): Bar? = runCatching {

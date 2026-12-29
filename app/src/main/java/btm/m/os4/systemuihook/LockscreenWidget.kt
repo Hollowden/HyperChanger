@@ -58,7 +58,7 @@ internal fun readRoProductMarketName(): String {
     return value.ifBlank { android.os.Build.MODEL.orEmpty().ifBlank { "Android" } }
 }
 
-private const val MODULE_PACKAGE = "btm.m.os4.systemuihook"
+private const val MODULE_PACKAGE = "io.github.hollowden.hyperchanger.aurora"
 private const val CLOCK_DATA_UTILS_CLASS = "com.miui.clock.utils.DataUtils"
 private const val WIDGET_WIDTH_DP = 360f
 private const val WIDGET_PRESENTATION_POSITION_DURATION_MS = 360L
@@ -1861,11 +1861,49 @@ internal class LockscreenWidgetController(
         }
         true
     }
+    // Read once per controller, never perform a remote preference read in a frame callback.
+    private val adaptiveFollower by lazy { preferences.getBoolean(KEY_AURORA_IDLE_WIDGET, false) }
+    private var stableFrames = 0
+    private var lastPositionKey = Long.MIN_VALUE
+    private val resourceNames = android.util.SparseArray<String>()
+
+    private fun positionKey(widget: View): Long {
+        var key = host.width.toLong() * 31 + host.height
+        fun add(v: View?) {
+            v ?: return
+            key = 31 * key + v.x.toRawBits()
+            key = 31 * key + v.y.toRawBits()
+            key = 31 * key + v.alpha.toRawBits()
+            key = 31 * key + v.scaleX.toRawBits()
+            key = 31 * key + v.width
+            key = 31 * key + v.height
+        }
+        add(leftShortcut)
+        add(rightShortcut)
+        add(widget)
+        return key
+    }
+
     private val animationFollower = object : Runnable {
         override fun run() {
             val widget = view
             if (targetVisible && widget?.visibility == View.VISIBLE) {
-                if (!currentFollowClockBottom) position()
+                if (adaptiveFollower) {
+                    if (!host.isAttachedToWindow || !widget.isAttachedToWindow) {
+                        followerPosted = false
+                        return
+                    }
+                    val key = positionKey(widget)
+                    stableFrames = if (lastPositionKey == key) (stableFrames + 1).coerceAtMost(8) else 0
+                    lastPositionKey = key
+                    // Clock-following already has a pre-draw listener. Avoid scheduling a frame
+                    // solely for a stable or hidden widget, but keep a low-frequency wakeup.
+                    if (host.isShown && !currentFollowClockBottom) position()
+                    if (!host.isShown || currentFollowClockBottom || stableFrames >= 8) {
+                        host.postDelayed(this, if (host.isShown) 96L else 500L)
+                        return
+                    }
+                } else if (!currentFollowClockBottom) position()
                 host.postOnAnimation(this)
             } else {
                 followerPosted = false
@@ -2601,9 +2639,15 @@ internal class LockscreenWidgetController(
         return null
     }
 
-    private fun viewIdName(view: View): String = runCatching {
-        view.resources.getResourceEntryName(view.id)
-    }.getOrDefault("")
+    private fun viewIdName(view: View): String {
+        val id = view.id
+        if (id == View.NO_ID || id == 0) return ""
+        val cache = adaptiveFollower && view.resources === host.resources
+        if (cache) resourceNames[id]?.let { return it }
+        val name = runCatching { view.resources.getResourceEntryName(id) }.getOrDefault("")
+        if (cache && resourceNames.size() < 512 && name.isNotEmpty()) resourceNames.put(id, name)
+        return name
+    }
 
     private fun schedulePosition() {
         if (positionPosted) return

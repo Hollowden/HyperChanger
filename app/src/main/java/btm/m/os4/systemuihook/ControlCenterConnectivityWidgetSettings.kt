@@ -13,13 +13,23 @@ internal const val CC_CONNECTIVITY_CORNER_RADIUS_MIN = -64
 internal const val CC_CONNECTIVITY_CORNER_RADIUS_MAX = 96
 internal const val CC_CONNECTIVITY_CORNER_RADIUS_DEFAULT = 0
 
+internal const val KEY_CC_CONNECTIVITY_LARGE_SLOTS = "control_center_connectivity_large_slots"
+internal val connectivitySlotNames = listOf("AIRPLANE", "MISHARE", "WIFI", "CELL", "BLUETOOTH", "HOTSPOT", "EXTRA")
+
+internal fun normalizeConnectivitySlots(slots: List<String>): List<String> =
+    (slots.filter { it in connectivitySlotNames }.distinct() + listOf("AIRPLANE", "MISHARE", "WIFI"))
+        .distinct().take(3)
+
+
 internal data class ControlCenterConnectivityWidgetSettings(
+    val largeSlots: List<String> = listOf("AIRPLANE", "MISHARE", "WIFI"),
     val tileCornerRadiusOffsetDp: Int = CC_CONNECTIVITY_CORNER_RADIUS_DEFAULT,
 )
 
 internal fun readControlCenterConnectivityWidgetSettings(
     preferences: SharedPreferences,
 ): ControlCenterConnectivityWidgetSettings = ControlCenterConnectivityWidgetSettings(
+    largeSlots = normalizeConnectivitySlots(preferences.getString(KEY_CC_CONNECTIVITY_LARGE_SLOTS, null).orEmpty().split(",")),
     tileCornerRadiusOffsetDp = preferences.getInt(
         KEY_CC_CONNECTIVITY_TILE_CORNER_RADIUS_OFFSET,
         CC_CONNECTIVITY_CORNER_RADIUS_DEFAULT,
@@ -65,6 +75,7 @@ internal class ControlCenterConnectivityWidgetSettingsStore(private val local: S
 
     private fun write(preferences: SharedPreferences) {
         preferences.edit()
+            .putString(KEY_CC_CONNECTIVITY_LARGE_SLOTS, settings.largeSlots.joinToString(","))
             .putInt(KEY_CC_CONNECTIVITY_TILE_CORNER_RADIUS_OFFSET, settings.tileCornerRadiusOffsetDp)
             .apply()
     }

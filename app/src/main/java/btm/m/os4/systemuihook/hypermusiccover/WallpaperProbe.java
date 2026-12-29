@@ -39,7 +39,7 @@ import java.lang.reflect.Modifier;
 public class WallpaperProbe {
 
     private static final String TAG = "[MCWall] ";
-    private static final String ACTION = "btm.m.os4.systemuihook.hypermusiccover.WPROBE";
+    private static final String ACTION = "io.github.hollowden.hyperchanger.aurora.hypermusiccover.WPROBE";
     private static final String PKG = "com.miui.miwallpaper";
 
     private static ClassLoader sCl;
@@ -195,7 +195,7 @@ public class WallpaperProbe {
         sAskedAt = now;
         sAsks++;
         try {
-            Intent out = new Intent("btm.m.os4.systemuihook.hypermusiccover.PROBE");
+            Intent out = new Intent("io.github.hollowden.hyperchanger.aurora.hypermusiccover.PROBE");
             out.setPackage("com.android.systemui");
             out.putExtra("op", "needart");
             out.putExtra("why", why);
@@ -1796,7 +1796,7 @@ public class WallpaperProbe {
     /** Tells SystemUI this build composes covers from their source. See Main.sWpComposes. */
     private static void sayHello(Context c) {
         try {
-            Intent out = new Intent("btm.m.os4.systemuihook.hypermusiccover.PROBE");
+            Intent out = new Intent("io.github.hollowden.hyperchanger.aurora.hypermusiccover.PROBE");
             out.setPackage("com.android.systemui");
             out.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
             out.putExtra("op", "wphello");

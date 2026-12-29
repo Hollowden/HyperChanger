@@ -95,7 +95,7 @@ public final class Main {
     }
 
     static final String TAG = "[MCProbe] ";
-    private static final String ACTION = "btm.m.os4.systemuihook.hypermusiccover.next.PROBE";
+    private static final String ACTION = "io.github.hollowden.hyperchanger.aurora.hypermusiccover.next.PROBE";
 
     private static final String CLS_CONTAINER =
             "com.android.keyguard.clock.KeyguardClockContainer";
@@ -1610,7 +1610,7 @@ public final class Main {
         btm.m.os4.systemuihook.HyperMusicCoverRuntimeBridge.onRuntimeReady(ctx);
         try {
             Gen.observer(ctx.getContentResolver(), android.net.Uri.parse(
-                    "content://btm.m.os4.systemuihook.settingsappearance/lyrics"), true,
+                    "content://io.github.hollowden.hyperchanger.aurora.settingsappearance/lyrics"), true,
                     new android.database.ContentObserver(main()) {
                         @Override public void onChange(boolean selfChange) { LockLyrics.hostLibraryChanged(); }
                     });

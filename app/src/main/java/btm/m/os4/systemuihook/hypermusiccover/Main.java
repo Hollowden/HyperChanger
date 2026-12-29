@@ -68,7 +68,7 @@ public class Main extends XposedModule {
 
 
     static final String TAG = "[MCProbe] ";
-    private static final String ACTION = "btm.m.os4.systemuihook.hypermusiccover.PROBE";
+    private static final String ACTION = "io.github.hollowden.hyperchanger.aurora.hypermusiccover.PROBE";
     private static final String ACTION_USER_SWITCHED = "android.intent.action.USER_SWITCHED";
 
     private static final String CLS_CONTAINER =
@@ -6128,7 +6128,7 @@ public class Main extends XposedModule {
     }
 
     private static Intent wallpaperIntent(String op) {
-        Intent out = new Intent("btm.m.os4.systemuihook.hypermusiccover.WPROBE");
+        Intent out = new Intent("io.github.hollowden.hyperchanger.aurora.hypermusiccover.WPROBE");
         out.setPackage("com.miui.miwallpaper");
         out.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
         out.putExtra("op", op);

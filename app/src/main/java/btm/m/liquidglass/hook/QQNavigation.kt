@@ -235,7 +235,7 @@ internal object QQNavigation {
         val cacheKey = fileName
         iconCache[cacheKey]?.let { return it }
         return runCatching {
-            activity.createPackageContext("btm.m.os4.systemuihook", 4).assets
+            activity.createPackageContext("io.github.hollowden.hyperchanger.aurora", 4).assets
                 .open("navigation/qq/$fileName").use { stream ->
                     android.graphics.BitmapFactory.decodeStream(stream)?.asImageBitmap()?.also {
                         iconCache[cacheKey] = it

@@ -92,7 +92,7 @@ internal object PinduoduoNavigation {
             val name = "${stem}_${if (selected) "selected" else "normal"}.png"
             if (!assetIcons.containsKey(name)) {
                 assetIcons[name] = runCatching {
-                    activity.createPackageContext("btm.m.os4.systemuihook", 4).assets
+                    activity.createPackageContext("io.github.hollowden.hyperchanger.aurora", 4).assets
                         .open("navigation/pinduoduo/$name")
                         .use { BitmapFactory.decodeStream(it)?.asImageBitmap() }
                 }.getOrNull()

@@ -352,7 +352,7 @@ internal object RedditNavigation {
         private var avatarCheckAt = -500L
         private var avatarGeneration = 0
         private val moduleContext by lazy { runCatching {
-            activity.createPackageContext("btm.m.os4.systemuihook", Context.CONTEXT_IGNORE_SECURITY)
+            activity.createPackageContext("io.github.hollowden.hyperchanger.aurora", Context.CONTEXT_IGNORE_SECURITY)
         }.getOrNull() }
 
         fun detect(content: ViewGroup): Bar? = runCatching {

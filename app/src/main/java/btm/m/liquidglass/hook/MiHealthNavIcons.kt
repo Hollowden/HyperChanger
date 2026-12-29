@@ -9,7 +9,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 /** Original Xiaomi Health bottom-tab assets extracted from MiHealth 3.59.1. */
 internal class MiHealthNavIcons(context: Context) {
     private val assets = context.createPackageContext(
-        "btm.m.os4.systemuihook", Context.CONTEXT_IGNORE_SECURITY
+        "io.github.hollowden.hyperchanger.aurora", Context.CONTEXT_IGNORE_SECURITY
     ).assets
     private val cache = mutableMapOf<String, ImageBitmap?>()
 

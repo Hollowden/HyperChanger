@@ -15,7 +15,7 @@ import java.lang.reflect.Method
  */
 object LuckinAntiDetectionHooks {
     private const val TAG = "CustomNav-Luckin"
-    private const val HOST_PACKAGE = "btm.m.os4.systemuihook"
+    private const val HOST_PACKAGE = "io.github.hollowden.hyperchanger.aurora"
 
     private val hiddenClassTokens = listOf(
         "de.robv.android.xposed",

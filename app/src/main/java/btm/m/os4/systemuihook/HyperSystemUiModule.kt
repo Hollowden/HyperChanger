@@ -176,6 +176,13 @@ private val gestureMaterialOverlays = Collections.synchronizedMap(WeakHashMap<Vi
 
 class HyperSystemUiModule : XposedModule() {
     private val controlCenterTopButtonsPlacement = ControlCenterTopButtonsPlacement()
+    // Pick one owner for the lifetime of SystemUI. Never register both sets of tile hooks.
+    private val useKaltsit by lazy { readControlCenterLiquidGlass(getRemotePreferences(REMOTE_PREFERENCE_GROUP)) }
+    private val liquidGlass by lazy { ControlCenterLiquidGlass(this) }
+    private val controlCenterPullWidth by lazy { ControlCenterPullWidth() }
+    private val auroraCenter by lazy {
+        AuroraControlCenterHooks(this, liquidGlass, ::tr, ::readContext, { systemUiApplicationContext }, ::showCachedGlobalActions)
+    }
     private val controlCenterHooks by lazy {
         ControlCenterHooks(
             module = this,
@@ -234,6 +241,11 @@ class HyperSystemUiModule : XposedModule() {
 
     override fun onSystemServerStarting(param: SystemServerStartingParam) {
         if (!HookModuleSafety.enter(this, "system")) return
+        runCatching {
+            val prefs = getRemotePreferences(REMOTE_PREFERENCE_GROUP)
+            if (readFrameworkPreferences(prefs).blockThirdPartyCellularOnWifi)
+                FrameworkCellularOnWifiGuard.install(this, param.classLoader, prefs)
+        }.onFailure { HookModuleLogger.log(this, Log.ERROR, TAG, "Cellular guard unavailable", it) }
         // system_server never goes through onPackageLoaded, so its hooks have to be installed here.
         runCatching {
             installFrameworkHooks(param.classLoader, getRemotePreferences(REMOTE_PREFERENCE_GROUP))
@@ -1092,6 +1104,14 @@ class HyperSystemUiModule : XposedModule() {
     override fun onPackageLoaded(param: PackageLoadedParam) {
         if (!HookModuleSafety.enter(this, param.packageName)) return
         if (!OsCompatibility.areHooksAllowed()) return
+        if (param.packageName == DOUYIN_PACKAGE_NAME) {
+            runCatching {
+                val prefs = getRemotePreferences(REMOTE_PREFERENCE_GROUP)
+                if (prefs.getBoolean(KEY_DOUYIN_BG_AUDIOMIX_GUARD, false))
+                    DouyinAudioMixGuardHooks.install(this, prefs)
+            }.onFailure { HookModuleLogger.log(this, Log.ERROR, TAG, "Audio guard unavailable", it) }
+            return
+        }
         runCatching {
             HyperMusicCoverRuntimeBridge.install(this, param.packageName, param.defaultClassLoader) { view, loader ->
                 applyMiniPlayerMaterial(view, miniPlayerAppearance(getRemotePreferences(REMOTE_PREFERENCE_GROUP)), loader)
@@ -1364,7 +1384,7 @@ class HyperSystemUiModule : XposedModule() {
             val preferences = getRemotePreferences(REMOTE_PREFERENCE_GROUP)
             when (param.packageName) {
                 SYSTEM_UI, SYSTEM_UI_PLUGIN -> {
-                    controlCenterHooks.installHeaderHooks(param.defaultClassLoader, preferences)
+                    if (useKaltsit) auroraCenter.installHeaderHooks(param.defaultClassLoader, preferences) else controlCenterHooks.installHeaderHooks(param.defaultClassLoader, preferences)
                     statusBarHooks.installImportedIconHooks(preferences)
                     if (param.packageName == SYSTEM_UI) {
                         statusBarHooks.installAdjustmentHooks(param.defaultClassLoader, preferences)
@@ -1373,7 +1393,7 @@ class HyperSystemUiModule : XposedModule() {
                     if (param.packageName == SYSTEM_UI) {
                         lockscreenFaceUnlockHook.install(param.defaultClassLoader, preferences)
                     }
-                    controlCenterHooks.installCustomTileHooks(param.defaultClassLoader, preferences)
+                    if (useKaltsit) auroraCenter.installCustomTileHooks(param.defaultClassLoader, preferences) else controlCenterHooks.installCustomTileHooks(param.defaultClassLoader, preferences)
                     if (param.packageName == SYSTEM_UI) {
                         synchronized(controlCenterButtonsLock) {
                             systemUiClassLoader = param.defaultClassLoader
@@ -1923,7 +1943,7 @@ class HyperSystemUiModule : XposedModule() {
         val handler = Handler(Looper.getMainLooper())
         listOf(500L, 1500L, 3000L, 6000L, 10000L, 16000L).forEach { delay ->
             handler.postDelayed({
-                controlCenterHooks.installHeaderHooks(classLoader, preferences)
+                if (useKaltsit) auroraCenter.installHeaderHooks(classLoader, preferences) else controlCenterHooks.installHeaderHooks(classLoader, preferences)
                 islandSmoothingHook.install(classLoader, preferences)
                 val complete = controlCenterEditButtonHookInstalled &&
                     controlCenterTopButtonsHookInstalled &&
@@ -2401,10 +2421,163 @@ class HyperSystemUiModule : XposedModule() {
         }
     }
 
+    private val controlCenterExpandLifecycleHookInstalling = java.util.concurrent.atomic.AtomicBoolean()
+    private fun installKaltsitExpandHook(
+        classLoader: ClassLoader,
+        preferences: SharedPreferences,
+        alreadyLoadedClass: Class<*>? = null,
+    ) {
+        if (!ModuleSafetyRuntime.allows(SafetySection.CONTROL_CENTER)) return
+        if (controlCenterExpandLifecycleHookInstalled) return
+        if (!controlCenterExpandLifecycleHookInstalling.compareAndSet(false, true)) return
+        if (controlCenterClassDiscoveryInProgress.get() == true && alreadyLoadedClass == null) {
+            controlCenterExpandLifecycleHookInstalling.set(false)
+            return
+        }
+        runCatching {
+            val expandClass = alreadyLoadedClass
+                ?.takeIf { it.name == CONTROL_CENTER_EXPAND_CONTROLLER_CLASS }
+                ?: classLoader.loadClass(CONTROL_CENTER_EXPAND_CONTROLLER_CLASS)
+            btm.m.os4.systemuihook.HookModuleLogger.log(
+                this,
+                Log.INFO,
+                TAG,
+                "Control-center expand class discovered: ${expandClass.name}, methods=${expandClass.methods.size}",
+            )
+            var count = 0
+            val candidateMethods = (expandClass.declaredMethods.asSequence() + expandClass.methods.asSequence())
+                .distinctBy { method ->
+                    method.name + method.parameterTypes.joinToString(",") { it.name }
+                }
+                .filter { method ->
+                (method.name == "onExpandChange" && method.parameterCount == 3 &&
+                    method.parameterTypes[0] == Float::class.javaPrimitiveType &&
+                    method.parameterTypes[1] == Float::class.javaPrimitiveType &&
+                    method.parameterTypes[2] == Boolean::class.javaPrimitiveType) ||
+                    (method.name == "hidePanel" && method.parameterCount == 2 &&
+                        method.parameterTypes.all { it == Boolean::class.javaPrimitiveType }) ||
+                    ((method.name in setOf("onStart", "onStop", "onExpandCancel")) && method.parameterCount == 0) ||
+                    (method.name == "onExpandFinish" && method.parameterCount == 1) ||
+                    (method.name == "notifyBlurRatioChanged" &&
+                        method.parameterTypes.contentEquals(arrayOf(Float::class.javaPrimitiveType))) ||
+                    (method.name == "notifyStretchHeightChanged" &&
+                        method.parameterTypes.contentEquals(arrayOf(Float::class.javaPrimitiveType))) ||
+                    (method.name == "notifyExpandHeightChanged" && method.parameterCount == 4)
+                }
+                .toList()
+            if (readControlCenterLiquidGlass(preferences)) runCatching {
+                val loader = expandClass.classLoader ?: classLoader
+                val blur = loader.loadClass("miui.systemui.controlcenter.windowview.BlurController")
+                hookDeoptimized(blur.getDeclaredMethod("setBlurRatio", Float::class.javaPrimitiveType))
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .setId("control-center:gesture-blur")
+                    .intercept { chain ->
+                        val t = chain.getArg(0) as Float
+                        if (t > 0f && t < 1f && !btm.m.os4.systemuihook.newnotificationcenter.ImmersiveShadeController.auroraSwitching)
+                            chain.proceed(arrayOf(t * t * (2f - t)))
+                        else chain.proceed()
+                    }
+            }
+            candidateMethods.forEachIndexed { index, method ->
+                runCatching {
+                    hookDeoptimized(method)
+                        .setExceptionMode(ExceptionMode.PROTECTIVE)
+                        .setId("control-center:top-buttons-expand-$index")
+                        .intercept { chain ->
+                        when (method.name) {
+                            "onExpandChange" -> controlCenterPullWidth.beginDrag()
+                            "onExpandFinish", "onExpandCancel" -> controlCenterPullWidth.release(chain.thisObject)
+                        }
+                        if (method.name == "hidePanel") {
+                            // hidePanel starts the vendor's non-drag close path.  onStop only
+                            // arrives after that animation, which was why the buttons lingered.
+                            if (chain.getArg(0) == true) startControlCenterTopButtonsCollapse()
+                            else hideControlCenterTopButtons()
+                        }
+                        val result = chain.proceed()
+                        if (method.name == "notifyStretchHeightChanged") {
+                            controlCenterPullWidth.update(chain.thisObject, chain.getArg(0) as Float)
+                            return@intercept result
+                        }
+                        if (method.name == "notifyBlurRatioChanged") {
+                            auroraCenter.onLiquidGlassPanelBlurChanged(chain.thisObject)
+                            return@intercept result
+                        }
+                        if (method.name != "onStart") synchronized(controlCenterButtonsLock) {
+                            controlCenterExpandController = chain.thisObject
+                        }
+                        when (method.name) {
+                            "onStart" -> {
+                                // onStart fires while the vendor root is still preparing its
+                                // first frame. Activating the composed backdrop here paints a
+                                // full-screen blur before notifications or control-center
+                                // cards exist. The first onExpandChange callback below is the
+                                // authoritative visible transition.
+                                auroraCenter.onLiquidGlassPanelVisibility(
+                                    chain.thisObject,
+                                    preferences,
+                                    false,
+                                )
+                                hideControlCenterTopButtons()
+                            }
+                            "onExpandChange" -> {
+                                val progress = controlCenterExpansionProgress(chain.thisObject)
+                                updateControlCenterTopButtonsProgress(progress)
+                                val delta = chain.getArg(0) as Float
+                                val animatingOut = progress <= 0f || (progress < 1f && delta < 0f)
+                                auroraCenter.onLiquidGlassPanelVisibility(
+                                    chain.thisObject, preferences, progress > 0f, animatingOut = animatingOut,
+                                )
+                            }
+                            "hidePanel" -> auroraCenter.onLiquidGlassPanelVisibility(
+                                chain.thisObject, preferences, false, animatingOut = chain.getArg(0) == true,
+                            )
+                            "onStop" -> {
+                                controlCenterPullWidth.reset()
+                                hideControlCenterTopButtons()
+                                auroraCenter.onLiquidGlassPanelVisibility(chain.thisObject, preferences, false)
+                            }
+                            "onExpandFinish" -> {
+                                val expanded = runCatching {
+                                    method.declaringClass.methods.firstOrNull {
+                                        it.name == "getAppearance" && it.parameterCount == 0
+                                    }?.invoke(chain.thisObject) as? Boolean
+                                }.getOrNull() == true
+                                if (expanded) updateControlCenterTopButtonsProgress(1f)
+                                else hideControlCenterTopButtons()
+                                auroraCenter.onLiquidGlassPanelVisibility(
+                                    chain.thisObject, preferences, expanded, animatingOut = !expanded,
+                                )
+                            }
+                        }
+                        result
+                        }
+                    count++
+                }.onFailure { error ->
+                    btm.m.os4.systemuihook.HookModuleLogger.log(
+                        this,
+                        Log.DEBUG,
+                        TAG,
+                        "Control-center expand method hook unavailable: ${method.name}",
+                        error,
+                    )
+                }
+            }
+            if (count > 0) {
+                controlCenterExpandLifecycleHookInstalled = true
+                btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.INFO, TAG, "Installed control-center expand lifecycle hook")
+            }
+        }.onFailure { error ->
+            btm.m.os4.systemuihook.HookModuleLogger.log(this, Log.DEBUG, TAG, "Control-center expand lifecycle hook unavailable", error)
+        }
+        if (!controlCenterExpandLifecycleHookInstalled) controlCenterExpandLifecycleHookInstalling.set(false)
+    }
+
     private fun installControlCenterExpandLifecycleHook(
         classLoader: ClassLoader,
         alreadyLoadedClass: Class<*>? = null,
     ) {
+        if (useKaltsit) return installKaltsitExpandHook(classLoader, getRemotePreferences(REMOTE_PREFERENCE_GROUP), alreadyLoadedClass)
         if (!ModuleSafetyRuntime.allows(SafetySection.CONTROL_CENTER)) return
         if (controlCenterExpandLifecycleHookInstalled) return
         if (controlCenterClassDiscoveryInProgress.get() == true && alreadyLoadedClass == null) return
@@ -4044,7 +4217,7 @@ class HyperSystemUiModule : XposedModule() {
                     name.startsWith("com.android.systemui.statusbar.") ||
                     name.startsWith("com.android.systemui.settings.brightness.") ||
                     name.startsWith("com.miui.systemui.shade.")
-                ) controlCenterHooks.onHeaderClassLoaded(loadedClass, preferences)
+                ) if (useKaltsit) auroraCenter.onHeaderClassLoaded(loadedClass, preferences) else controlCenterHooks.onHeaderClassLoaded(loadedClass, preferences)
                 if (name.startsWith("miui.systemui.")) {
                     notificationHooks.onClassLoaded(loadedClass, preferences)
                     islandSmoothingHook.onClassLoaded(loadedClass, preferences)
@@ -11516,7 +11689,7 @@ class HyperSystemUiModule : XposedModule() {
                     }
                     val bitmap = runCatching {
                             activity.contentResolver.openFileDescriptor(
-                                android.net.Uri.parse("content://btm.m.os4.systemuihook.settingsappearance/${SettingsAppearanceProvider.LOCKSCREEN_EDITOR_BACKGROUND_SLOT}"),
+                                android.net.Uri.parse("content://io.github.hollowden.hyperchanger.aurora.settingsappearance/${SettingsAppearanceProvider.LOCKSCREEN_EDITOR_BACKGROUND_SLOT}"),
                                 "r",
                             )?.use { descriptor -> BitmapFactory.decodeFileDescriptor(descriptor.fileDescriptor) }
                         }.getOrNull() ?: return@intercept result
@@ -12933,7 +13106,7 @@ class HyperSystemUiModule : XposedModule() {
         private const val KEY_LOCKSCREEN_MUSIC_LYRICS_KEEP_SCREEN_ON =
             "lockscreen_music_lyrics_keep_screen_on"
         private const val HYPER_MUSIC_COVER_ACTION =
-            "btm.m.os4.systemuihook.hypermusiccover.PROBE"
+            "io.github.hollowden.hyperchanger.aurora.hypermusiccover.PROBE"
         private const val HYPER_MUSIC_COVER_CARD_RESET_DELAY_MS = 720L
         private const val MUSIC_CLOCK_SCALE = 0.62f
         /** Presentation to restore when the lyric overlay is closed from its media-card button. */

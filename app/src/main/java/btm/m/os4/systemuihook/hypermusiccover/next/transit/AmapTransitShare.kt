@@ -52,7 +52,7 @@ internal object AmapTransitShare {
 
     private const val TAG = "MCAmap: transit: "
     private const val SYSUI = "com.android.systemui"
-    private const val SYSUI_PROBE = "btm.m.os4.systemuihook.hypermusiccover.next.PROBE"
+    private const val SYSUI_PROBE = "io.github.hollowden.hyperchanger.aurora.hypermusiccover.next.PROBE"
     private const val WEARABLE = "com.amap.bundle.wearable.ajx.NativesModuleWearable"
 
     /** The trip card's channel (third_sdk_oppo_aod), and its begin and end are the navigation's. */

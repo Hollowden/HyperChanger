@@ -16,7 +16,7 @@ import java.util.IdentityHashMap
 
 internal class DouShengShengNavIcons(private val activity: Activity) {
     private val moduleContext by lazy {
-        activity.createPackageContext("btm.m.os4.systemuihook", Context.CONTEXT_IGNORE_SECURITY)
+        activity.createPackageContext("io.github.hollowden.hyperchanger.aurora", Context.CONTEXT_IGNORE_SECURITY)
     }
     private val fallbackIcons = mutableMapOf<Int, ImageBitmap>()
     private val snapshots = IdentityHashMap<View, Snapshot>()

@@ -35,6 +35,12 @@ import android.widget.ImageView;
  * put there. That index is read from the tree, never hard-coded - see {@link #ensurePlacement}.
  */
 public final class ShadeLayer {
+    public static int auroraGeneration() { return System.identityHashCode(sWp == null ? null : sWp.getDrawable()); }
+    public static ImageView glassArtwork(View root, boolean adjacent) {
+        ImageView v = sWp;
+        return v != null && ImmersiveShadeController.isWallpaperEnabled() && v.getRootView() == root &&
+            v.isAttachedToWindow() && v.getWidth() > 0 && v.getHeight() > 0 && (adjacent || v.isShown()) ? v : null;
+    }
 
     private ShadeLayer() {
     }

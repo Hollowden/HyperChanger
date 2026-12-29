@@ -16,9 +16,9 @@ internal object RearMiniPlayerLaunch {
     const val MUSIC_PACKAGE = "com.netease.cloudmusic"
     const val SUBSCREEN_PACKAGE = "com.xiaomi.subscreencenter"
     const val ACTIVITY = "com.netease.cloudmusic.activity.MiMiniPlayerActivity"
-    const val ACTION = "btm.m.os4.systemuihook.action.LAUNCH_REAR_MINI_PLAYER"
-    const val PERMISSION = "btm.m.os4.systemuihook.permission.LAUNCH_REAR_MINI_PLAYER"
-    const val EXTRA_MANAGED = "btm.m.os4.systemuihook.extra.REAR_MINI_PLAYER"
+    const val ACTION = "io.github.hollowden.hyperchanger.aurora.action.LAUNCH_REAR_MINI_PLAYER"
+    const val PERMISSION = "io.github.hollowden.hyperchanger.aurora.permission.LAUNCH_REAR_MINI_PLAYER"
+    const val EXTRA_MANAGED = "io.github.hollowden.hyperchanger.aurora.extra.REAR_MINI_PLAYER"
     const val DISPLAY_ID = 1 // Verified in the supplied SubScreen version; never fall back to display 0.
     const val VERSION_CODE = 9005037L
 

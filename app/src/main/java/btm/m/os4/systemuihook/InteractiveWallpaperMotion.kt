@@ -69,5 +69,5 @@ internal class PosterMotion(initial: PosterState = PosterState.SLEEP) {
 internal fun posterPulse(now: Long): Float =
     1f + .05f * (1f - abs((now % 500L) - 125L) / 125f).coerceAtLeast(0f)
 
-internal const val POSTER_QUERY = "btm.m.os4.systemuihook.wallpaper.query"
-internal const val POSTER_STATUS = "btm.m.os4.systemuihook.wallpaper.status"
+internal const val POSTER_QUERY = "io.github.hollowden.hyperchanger.aurora.wallpaper.query"
+internal const val POSTER_STATUS = "io.github.hollowden.hyperchanger.aurora.wallpaper.status"

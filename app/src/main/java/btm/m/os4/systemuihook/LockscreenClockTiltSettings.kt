@@ -44,7 +44,7 @@ internal class LockscreenClockTiltSettingsStore(private val context: Context) {
     }
 
     fun syncRemote(service: Any?) {
-        val remote = ModuleBridgeRemotePreferences.get(service)
+        val remote = (service as? io.github.libxposed.service.XposedService)?.getRemotePreferences(REMOTE_PREFERENCE_GROUP) ?: return
         settings = if (local.contains(KEY_LOCKSCREEN_CLOCK_TILT_3D_ENABLED)) {
             readLockscreenClockTiltSettings(local)
         } else {
@@ -55,13 +55,13 @@ internal class LockscreenClockTiltSettingsStore(private val context: Context) {
     }
 
     fun update(
-        service: Any??,
+        service: Any?,
         transform: (LockscreenClockTiltSettings) -> LockscreenClockTiltSettings,
     ) {
         val updated = transform(settings)
         settings = updated
         write(local, updated)
-        ModuleBridgeRemotePreferences.getOrNull(service)?.let { write(it, updated) }
+        (service as? io.github.libxposed.service.XposedService)?.getRemotePreferences(REMOTE_PREFERENCE_GROUP)?.let { write(it, updated) }
     }
 
     private fun write(p: SharedPreferences, value: LockscreenClockTiltSettings) {

@@ -111,7 +111,7 @@ public final class Gen {
      * in the process shares java.lang.System. Gone with the process, so a crash mid-teardown
      * leaves nothing behind.
      */
-    private static final String TEARDOWN_MARK = "btm.m.os4.systemuihook.hypermusiccover.next.hr.teardown";
+    private static final String TEARDOWN_MARK = "io.github.hollowden.hyperchanger.aurora.hypermusiccover.next.hr.teardown";
 
     /**
      * The whole retirement as one main-thread task: [check] decides, and on its yes the

@@ -25,7 +25,7 @@ object HotReloadPolicy {
      * the ordered broadcast comes straight back empty. LSPosed reports such a process as up to
      * date - the adoption failed after its part was done - so this is the only way to learn it.
      */
-    const val ACTION_INERT = "btm.m.os4.systemuihook.hypermusiccover.next.INERT"
+    const val ACTION_INERT = "io.github.hollowden.hyperchanger.aurora.hypermusiccover.next.INERT"
     /** The answer's process names, accumulated across the package's processes. */
     const val KEY_INERT_PROCS = "hr_inert_procs"
 

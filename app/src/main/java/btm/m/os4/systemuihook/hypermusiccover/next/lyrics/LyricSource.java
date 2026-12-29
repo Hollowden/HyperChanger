@@ -289,7 +289,7 @@ public final class LyricSource {
      * AppleLyrics.
      */
     static final String KEY_LYRIC_REF = "mcLyricRef";
-    static final String CMD_LYRIC = "btm.m.os4.systemuihook.hypermusiccover.next.LYRIC";
+    static final String CMD_LYRIC = "io.github.hollowden.hyperchanger.aurora.hypermusiccover.next.LYRIC";
 
     /** Which song's payload, and which payload: a lyric rebuilt for the same song is a new one. */
     static String lyricRef(String id, String payload) {

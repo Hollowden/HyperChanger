@@ -1,3 +1,26 @@
+# HyperChanger Aurora · 上游同步版
+
+**1.2.4-aurora.1 · 测试中**　[查看 Kaltsit 凯尔希经典版](https://github.com/Hollowden/HyperChanger/tree/edition/kaltsit)
+
+Aurora 基于 [ColdP/HyperChanger 的 11f37c1](https://github.com/ColdP/HyperChanger/commit/11f37c1d6f4265a08e5330a8cdbc21f2db3797b4)。保留上游设置界面、桌面、锁屏、通知中心、音乐引擎和相机功能。此版本独立维护，原作者与许可证信息见下文。
+
+| 版本 | 应用包名 | 适用场景 |
+| --- | --- | --- |
+| Aurora | `io.github.hollowden.hyperchanger.aurora` | 跟随上游，按需切换控制中心材质 |
+| Kaltsit | `kzg.os4.systemuihook` | 保留原有 Glasmio 界面与桌面定制 |
+
+两个版本可以共存。请在 LSPosed 中只启用其中一个，同时停用作用域重叠的其他 HyperChanger 版本。安装 Aurora 不会自动导入旧版设置。
+
+### 试用指南
+
+1. 控制中心默认使用上游方案。切换到凯尔希液态玻璃后，磁贴、二级背景、连接卡片和媒体卡片共用凯尔希实现。切换后重启系统界面。上游柔光玻璃与轻透磨砂仍使用上游的共享设置，也会影响通知区域。
+2. 系统框架的功能页提供三项默认关闭的省电设置。蜂窝网络选项影响所有网络下的第三方常驻请求。抖音后台保护可能影响后台播放，需单独启用抖音作用域。锁屏选项降低小组件静止时的刷新频率。
+3. Aurora 不包含凯尔希版的 SF 磁贴图标、小黑盒与网易云底栏补丁。HyperLight 动画未集成。
+
+当前只发布源码。签名密钥、设备预设与安装包不在仓库内。下方为上游说明，其中的下载入口指向上游版本。
+
+---
+
 <p align="center">
   <img src="app/src/main/res/drawable/ic_hyperchanger_full.png" alt="HyperChanger 图标" width="128">
 </p>

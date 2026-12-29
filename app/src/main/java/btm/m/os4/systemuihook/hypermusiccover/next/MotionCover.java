@@ -164,7 +164,7 @@ final class MotionCover {
         if (key.equals(sWantKey) && sWantCard == card) {
             if (!card && sPlayingFile != null && Main.sBias != sSentBias) {
                 sSentBias = Main.sBias;
-                Intent i = new Intent("btm.m.os4.systemuihook.hypermusiccover.next.WPROBE");
+                Intent i = new Intent("io.github.hollowden.hyperchanger.aurora.hypermusiccover.next.WPROBE");
                 i.setPackage("com.miui.miwallpaper");
                 i.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
                 i.putExtra("op", "vidbias");
@@ -229,7 +229,7 @@ final class MotionCover {
             if (shared == null) return;
             Main.main().post(() -> {
                 if (!f.getPath().equals(sPlayingFile) || sPlayingCard) return;
-                Intent i = new Intent("btm.m.os4.systemuihook.hypermusiccover.next.WPROBE");
+                Intent i = new Intent("io.github.hollowden.hyperchanger.aurora.hypermusiccover.next.WPROBE");
                 i.setPackage("com.miui.miwallpaper");
                 i.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
                 i.putExtra("op", "vidtex");
@@ -254,7 +254,7 @@ final class MotionCover {
         } else {
             Context ctx = Main.sAppCtx;
             if (ctx == null) return;
-            Intent i = new Intent("btm.m.os4.systemuihook.hypermusiccover.next.WPROBE");
+            Intent i = new Intent("io.github.hollowden.hyperchanger.aurora.hypermusiccover.next.WPROBE");
             i.setPackage("com.miui.miwallpaper");
             i.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
             i.putExtra("op", "vidtex");

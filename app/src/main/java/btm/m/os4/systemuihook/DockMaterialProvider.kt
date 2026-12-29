@@ -26,7 +26,7 @@ import org.lsposed.hiddenapibypass.HiddenApiBypass
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
-internal const val DOCK_MATERIAL_AUTHORITY = "btm.m.os4.systemuihook.dockmaterial"
+internal const val DOCK_MATERIAL_AUTHORITY = "io.github.hollowden.hyperchanger.aurora.dockmaterial"
 
 /** Owns the hardware accelerated vendor glass View outside system_server. */
 class DockMaterialProvider : ContentProvider() {

@@ -267,7 +267,7 @@ import java.util.zip.ZipInputStream
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-internal const val ACTION_APPLY_ICON_PACK = "btm.m.os4.systemuihook.APPLY_ICON_PACK"
+internal const val ACTION_APPLY_ICON_PACK = "io.github.hollowden.hyperchanger.aurora.APPLY_ICON_PACK"
 internal const val EXTRA_ICON_PACK_PACKAGE = "packageName"
 internal const val EXTRA_TARGET_PAGE = "target_page"
 
@@ -5686,6 +5686,39 @@ private fun FrameworkSectionPage(section: PageId, back: () -> Unit) {
                 }
             }
             if (section == PageId.FRAMEWORK_FEATURES) item {
+                Group(tr("auroraEnergy", "Aurora 省电选项")) {
+                    SwitchPreference(
+                        title = tr("auroraCell", "限制第三方常驻蜂窝网络请求"),
+                        summary = tr("auroraCellHint", "包括 QQ 等应用的无超时请求。所有网络下生效，可能影响双网连接，重启手机后应用。"),
+                        checked = framework.blockThirdPartyCellularOnWifi,
+                        onCheckedChange = { v -> apply { it.copy(blockThirdPartyCellularOnWifi = v) } },
+                    )
+                    val prefs = remember(context) { context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE) }
+                    var idle by remember(service) { mutableStateOf(prefs.getBoolean(KEY_AURORA_IDLE_WIDGET, false)) }
+                    SwitchPreference(
+                        title = tr("auroraIdle", "降低锁屏小组件空闲刷新频率"),
+                        summary = tr("auroraIdleHint", "位置稳定后减少逐帧计算并缓存资源名，重启系统界面生效。"),
+                        checked = idle,
+                        onCheckedChange = { value ->
+                            prefs.edit().putBoolean(KEY_AURORA_IDLE_WIDGET, value).apply()
+                            service?.getRemotePreferences(REMOTE_PREFERENCE_GROUP)?.edit()?.putBoolean(KEY_AURORA_IDLE_WIDGET, value)?.apply()
+                            idle = value
+                        },
+                    )
+                    var guard by remember(service) { mutableStateOf(prefs.getBoolean(KEY_DOUYIN_BG_AUDIOMIX_GUARD, false)) }
+                    SwitchPreference(
+                        title = tr("auroraAudio", "抖音后台 AudioMix 唤醒锁保护"),
+                        summary = tr("auroraAudioHint", "需启用抖音作用域，重启抖音后生效。"),
+                        checked = guard,
+                        onCheckedChange = { value ->
+                            prefs.edit().putBoolean(KEY_DOUYIN_BG_AUDIOMIX_GUARD, value).apply()
+                            service?.getRemotePreferences(REMOTE_PREFERENCE_GROUP)?.edit()?.putBoolean(KEY_DOUYIN_BG_AUDIOMIX_GUARD, value)?.apply()
+                            guard = value
+                        },
+                    )
+                }
+            }
+            if (section == PageId.FRAMEWORK_FEATURES) item {
                 Group(tr("功能", "功能")) {
                     SwitchPreference(
                         title = tr("允许所有应用启用强制深色模式", "允许所有应用启用强制深色模式"),
@@ -8799,14 +8832,28 @@ private fun ShadeSectionPage(
     }
     AppList(p, scroll, 28) {
         if (section == PageId.SHADE_SOFT_GLASS) item {
+            Group(tr("auroraMaterial", "控制中心材质")) {
+                AuroraMaterialPicker {
+                    softGlassStore.reload()
+                    clearFrostStore.reload()
+                    softGlass = softGlassStore.settings
+                    clearFrost = clearFrostStore.settings
+                    glassChanged()
+                }
+            }
+        }
+        if (section == PageId.SHADE_SOFT_GLASS) item {
             Group(tr("柔光玻璃参数调整", "柔光玻璃参数调整")) {
                 SwitchPreference(
                     title = tr("柔光玻璃参数调整", "柔光玻璃参数调整"),
                     summary = tr("softGlassScope", "统一调整通知、控制中心与悬浮通知的柔光玻璃，保留系统浅色与深色材质差异。"),
                     checked = softGlass.enabled,
                     onCheckedChange = { enabled ->
-                        softGlassStore.update(service) { it.copy(enabled = enabled) }
+                        setAuroraMaterial(context, service, if (enabled) 2 else 0)
+                        softGlassStore.reload()
+                        clearFrostStore.reload()
                         softGlass = softGlassStore.settings
+                        clearFrost = clearFrostStore.settings
                         glassChanged()
                     },
                 )
@@ -8829,7 +8876,10 @@ private fun ShadeSectionPage(
                     summary = tr("clearFrostScope", "统一调整通知、控制中心与悬浮通知的清透磨砂材质，支持混色预设、自定义混色、高光描边、阴影与背景调节。"),
                     checked = clearFrost.enabled,
                     onCheckedChange = { enabled ->
-                        clearFrostStore.update(service) { it.copy(enabled = enabled) }
+                        setAuroraMaterial(context, service, if (enabled) 3 else 0)
+                        softGlassStore.reload()
+                        clearFrostStore.reload()
+                        softGlass = softGlassStore.settings
                         clearFrost = clearFrostStore.settings
                         glassChanged()
                     },
@@ -11222,6 +11272,7 @@ private fun StatusSectionPage(
                     title = tr("classic_cc_title", "经典控制中心优化"),
                     onClick = { open(PageId.CLASSIC_CONTROL_CENTER) },
                 )
+                AuroraMaterialPicker()
                 SharedViewArrowPreference(
                     title = tr("cc_layout_title", "控制中心磁贴布局自定义"),
                     onClick = { open(PageId.CONTROL_CENTER_TILE_LAYOUT) },
@@ -18679,3 +18730,71 @@ private fun cameraWatermarkSuffixItems(): List<Pair<Int, String>> = listOf(
     WATERMARK_SUFFIX_LEICA to tr("camera_suffix_leica", "by Leica"),
 )
 
+
+private fun setAuroraMaterial(context: Context, service: XposedService?, mode: Int) {
+    val local = context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE)
+    listOfNotNull(local, service?.getRemotePreferences(REMOTE_PREFERENCE_GROUP)).forEach { prefs ->
+        prefs.edit().putBoolean(KEY_LIQUID_GLASS_ENABLED, mode == 1)
+            .putBoolean(KEY_SOFT_GLASS_ENABLED, mode == 2)
+            .putBoolean(KEY_CLEAR_FROST_ENABLED, mode == 3).apply()
+    }
+}
+
+@Composable
+private fun AuroraMaterialPicker(changed: () -> Unit = {}) {
+    val context = LocalContext.current
+    val service by HookApplication.service.collectAsStateWithLifecycle()
+    val prefs = remember(context) { context.getSharedPreferences(REMOTE_PREFERENCE_GROUP, Context.MODE_PRIVATE) }
+    fun current() = when {
+        prefs.getBoolean(KEY_CLEAR_FROST_ENABLED, false) -> 3
+        prefs.getBoolean(KEY_SOFT_GLASS_ENABLED, false) -> 2
+        prefs.getBoolean(KEY_LIQUID_GLASS_ENABLED, false) -> 1
+        else -> 0
+    }
+    var selected by remember(service) { mutableIntStateOf(current()) }
+    DisposableEffect(prefs) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> selected = current() }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    OverlayDropdownPreference(
+        title = tr("auroraMode", "材质与磁贴 · 重启系统界面生效"),
+        items = listOf(tr("auroraStock", "上游默认"), tr("auroraLiquid", "凯尔希液态玻璃与磁贴"),
+            tr("auroraSoft", "上游柔光玻璃"), tr("auroraFrost", "上游轻透磨砂")),
+        selectedIndex = selected,
+        onSelectedIndexChange = { mode ->
+            setAuroraMaterial(context, service, mode)
+            selected = mode
+            changed()
+        },
+    )
+
+    if (selected == 1) {
+        var tuning by remember { mutableStateOf(readMeiloxGlassTuning(prefs)) }
+        var diffusion by remember { mutableFloatStateOf(readMeiloxGlassDiffusion(prefs)) }
+        EditableSliderPreference(
+            value = diffusion * 100f, onValueChange = { diffusion = it / 100f },
+            onValueChangeFinished = { writeMeiloxGlassDiffusion(context, service, diffusion) },
+            title = tr("aurora_diffusion", "玻璃扩散"), valueText = "${(diffusion * 100).toInt()}%",
+            valueRange = 0f..100f, steps = 99, defaultValue = 72f,
+        )
+        EditableSliderPreference(
+            value = tuning.refractionScale * 100f, onValueChange = { tuning = tuning.copy(refractionScale = it / 100f) },
+            onValueChangeFinished = { writeMeiloxGlassTuning(context, service, tuning) },
+            title = tr("aurora_refractionScale", "折射强度"), valueText = "${(tuning.refractionScale * 100).toInt()}%",
+            valueRange = 50f..120f, steps = 69, defaultValue = 84f,
+        )
+        EditableSliderPreference(
+            value = tuning.borderOpacity * 100f, onValueChange = { tuning = tuning.copy(borderOpacity = it / 100f) },
+            onValueChangeFinished = { writeMeiloxGlassTuning(context, service, tuning) },
+            title = tr("aurora_borderOpacity", "边缘亮度"), valueText = "${(tuning.borderOpacity * 100).toInt()}%",
+            valueRange = 0f..150f, steps = 149, defaultValue = 110f,
+        )
+        EditableSliderPreference(
+            value = tuning.bottomShade * 100f, onValueChange = { tuning = tuning.copy(bottomShade = it / 100f) },
+            onValueChangeFinished = { writeMeiloxGlassTuning(context, service, tuning) },
+            title = tr("aurora_bottomShade", "底部阴影"), valueText = "${(tuning.bottomShade * 100).toInt()}%",
+            valueRange = 0f..150f, steps = 149, defaultValue = 120f,
+        )
+    }
+}

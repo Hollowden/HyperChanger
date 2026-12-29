@@ -31,7 +31,7 @@ public final class AmapNavScene extends LiveAlertScene {
     public static final String ID = "amap-nav";
     public static final String PKG = "com.autonavi.minimap";
     /** AmapImmerse's receiver in 高德's main process. */
-    static final String AMAP_PROBE = "btm.m.os4.systemuihook.hypermusiccover.next.AMAPPROBE";
+    static final String AMAP_PROBE = "io.github.hollowden.hyperchanger.aurora.hypermusiccover.next.AMAPPROBE";
 
     public static final AmapNavScene INSTANCE = new AmapNavScene();
 

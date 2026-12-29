@@ -45,6 +45,18 @@ class HookApplication : Application(), XposedServiceHelper.OnServiceListener {
         serviceState.value = service
         Thread({
             runCatching {
+                val local = getSharedPreferences(REMOTE_PREFERENCE_GROUP, MODE_PRIVATE)
+                val remote = service.getRemotePreferences(REMOTE_PREFERENCE_GROUP).edit()
+                for (k in listOf(KEY_LIQUID_GLASS_ENABLED, KEY_DOUYIN_BG_AUDIOMIX_GUARD, KEY_AURORA_IDLE_WIDGET)) {
+                    if (local.contains(k)) remote.putBoolean(k, local.getBoolean(k, false))
+                }
+                for (key in listOf(KEY_MEILOX_GLASS_DIFFUSION, KEY_MEILOX_REFRACTION_SCALE, KEY_MEILOX_BORDER_OPACITY, KEY_MEILOX_BOTTOM_SHADE)) {
+                    if (local.contains(key)) remote.putFloat(key, local.getFloat(key, 0f))
+                }
+                if (local.contains(KEY_MEILOX_PROFILE_VERSION)) remote.putInt(KEY_MEILOX_PROFILE_VERSION, 2)
+                remote.apply()
+            }.onFailure { ModuleLog.w("Aurora", "Settings sync failed", it) }
+            runCatching {
                 AppInterfaceStyleSettings.sync(getSharedPreferences(REMOTE_PREFERENCE_GROUP, MODE_PRIVATE),
                     service.getRemotePreferences(REMOTE_PREFERENCE_GROUP))
             }.onFailure { ModuleLog.w("AppInterfaceStyle", "Could not sync app interface style", it) }
